@@ -3147,6 +3147,7 @@ remote.add_interface("gregtorio-me-gui", {
 		local title, help = G.find(frame, "fork_me_pane_title"), G.find(frame, "fork_me_remote_help")
 		return { open = sp.gui.screen.fork_me_window == frame, opened = sp.opened == frame,
 			pane_title = title and title.caption and title.caption[1], pane_help = help and help.caption and help.caption[1],   -- (issue #749)
+			pane_hint = title and type(title.tooltip) == "table" and title.tooltip[1] or nil,                          -- (issue #835)
 			inventory_bound = el ~= nil and el.inventory == G.player_inventory(sp),
 			cursor_transfer = el and el.handle_cursor_transfer, slots_per_row = el and el.slots_per_row }
 	end,
@@ -3286,6 +3287,23 @@ remote.add_interface("gregtorio-me-gui", {
 		if not el then return false end
 		local b = button == "right" and defines.mouse_button_type.right or defines.mouse_button_type.left
 		return G.run_action({ name = defines.events.on_gui_click, element = el, button = b }, sp, el)
+	end,
+	--- Issue #839 (tests): item `index` chosen in the drop-down of the stand-in's open window whose action is `act`, through the
+	--- action's handler (the crafting tab's CPU choice); false when there is no such drop-down
+	stand_in_choose = function(name, act, index)
+		local sp = stand_ins[name]
+		local frame = G.window_of(sp)
+		local queue, i, el = { frame }, 1, nil
+		while frame and queue[i] and not el do
+			for _, c in pairs(queue[i].children) do
+				if c.type == "drop-down" and (c.tags or {}).fork_me_act == act then el = c break end
+				queue[#queue + 1] = c
+			end
+			i = i + 1
+		end
+		if not el then return false end
+		el.selected_index = index
+		return G.run_action({ name = defines.events.on_gui_selection_state_changed, element = el }, sp, el)
 	end,
 	stand_in_cursor_choice = function(name, spec) return M.cursor_choice(stand_ins[name], spec) end,
 	--- Issue #754 (tests): what G.slot (or, `config`, G.key_button) makes for `key` with `tags`: its hover flag and tags; the

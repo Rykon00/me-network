@@ -1314,6 +1314,9 @@ fastcraft557 = require("fastcraft")({ me_place = me_place, power = power, me_rep
 	me_drive = function(...) return me_drive(...) end })
 --- me-network issue #815: recipes with more than a stack of an ingredient or of a product (overstack.lua)
 overstack815 = require("overstack")({ me_place = me_place, power = power, me_report = me_report })
+--- me-network issue #836: export buses sharing a scarce item, a machine's level from its recipe (sharebus.lua)
+share836 = require("sharebus")({ me_place = me_place, power = power, me_report = me_report,
+	me_drive = function(...) return me_drive(...) end, me_connect = function(...) return me_connect(...) end })
 --- me-network issue #821: a crafting pattern with more fluid than the machine's box holds by its prototype (bigfluid.lua)
 bigfluid821 = require("bigfluid")({ me_place = me_place, power = power, me_report = me_report })
 --- me-network issue #827: a job on a machine whose fluid output fills (fluidout.lua)
@@ -1332,6 +1335,9 @@ viewcell440 = require("viewcell")({ me_place = me_place, cable_row = cable_row, 
 	me_drive = function(...) return me_drive(...) end, me_connect = function(...) return me_connect(...) end })
 --- me-network issue #443: the ME Advanced Level Emitter (advemitter.lua)
 advemitter443 = require("advemitter")({ me_place = me_place, cable_row = cable_row, power = power, me_report = me_report,
+	me_drive = function(...) return me_drive(...) end, me_connect = function(...) return me_connect(...) end })
+--- me-network issue #839: the crafting tab's loop hint (craftloop.lua)
+craftloop839 = require("craftloop")({ me_place = me_place, cable_row = cable_row, power = power, me_report = me_report,
 	me_drive = function(...) return me_drive(...) end, me_connect = function(...) return me_connect(...) end })
 --- me-network issue #429: the pattern provider's lock by its circuit connector (circuitlock.lua)
 circuitlock429 = require("circuitlock")({ me_place = me_place, cable_row = cable_row, power = power, me_report = me_report,
@@ -1474,6 +1480,7 @@ local function tests_running()
 	mergejob418.running(check)
 	perf420.running(check)
 	circuitlock429.running(check)
+	craftloop839.running(check)
 	advemitter443.running(check)
 	viewcell440.running(check)
 	creativecell441.running(check)
@@ -1481,6 +1488,7 @@ local function tests_running()
 	bigpower556.running(check)
 	fastcraft557.running(check)
 	overstack815.running(check)
+	share836.running(check)
 	bigfluid821.running(check)
 	fluidout827.running(check)
 	asmnet560.running(check)
@@ -2506,6 +2514,7 @@ script.on_nth_tick(10, function()
 	mergejob418.tick()
 	perf420.tick()
 	circuitlock429.tick()
+	craftloop839.tick()
 	advemitter443.tick()
 	viewcell440.tick()
 	creativecell441.tick()
@@ -2513,6 +2522,7 @@ script.on_nth_tick(10, function()
 	bigpower556.tick()
 	fastcraft557.tick()
 	overstack815.tick()
+	share836.tick()
 	bigfluid821.tick()
 	fluidout827.tick()
 	asmnet560.tick()
@@ -5547,6 +5557,7 @@ script.on_init(function()
 	for _, f in pairs(mergejob418.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(perf420.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(circuitlock429.setup(s)) do fails[#fails + 1] = f end
+	for _, f in pairs(craftloop839.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(advemitter443.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(viewcell440.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(creativecell441.setup(s)) do fails[#fails + 1] = f end
@@ -5554,6 +5565,7 @@ script.on_init(function()
 	for _, f in pairs(bigpower556.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(fastcraft557.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(overstack815.setup(s)) do fails[#fails + 1] = f end
+	for _, f in pairs(share836.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(bigfluid821.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(fluidout827.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(asmnet560.setup(s)) do fails[#fails + 1] = f end
