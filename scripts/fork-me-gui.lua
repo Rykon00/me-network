@@ -94,6 +94,72 @@ function M.fmt_power(w)
 end
 
 --------------------------------------------------------------------------------
+--- number input (issue #844: SI suffixes and arithmetic, as in the vanilla number fields)
+--------------------------------------------------------------------------------
+
+local SUFFIX = { k = 1e3, K = 1e3, m = 1e6, M = 1e6, g = 1e9, G = 1e9, b = 1e9, B = 1e9 }
+
+--- The number a field's text stands for, or nil (empty, unfinished or invalid): `5k` 5000, `1.5M` 1500000, `2G` and `2b`
+--- 2e9 (case-insensitive, mega is M or m, there is no milli), and `+ - * / ^ ( )` between them (`64*5`, `16k/4`,
+--- `(3+2)*50`, `2^10`), evaluated by the game (helpers.evaluate_expression, never `load`). `opts` = { decimal = keep a
+--- fraction (else rounded to a whole number), negative = a result below 0 is allowed (else nil), min, max = clamped }.
+function M.parse_number(text, opts)
+	if type(text) ~= "string" then return nil end
+	opts = opts or {}
+	local s = text:match("^%s*(.-)%s*$")
+	if s == "" or #s > 100 or s:find("[^%w%s%.%+%-%*/%^%(%)]") then return nil end
+	local bad = false
+	--- a number and the letters right behind it: none, or one suffix
+	s = s:gsub("([%d%.]+)(%a*)", function(digits, letters)
+		if not tonumber(digits) then bad = true return "" end
+		if letters == "" then return digits end
+		local f = SUFFIX[letters]
+		if not f then bad = true return "" end
+		return "(" .. digits .. "*" .. string.format("%d", f) .. ")"
+	end)
+	if bad or s:find("%a") then return nil end              -- (a letter without a number in front of it)
+	local ok, v = pcall(helpers.evaluate_expression, s)
+	if not ok or type(v) ~= "number" or v ~= v or v == math.huge or v == -math.huge then return nil end
+	if not opts.decimal then v = math.floor(v + 0.5) end
+	if v < 0 and not opts.negative then return nil end
+	if opts.min and v < opts.min then v = opts.min end
+	if opts.max and v > opts.max then v = opts.max end
+	if v == 0 then v = 0 end                                 -- (no -0)
+	return v
+end
+
+--- a stored number as a field shows it: a whole number written out (5000, not 5k), a fraction as Lua writes it
+function M.number_text(v)
+	v = tonumber(v) or 0
+	if v == math.floor(v) and math.abs(v) < 2 ^ 53 then return string.format("%d", v) end
+	return tostring(v)
+end
+
+--- Issue #844: a number field's text event: the number to set, or nil (the handler then sets nothing: an unfinished text
+--- while it is typed, an invalid one on confirm, which says so); and true when it is the confirm (Enter), after which the
+--- handler shows the stored value (M.show_number). `opts` as M.parse_number takes them.
+function M.field_number(event, player, el, opts)
+	local confirmed = event.name == defines.events.on_gui_confirmed
+	if not confirmed and event.name ~= defines.events.on_gui_text_changed then return nil, false end
+	local n = M.parse_number(el.text, opts)
+	if n == nil and confirmed and player and player.create_local_flying_text then
+		player.create_local_flying_text{ text = { "fork-me-gui.number-invalid" }, create_at_cursor = true }
+	end
+	return n, confirmed
+end
+
+--- the field shows `value` (after a confirm: what was stored, `5k` as 5000; an invalid text gives way to it)
+function M.show_number(el, value)
+	if el and el.valid and value ~= nil then el.text = M.number_text(value) end
+end
+
+--- a number field's tooltip: `tooltip` (nil: none) and the line about suffixes and arithmetic
+function M.number_tooltip(tooltip)
+	if tooltip == nil then return { "fork-me-gui.number-input" } end
+	return { "", tooltip, "\n", { "fork-me-gui.number-input" } }
+end
+
+--------------------------------------------------------------------------------
 --- building blocks
 --------------------------------------------------------------------------------
 
@@ -887,10 +953,12 @@ function M.slot_amount(button, key, amount, extra_tooltip)
 	end
 end
 
---- a numeric text field (integers, optionally negative) that acts on change and on confirm
+--- a number text field that acts on change and on confirm; since issue #844 a plain text field (`numeric` refuses letters
+--- and operators), read through M.field_number: `5k`, `1.5M`, `64*5` (`negative` stays in the signature: the handler's
+--- parse decides). Its tooltip names the input; a caller that sets its own passes it through M.number_tooltip.
 function M.number_field(parent, value, tags, width, negative, name)
-	local f = parent.add{ type = "textfield", name = name, text = tostring(value or 0), numeric = true, allow_decimal = false,
-		allow_negative = negative or false, lose_focus_on_confirm = true, tags = tags }
+	local f = parent.add{ type = "textfield", name = name, text = M.number_text(value or 0), numeric = false,
+		lose_focus_on_confirm = true, tooltip = M.number_tooltip(nil), tags = tags }
 	f.style.width = width or 80
 	return f
 end

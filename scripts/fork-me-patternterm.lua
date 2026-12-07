@@ -552,7 +552,6 @@ local function editor_rows(parent, ed, which, max)
 		--- (issue #261: a fluid amount of a pattern from before, 14.400000035762787, shows as 14.4; typing changes the row)
 		local shown = row and P.clean_amount(row.amount) or 0
 		local f = G.number_field(t, shown, G.act("pat_amount", { which = which, index = i }), 60)
-		f.allow_decimal = true
 		f.enabled = row ~= nil
 	end
 end
@@ -832,7 +831,12 @@ G.on("pat_amount", function(event, player, el)
 	if event.name ~= defines.events.on_gui_text_changed and event.name ~= defines.events.on_gui_confirmed then return end
 	local ed = editor_of(player)
 	if not ed then return end
-	M.set_editor_row(ed, el.tags.which, el.tags.index, nil, tonumber(el.text) or 0)
+	local n, confirmed = G.field_number(event, player, el, { decimal = true })   -- (issue #844: nil sets nothing)
+	if n then M.set_editor_row(ed, el.tags.which, el.tags.index, nil, n) end
+	if confirmed then
+		local row = ed[el.tags.which] and ed[el.tags.which][el.tags.index]
+		G.show_number(el, row and P.clean_amount(row.amount) or 0)
+	end
 end)
 
 --- issue #753: a scale button; shift + click scales the outputs alone
