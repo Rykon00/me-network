@@ -1,4 +1,10 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.7.9
+  Bugfixes:
+    - Autocrafting: a job no longer waits forever when the machine of a pattern has quality modules (issue #842, reported by g-bo-wen). A processing pattern for 10 electric furnaces in an assembling machine with quality modules made 9 normal furnaces and 1 uncommon one, and the job stayed at "Waiting for the outputs of a processing pattern to come back" until it was cancelled: only the normal furnace counted as the pattern's output. A product in a higher quality than the pattern names now counts as that run's result, whether it is taken out of the machine or comes back into the network (a processing pattern into a chest). The upgraded item keeps its quality and goes into the network with the job's other byproducts.
+    - Autocrafting: what a job lacks of its item because some of it came in a higher quality is made with more runs, for processing and crafting patterns alike, as for products that come by chance (issue #842): their ingredients are taken from the network's storage, at most 8 rounds, nothing new is planned. A crafting job used to end as "Done" with fewer items than asked for. A part made on the way that came upgraded and that the next step lacks is taken from storage, or made again the same way.
+    - Autocrafting: a job that ends with less than was asked for now says so (issue #842). Its status in the job list reads "Done, short: made 7 of 10 Electric furnace, 3 came in a higher quality", and a job started by a player also says so in the chat with the reason (the network lacked the ingredients for more runs, or the extra runs were used up). A job that lacks a part made on the way and cannot make it again ends this way at once, instead of failing after five minutes without progress.
+---------------------------------------------------------------------------------------------------
 Version: 0.7.8
 Date: 2026-12-06
   Changes:

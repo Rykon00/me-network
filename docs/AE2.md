@@ -1307,8 +1307,9 @@ first, the Space Exploration file on top of it:
   ends with less than asked for only when the network has no more of an ingredient for those runs (nothing is crafted
   for them, the plan is not made again) or after 8 such rounds (a product at a tiny chance must not hold a Crafting CPU
   for ever; a level maintainer or a Crafting Card asks again). Only the job's own item is topped up this way; a part made
-  on the way that came short is taken from the network's stock as before. A processing pattern is not affected: its
-  rows are amounts every run gives.
+  on the way that came short is taken from the network's stock as before (issue #842: or made again when it came in a
+  higher quality). A processing pattern is not affected by chance: its rows are amounts every run gives. A job that ends
+  with less than asked for says so in its status ("Done, short: ...", issue #842).
 - **Surfaces.** An ME Wireless Access Point reaches players on its own surface only; the ME Wireless Link joins blocks on
   one surface. The **ME Quantum Bridge** joins two networks on any two surfaces without a limit: a planet and its orbit,
   an asteroid field, a spaceship in flight (the test links Nauvis with a network in Nauvis Orbit and keeps the link while
@@ -2032,6 +2033,18 @@ first one. Equal patterns in two providers are one pattern: its machines are poo
   what the circuit asks" reads every quality's signal. Normal quality keeps the plain item name everywhere, so patterns,
   plans and jobs of older saves are unchanged. AE2-U's substitution flags (another variant of an ingredient may stand in)
   are not built: a Factorio machine takes its ingredients only in its recipe's quality.
+* **Quality modules in a pattern's machine** (issue #842). A product that the machine makes in a higher quality than the
+  pattern names (the pattern's row or recipe in normal, the machine's quality modules gave an uncommon one) counts for that
+  row: the job's step is not left waiting for a normal item that never comes, whether the product is taken from the
+  machine or comes back into the network (a processing pattern into a chest: the higher qualities of a row are awaited
+  too). The upgraded item keeps its quality and goes into the network with the job's byproducts; it is never handed out as
+  the item that was asked for. What the job then lacks of its item is topped up as for products that come by chance
+  (issue #710, see Space Exploration): more runs of the step that makes it, their ingredients from the network's stock, at
+  most 8 rounds, nothing planned anew. A part made on the way that came upgraded and that the next step lacks is taken
+  from the network's stock, else the step that makes it gets more runs the same way. When neither works (the stock lacks
+  an ingredient, the 8 rounds are used up), the job ends with what it has, at once instead of stalling: its status in the
+  job list reads "Done, short: made 7 of 10 Electric furnace, 3 came in a higher quality", and a job a player started also
+  says so in the chat, with the reason.
 
 ### Patterns in providers: mining, destroying, blueprints
 

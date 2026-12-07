@@ -1027,6 +1027,8 @@ local function status_text(j)
 		return j.wait and { "fork-me-craft.wait-" .. j.wait } or { "fork-me-craft.status-running" }
 	elseif j.status == "failed" then
 		return { "fork-me-craft.status-failed", j.reason or "" }
+	elseif j.status == "done" and j.reason then                -- (issue #842: done with less than asked for)
+		return { "fork-me-craft.status-done-short", j.reason }
 	elseif j.status == "queued" and j.wait == "cpu-bytes" and j.bytes then
 		return { "fork-me-craft.status-queued-bytes", G.fmt(j.bytes) }
 	end

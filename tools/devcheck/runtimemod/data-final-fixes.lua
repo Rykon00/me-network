@@ -274,6 +274,25 @@ if data.raw["recipe-category"]["crafting-with-fluid"] and data.raw.fluid.water a
 	})
 end
 
+--- Issue #842 (qualityup.lua): a quality module that makes every product of a craft one quality better (quality 1 = 100 %:
+--- the base game's quality module 1 has 0.01 for 1 %) and quick recipes of vanilla items for the machines it goes into.
+--- Without the quality mod (no module category "quality"): nothing to check.
+if data.raw["module-category"] and data.raw["module-category"]["quality"] and data.raw["assembling-machine"]["assembling-machine-3"] then
+	data:extend({ { type = "module", name = "zz-devcheck-quality-module", icon = "__quality__/graphics/icons/quality-module.png",
+		subgroup = "module", category = "quality", tier = 1, stack_size = 50, effect = { quality = 1 } } })
+	local function recipe(name, input, n_in, output, icon)
+		if not (data.raw.item[input] and data.raw.item[output]) then return end
+		data:extend({ { type = "recipe", name = name, categories = { "crafting" }, energy_required = 0.1, enabled = false,
+			ingredients = { { type = "item", name = input, amount = n_in } }, results = { { type = "item", name = output, amount = 1 } },
+			icon = icon, subgroup = "intermediate-product", allow_quality = true } })
+	end
+	recipe("zz-devcheck-qu-gear", "iron-plate", 1, "iron-gear-wheel", "__base__/graphics/icons/iron-gear-wheel.png")
+	recipe("zz-devcheck-qu-stick", "iron-plate", 1, "iron-stick", "__base__/graphics/icons/iron-stick.png")
+	recipe("zz-devcheck-qu-cable", "copper-plate", 1, "copper-cable", "__base__/graphics/icons/copper-cable.png")
+	recipe("zz-devcheck-qu-circuit", "copper-cable", 2, "electronic-circuit", "__base__/graphics/icons/electronic-circuit.png")
+	recipe("zz-devcheck-qu-chest", "wood", 1, "wooden-chest", "__base__/graphics/icons/wooden-chest.png")
+end
+
 --- Issue #591: Krastorio 2 lets a logistic robot carry 7 items and a construction robot 2 (vanilla: 1 each). The tests of the
 --- ME Logistic Interface count the robots' deliveries item by item (a requester gets what it asks, no more), so they run
 --- with the vanilla payload.
