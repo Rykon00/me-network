@@ -5299,3 +5299,56 @@ second (1.5 a second each), one export bus each; two parts come in every 30 tick
 On `main` the first two machines crafted 21 and 4 times and the other two nothing, and they held 127 to 191 parts; with
 the change they crafted 18, 15, 12 and 10 times while the part was scarce, none held more than its level (45), and after
 600 parts came in at once each was filled to its level. The network, the inputs and the crafts add up to what came in.
+
+## Products in a higher quality (issue #842)
+
+A machine with quality modules makes some products in a higher quality than the pattern names. Such an item counts for
+the output row of its name in a lower quality (`M.UPG.output_row`, a lookup per pattern definition and key, cached per load
+outside `storage`), so a processing step no longer waits for outputs that never come, and the top-up of #710 makes up the
+shortfall for recipes of a certain yield too. The costs:
+
+- **Arrivals.** The arrival index (`await_index`, rebuilt only when a job hands out processing work, closes or ends) lists a
+  row's item in every higher quality as well (`M.UPG.credit_keys`: per pattern definition, cached; with Space Age's quality
+  four more keys per item row, none without the quality mod). An arrival stays one table lookup; no arrival scans the
+  qualities.
+- **Credits.** `credit()` and `awaiting()` read the cached row instead of `P.output_of`'s loop over the rows: one table
+  lookup per step and key.
+- **Crafting leases.** Each collected product of a crafting lease takes one cached lookup to count upgrades.
+- **Job end.** One `M.short` per job that ends (a subtraction; a LocalisedString only for a job that is short).
+
+Nothing periodic was added, and nothing in `storage` but the counter `job.upgraded` of a job that saw an upgraded product
+(nil otherwise; every read takes `or 0`, so the running jobs of an older save need no migration; `on_configuration_changed`
+drops the arrival index, which is rebuilt with the higher qualities).
+
+**Cost.** `bench --check 0625512` (`main`), three rounds in turns, Factorio 2.1.25 headless in a cloud container (four
+cores; the noise is larger than on the maintainer's desktop):
+
+| | main | #842 |
+|---|---|---|
+| 100: script avg / p99 ms | 0.242 / 2.78 | 0.225 / 2.23 |
+| 1000: script avg / p99 ms | 0.583 / 3.45 | 0.557 / 3.46 |
+| 5000: script avg / p99 ms | 1.288 / 4.54 | 1.281 / 4.44 |
+| 5000: ticks over 5 ms | 26 | 24 |
+| 5000: Lua alloc KB per tick | 53.42 | 53.51 |
+| 5000: mod heap alive kB | 59 700 | 59 750 |
+| every size: items/s, fluid/s, provider crafts/s, latencies, starved arrivals, pair machines' utilisation | | identical |
+
+Regressions beyond the noise: 0. The feed scene of #752 (`bench --feed-only`, three runs each, the median; `--check` does
+not run it), whose processing step credits every product it collects:
+
+| feed scene (27 machines) | main: script avg / p99 ms | #842: script avg / p99 ms | throughput, top-ups |
+|---|---|---|---|
+| chain | 0.169 / 1.59 | 0.163 / 1.71 | identical (112.4/s, 4261) |
+| fluid | 0.135 / 1.10 | 0.143 / 1.19 | identical (112.5/s, 2502) |
+| items | 0.113 / 0.90 | 0.084 / 0.70 | identical (112.5/s, 873) |
+| processing | 0.108 / 0.94 | 0.087 / 0.70 | identical (112.5/s, 873) |
+
+The differences go both ways and lie within the run-to-run spread of the scenes (0.074 to 0.094 ms for the same items scene).
+
+**The test** (`qualityup.lua`, runtime QUALITYUP): assembling machines 3 with a quality module of 100 % (every product one
+quality up). A processing pattern into a machine and one into a chest (the test plays the machine and puts one uncommon
+brick among the first five into the network), a crafting pattern, and a chain whose intermediate comes upgraded: on `main`
+the processing jobs stayed at "outputs" (the chest's job counted 0 awaited uncommon bricks and left the brick in the
+network), the chain at "ingredients", and the crafting jobs ended done with no normal item; with the change every job
+ends with its amount, the upgraded products in the network, and a job without stock for more runs ends at once, done, with
+"made 0 of 2 Wooden chest, 2 came in a higher quality" in its status.
