@@ -658,7 +658,7 @@ local function build_chest(content, entity)
 	row.add{ type = "label", name = "fork_me_chest_cell_line" }
 	row.add{ type = "empty-widget" }.style.horizontally_stretchable = true
 	row.add{ type = "label", caption = { "fork-me-gui.priority" }, tooltip = { "fork-me-gui.priority-tooltip" } }
-	G.number_field(row, N.get_priority(entity), G.act("chest_priority"), 70, true).tooltip = { "fork-me-gui.priority-tooltip" }
+	G.number_field(row, N.get_priority(entity), G.act("chest_priority"), 70, true).tooltip = G.number_tooltip({ "fork-me-gui.priority-tooltip" })
 	local input = G.row(content)
 	input.add{ type = "label", caption = { "fork-me-terminal.chest-input" } }
 	input.add{ type = "sprite-button", name = "fork_me_chest_input", style = "slot_button", tags = G.act("chest_input") }
@@ -1355,7 +1355,10 @@ end)
 G.on("chest_priority", function(event, player, el)
 	if event.name ~= defines.events.on_gui_text_changed and event.name ~= defines.events.on_gui_confirmed then return end
 	local st = st_of(player)
-	if st and st.entity and st.entity.valid then N.set_priority(st.entity, tonumber(el.text) or 0) end
+	if not (st and st.entity and st.entity.valid) then return end
+	local n, confirmed = G.field_number(event, player, el, { negative = true })   -- (issue #844: nil sets nothing)
+	if n then N.set_priority(st.entity, n) end
+	if confirmed then G.show_number(el, N.get_priority(st.entity)) end
 end)
 
 G.on("chest_input", function(event, player)
@@ -1382,7 +1385,9 @@ end)
 G.on("term_amount", function(event, player, el)
 	local st = st_of(player)
 	if not st then return end
-	st.amount = math.max(0, math.floor(tonumber(el.text) or 0))
+	local n, confirmed = G.field_number(event, player, el)            -- (issue #844: nil keeps the amount)
+	if n then st.amount = n end
+	if confirmed then G.show_number(el, st.amount or 1) end
 	M.refresh(player)
 end)
 
@@ -1478,6 +1483,8 @@ remote.add_interface("gregtorio-me-terminal", {
 	problem = function(terminal) return problem(terminal) end,
 	--- the crafting tab: preview and the Craft button; the jobs tab; the cells tab
 	craft_preview = function(terminal, key, amount) return M.craft_preview(terminal, key, amount) end,
+	--- issue #844 (tests): the craft amount the crafting tab of player `index` (or a stand-in's) holds
+	player_amount = function(index) local st = state()[index] return st and st.amount end,
 	start_craft = function(terminal, key, amount, cpu) return M.start_craft(terminal, key, amount, cpu) end,
 	cancel_job = function(id) return M.cancel_job(id) end,
 	jobs = function(terminal) return M.jobs(terminal) end,

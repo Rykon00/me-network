@@ -450,8 +450,8 @@ function M.open(player, spec)
 		row.style.vertical_align = "center"
 		row.add{ type = "label", caption = { "fork-me-picker.temperature" }, tooltip = { "fork-me-picker.temperature-tooltip" } }
 		local f = row.add{ type = "textfield", name = "fork_me_pk_temp", text = t.temperature and tostring(t.temperature) or "",
-			numeric = true, allow_decimal = false, allow_negative = true, lose_focus_on_confirm = true,
-			tooltip = { "fork-me-picker.temperature-tooltip" }, tags = G.act("pk_temp") }
+			numeric = false, lose_focus_on_confirm = true, tooltip = G.number_tooltip({ "fork-me-picker.temperature-tooltip" }),
+			tags = G.act("pk_temp") }
 		f.style.width = 70
 	end
 	local gap = bottom.add{ type = "empty-widget" }
@@ -683,11 +683,24 @@ G.on("pk_temp", function(event, player, el)
 	local frame = picker_of(player)
 	if not frame then return end
 	if event.name ~= defines.events.on_gui_text_changed and event.name ~= defines.events.on_gui_confirmed then return end
-	local n = tonumber(el.text)
+	--- (issue #844: `5k`, `300+15`; an unfinished text keeps the temperature, an invalid one on Enter gives way to it)
 	local t = frame.tags
-	t.temperature = n and math.floor(n + 0.5) or nil
+	local confirmed = event.name == defines.events.on_gui_confirmed
+	if el.text:match("^%s*$") then
+		t.temperature = nil
+	else
+		local n = G.field_number(event, player, el, { negative = true })
+		if n == nil then
+			if confirmed then el.text = t.temperature and tostring(t.temperature) or "" end
+			return
+		end
+		t.temperature = n
+	end
 	frame.tags = t
-	if event.name == defines.events.on_gui_confirmed and t.name then M.confirm(player) end
+	if confirmed then
+		el.text = t.temperature and tostring(t.temperature) or ""
+		if t.name then M.confirm(player) end
+	end
 end)
 
 G.on("pk_ok", function(event, player)
