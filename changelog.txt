@@ -1,4 +1,8 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.7.9
+  Features:
+    - Every number field of the ME windows now takes SI suffixes and arithmetic, as the number fields of the game do (issue #844, asked for by Sunken): 5k is 5 000, 1.5M is 1 500 000, 2G (or 2b) is 2 000 000 000, in upper or lower case, and + - * / ^ and brackets work between them, so 64*5, 16k/4, (3+2)*50 and 2^10 can be typed. This covers the amounts of the terminal, the interfaces, the level maintainer, the level emitters and the pattern terminal, the priorities, the circuit and logistic condition numbers, the frequencies of the ME Quantum Bridge, the ME Wireless Link and the ME P2P Tunnels, and the fluid temperature of the item picker. After Enter the field shows the number that was set (5000 for 5k). A text that is not finished yet (64*) changes nothing while it is typed, where the block got 0 for a moment before; an invalid one says "Not a number" on Enter and the field shows the value it had. The limits of each field are unchanged.
+---------------------------------------------------------------------------------------------------
 Version: 0.7.8
 Date: 2026-12-06
   Changes:

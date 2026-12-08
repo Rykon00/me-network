@@ -2621,7 +2621,10 @@ the game's window (setting `opened` to the ME window). `G.open_vanilla` lets the
 ME Interface's "Open inventory", a flag in `storage.fork_me_gui_bypass`, cleared by the next open key). The
 terminal step (every 60 ticks) refreshes the open windows (`G.refresh_all`, at most 30, one per player) and closes
 a window whose entity is gone or out of reach; a window rebuilds a part only when its data changed (a signature in
-the part's tags), so focused text fields keep their text. `scripts/fork-me-windows.lua` builds the block windows;
+the part's tags), so focused text fields keep their text. A number field (issue #844) is a plain text field read through
+`G.field_number` (`G.parse_number`: SI suffixes k/M/G/b, then `helpers.evaluate_expression` in `pcall` for `+ - * / ^ ( )`,
+rounded, negative or not, clamped per field): an unfinished text sets nothing while it is typed, an invalid one on Enter
+says so, and after Enter the handler writes the stored value back (`G.show_number`). `scripts/fork-me-windows.lua` builds the block windows;
 each shows data from a `*_data` function and changes things through a function of the block's module or a small
 `set_*` helper; the remote interface `gregtorio-me-gui` exposes the same functions to the runtime test. Nothing of a
 window is in storage except the terminal's tab, search, quality filter, picked craft and rows kept at 0

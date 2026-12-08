@@ -1099,6 +1099,8 @@ sortprefs602 = require("sortprefs")({ me_place = me_place, power = power, me_rep
 	me_connect = me_connect })
 --- me-network issue #677: config slots take the item in the cursor (cursorslot.lua)
 cursorslot677 = require("cursorslot")({ me_place = me_place, power = power, me_report = me_report, me_connect = me_connect })
+--- me-network issue #844: the number fields take SI suffixes and arithmetic (numinput.lua)
+numinput844 = require("numinput")({ me_place = me_place, power = power, me_report = me_report, me_connect = me_connect })
 --- me-network issue #603: the wireless refill (wrefill.lua)
 wrefill603 = require("wrefill")({ me_place = me_place, power = power, me_report = me_report, me_drive = me_drive,
 	me_connect = me_connect })
@@ -1429,6 +1431,7 @@ local function tests_running()
 	qualityterm514.running(check)
 	sortprefs602.running(check)
 	cursorslot677.running(check)
+	numinput844.running(check)
 	wrefill603.running(check)
 	holderlists59.running(check)
 	crafter59.running(check)
@@ -2463,6 +2466,7 @@ script.on_nth_tick(10, function()
 	qualityterm514.tick()
 	sortprefs602.tick()
 	cursorslot677.tick()
+	numinput844.tick()
 	wrefill603.tick()
 	holderlists59.tick()
 	crafter59.tick()
@@ -5514,6 +5518,7 @@ script.on_init(function()
 	for _, f in pairs(qualityterm514.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(sortprefs602.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(cursorslot677.setup(s)) do fails[#fails + 1] = f end
+	for _, f in pairs(numinput844.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(holderlists59.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(crafter59.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(orderlimit750.setup(s)) do fails[#fails + 1] = f end
