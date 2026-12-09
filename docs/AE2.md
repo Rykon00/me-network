@@ -1761,7 +1761,7 @@ Tech `me-autocrafting` (needs `me-storage-64k`, Automation 2 and Circuit network
 | **ME Pattern Terminal Ex** | the same block for processing patterns of up to 32 inputs and 8 outputs or 8 inputs and 32 outputs (issue #416, [below](#the-me-pattern-terminal-ex)); an ME Pattern Terminal, an advanced, a processing unit and an electronic circuit |
 | **ME Interface Terminal** | 1x1 block that lists every pattern provider and ME Interface of the network: take patterns out and put them in from one place, find a provider by what its patterns make or by the machine next to it ([below](#the-me-interface-terminal)) |
 | **ME Blank Pattern** | cheap item (2 per craft, recipe in **Recipes (standalone)**). Encoded in an **ME Pattern Terminal** |
-| **ME Encoded Pattern** | item with tags, stack size 1: one pattern. Its tooltip lists the kind, the inputs and the outputs |
+| **ME Encoded Pattern** | item with tags, stack size 1: one pattern. Its tooltip lists the kind, the machine it belongs to (issue #850: "Machine: Assembling machine 1"; a pattern made from a recipe only, a processing pattern written by hand has no machine line), the inputs and the outputs |
 | **ME Pattern Provider** | 1x1, no power, a member of the network. Holds **9 encoded patterns** (**Pattern Capacity Cards** in its three card slots add 9 each, up to 36); each one is a pattern of the network. The machines on the four tiles around it (or a chest there) do the work |
 | **ME Molecular Assembler** | **1x1** (one tile, like AE2's block) assembling machine for item-only crafting recipes (the item categories of the assembling machine 2, no fluid boxes), speed 2.5, 375 kW (Gregtorio Continued: its own categories and numbers), five module slots for Acceleration Cards. Since issue #560 a **member of the network that carries it**, like a cable (AE2): providers and assemblers touching each other in any arrangement are one network, without cables in between; no power connection: the ME Controller draws its energy usage while it crafts (with its cards' extra use) and a thirtieth of it while it is idle. While its network does not work it is switched off with a status saying why, and with a mark in the world (issue #743): one of the game's alert icons on the block, blinking like the game's alerts: "unplugged" without an ME Controller in its network (also an assembler on its own), "no power" when the ME Controller has none, the warning icon in a controller conflict; the ME Space Molecular Assembler that rests on a planet (Space Exploration) has a steady warning icon. The mark is a render object made when the assembler is switched off and removed when it is switched on |
 | **Crafting blocks** | 1x1 members of the network; a solid rectangle of them with at least one **crafting storage** is a Crafting CPU running one job (see [Crafting CPUs](#crafting-cpus)). The first: a single **ME 1k Crafting Storage** |
@@ -2752,6 +2752,27 @@ kept in the tag `fork_me_pattern` of an encoded pattern item (`scripts/fork-me-p
 `normalize`, identity `id_of`, tooltip `description`, `encode`, `clear`). A crafting pattern's rows are copied from
 its recipe for the tooltip; the planner and the jobs read the recipe itself. The identity of a pattern is
 `c/<recipe>` or `p/<sorted inputs>><sorted outputs>`: equal patterns in several providers are one pattern.
+
+**The machine line of the tooltip** (issue #850, asked for by Sunken): a crafting pattern and a processing pattern filled
+from a recipe name the machines of the recipe's categories (`patterns.machines_of`, cached per recipe for the load; the
+crafting machines by category are read once per load: assembling machines and furnaces that are not hidden, never the
+rocket silo). They are grouped so that every tier of a machine is one line: by the family another mod registered with
+`ME_NETWORK.set_machine_family` (Gregtorio Continued: "Lathe" for every tier and the steam one, `docs/API.md`), else by
+`fast_replaceable_group` (the three assembling machines, the three furnaces), else each machine alone. A group is shown by
+the family's name, else by its slowest machine ("Assembling machine 1"), with its icon; at most 3 groups, then "+N more".
+A recipe no machine makes (by hand only, the rocket part) gets no line. In the base game the iron gear wheel reads
+"Machines: Assembling machine 1, ME Molecular Assembler", iron plate "Machine: Stone furnace".
+
+The description is no part of the network's key of a stored pattern (since 0.7.9): `scripts/fork-me-gui.lua` keeps a
+table of describers (`G.describers`: item name -> function(tags) -> description) in which `fork-me-patterns.lua` puts the
+encoded pattern, `N.storable` keys such an item by its tags alone, and every stack the network gives out, like the
+terminal's tooltip of the key, gets its description made anew. A description that changes with an update (a family a mod
+adds) therefore neither shows an old text nor makes two keys of one pattern. A pattern that no longer validates (its
+recipe is gone) keeps the description it came with in its key. Keys of patterns stored before 0.7.9 (with the description)
+are mapped onto the new key by `on_configuration_changed`'s cleaning of keys (`N.live_key`, `N.undescribed_key`; the cells
+of drives and ME Chests, the storage bus snapshots, a cell item that comes back into a drive), the counts added. The pattern
+provider keeps its patterns as data and writes their items anew, so they always show the line; a pattern lying in a chest
+or an inventory gets it when it next passes through the network, a provider or the ME Pattern Terminal.
 
 `storage.fork_ae2.providers[unit]` holds a provider's `slots` (the patterns exactly as they came out of the items),
 `pending` (blueprint patterns waiting for a blank), `priority`, its position (to drop the patterns of a provider that

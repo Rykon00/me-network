@@ -843,6 +843,22 @@ end
 --- saved; emptied when it grows large). Returns the description (a localised string) or nil.
 local description_cache, description_count = {}, 0
 
+--- Issue #850: items whose description is made from their tags (the encoded pattern: scripts/fork-me-patterns.lua
+--- registers it): { item name -> function(tags) -> LocalisedString or nil }. Their description is no part of the key
+--- (N.storable leaves it out), so a description that changes with a mod update (the pattern's machine line) neither splits
+--- one item into two keys nor shows an old text: the terminal and every stack taken out of the network get it made anew.
+--- (Here because this module is the leaf both the network and the terminal use.)
+M.describers = {}
+
+--- the description of an item with tags made from its tags by its describer (M.describers), or nil
+function M.described(name, tags)
+	local f = M.describers[name]
+	if not (f and type(tags) == "table") then return nil end
+	local ok, d = pcall(f, tags)
+	if ok and d ~= nil and d ~= "" then return d end
+	return nil
+end
+
 function M.key_description(key)
 	local at = key:find("#", 1, true)
 	if not at then return nil end
@@ -850,6 +866,9 @@ function M.key_description(key)
 	if d == nil then
 		local data = helpers.json_to_table(key:sub(at + 1))
 		d = type(data) == "table" and data.description or false
+		if type(data) == "table" and M.describers[key:sub(1, at - 1):match("^[^@]*")] then     -- (issue #850)
+			d = M.described(key:sub(1, at - 1):match("^[^@]*"), data.tags) or d
+		end
 		if d == "" or (type(d) ~= "table" and type(d) ~= "string") then d = false end
 		--- issue #481: a damaged item with tags keeps its own description in the key; the damage text below it is made from its
 		--- health (a damaged item without tags has the damage text as its description, issue #102)

@@ -1309,6 +1309,7 @@ RUNTIME_TESTS = (
     ("FAIRSTEPS", "steps of a job share their machines (issue #769)"),
     ("HELDFLUID", "the pipette key for fluids (issue #754)"),
     ("PATTERNSCALE", "scaling a processing pattern's amounts (issue #753)"),
+    ("PATTERNMACHINE", "the machine of an encoded pattern (issue #850)"),
     ("BLOCKINV", "ME windows: block slots as inventory elements (issue #543)"),
     ("PATTERNCAP", "ME Pattern Capacity Card (issue #156)"),
     ("IFACETERM", "ME Interface Terminal (issue #336)"),

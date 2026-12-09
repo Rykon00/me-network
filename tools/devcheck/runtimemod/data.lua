@@ -291,3 +291,29 @@ machine("ev-fluid-extractor", "assembling-machine", "chemical-plant", { "zz-extr
 --- (issue #591: a category of its own, not "smelting": Krastorio 2 turns every furnace that smelts into an assembling machine
 --- in its data-updates, and the tests need a furnace that picks its recipe by its input)
 machine("iron-furnace", "furnace", "stone-furnace", { "zz-smelting" }, 2)
+
+--- issue #850 (patternmachine.lua): a machine family for the tooltip of an encoded pattern. Three machines of a category of
+--- their own, none with a fast_replaceable_group (each would be a line of its own): the first two (a "tier" and a "steam"
+--- variant) are one family, registered with a name that is no machine (data-final-fixes.lua of me-network drops it); the
+--- third stays apart. With Gregtorio too.
+do
+	local category = "zz-devcheck-family"
+	local list = { { type = "recipe-category", name = category } }
+	for i, name in ipairs({ "zz-devcheck-family-steam", "zz-devcheck-family-tier", "zz-devcheck-family-other" }) do
+		local m = table.deepcopy(data.raw["assembling-machine"]["assembling-machine-2"])
+		m.name = name
+		m.crafting_categories = { category }
+		m.crafting_speed = i
+		m.minable = nil
+		m.next_upgrade = nil
+		m.fast_replaceable_group = nil
+		list[#list + 1] = m
+	end
+	list[#list + 1] = { type = "recipe", name = "zz-devcheck-family-recipe", categories = { category }, enabled = true,
+		ingredients = { { type = "item", name = "iron-plate", amount = 1 } }, results = { { type = "item", name = "iron-gear-wheel", amount = 1 } } }
+	data:extend(list)
+	if ME_NETWORK and ME_NETWORK.set_machine_family then
+		ME_NETWORK.set_machine_family{ name = "zz-devcheck-family", localised_name = { "", "Devcheck family" },
+			entities = { "zz-devcheck-family-tier", "zz-devcheck-family-steam", "zz-devcheck-no-such-machine" } }
+	end
+end

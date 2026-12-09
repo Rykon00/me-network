@@ -129,6 +129,32 @@ drive. Items removed without a replacement are dropped, as the game drops them f
 ME_NETWORK.replace_item("apatite-lens", "green-sapphire-lens")
 ```
 
+### `ME_NETWORK.set_machine_family(def)`
+
+Since issue #850: the tooltip of an encoded pattern names the machine the pattern belongs to ("Machine: [icon] Lathe").
+Without a family it groups the crafting machines of the pattern's recipe by their `fast_replaceable_group` and shows the
+slowest machine of each group by its own name ("Assembling machine 1"); a machine without a group is a line of its own. A
+mod whose machines come in tiers that share recipe categories but not one `fast_replaceable_group` (or that has steam
+variants of electric machines) names its families here, so that each reads as one line with one name and no tier:
+
+```lua
+-- Gregtorio Continued (Rykon00/Gregtorio#853): every tier of the lathe, its steam variant and the multiblock are "Lathe"
+ME_NETWORK.set_machine_family{
+	name = "lathe",                                     -- the family's id (a second call with it replaces the family)
+	localised_name = { "gregtorio-machine-family.lathe" },
+	entities = { "steam-lathe", "lv-lathe", "mv-lathe", "hv-lathe", "ev-lathe", "iv-lathe", "large-lathe" },
+	icon_entity = "lv-lathe",                           -- optional; default: the slowest of the recipe's machines in it
+}
+```
+
+`entities` are names of crafting machines (assembling machines and furnaces; the rocket silo is never shown). A machine
+belongs to the first family that names it. The families are kept in the mod-data `fork-me-network`
+(`data.machine_families`: { name -> { localised_name, entities, icon_entity } }); call it in any data stage of a mod that
+loads after me-network. `data-final-fixes.lua` of me-network drops names that are no crafting machine (and a family left
+without one) with a log line `ME-NETWORK: machine family ...`; the runtime skips unknown names too, so a family set in a
+later `data-final-fixes.lua` works as well. Which machines make a recipe is not changed by this: a family only names a
+group. The machines of a recipe that are in no family are still grouped and named as above.
+
 ### Helpers of this mod
 
 `add_item`, `add_recipe`, `add_technology` and `unit` are what this mod's own prototype files use (items with the

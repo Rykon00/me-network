@@ -66,6 +66,36 @@ do
 	end
 end
 
+--- Issue #850: the machine families of ME_NETWORK.set_machine_family keep only names of crafting machines (one log line per name
+--- dropped); a family left without machines is dropped. (A family registered in a later data-final-fixes is not checked here;
+--- the runtime skips unknown names as well.)
+do
+	local md = data.raw["mod-data"]["fork-me-network"]
+	local families = md and md.data.machine_families or {}
+	local names = {}
+	for name in pairs(families) do names[#names + 1] = name end
+	table.sort(names)
+	local function machine(name)
+		return (data.raw["assembling-machine"] or {})[name] or (data.raw["furnace"] or {})[name]
+	end
+	for _, name in ipairs(names) do
+		local f = families[name]
+		local kept = {}
+		for _, e in ipairs(f.entities) do
+			if machine(e) then kept[#kept + 1] = e else log("ME-NETWORK: machine family " .. name .. ": " .. e .. " is no crafting machine, dropped") end
+		end
+		f.entities = kept
+		if f.icon_entity and not machine(f.icon_entity) then
+			log("ME-NETWORK: machine family " .. name .. ": icon " .. f.icon_entity .. " is no crafting machine, dropped")
+			f.icon_entity = nil
+		end
+		if #kept == 0 then
+			log("ME-NETWORK: machine family " .. name .. " has no crafting machine, dropped")
+			families[name] = nil
+		end
+	end
+end
+
 --- Issue #561: the ME Memory Card holds its settings per item (its item number), so it never stacks: a mod that raises the
 --- stack of every "me-...-card" in its data stage (Gregtorio Continued's compat file) would break its "not-stackable" flag
 local memory_card = data.raw["selection-tool"]["me-memory-card"]

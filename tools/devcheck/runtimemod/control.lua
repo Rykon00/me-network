@@ -1170,6 +1170,9 @@ qualityup842 = require("qualityup")({ me_place = me_place, power = power, me_rep
 fairsteps769 = require("fairsteps")({ me_place = me_place, power = power, me_report = me_report })
 --- me-network issue #753: x2 .. /4 for a processing pattern's amounts (patternscale.lua)
 patternscale753 = require("patternscale")({ me_report = me_report })
+--- me-network issue #850: the machine (family) in an encoded pattern's tooltip (patternmachine.lua)
+patternmachine850 = require("patternmachine")({ me_place = me_place, power = power, me_report = me_report,
+	me_drive = function(...) return me_drive(...) end, me_connect = function(...) return me_connect(...) end })
 --- me-network issue #750: the limit of a crafting order (orderlimit.lua)
 orderlimit750 = require("orderlimit")({ me_place = me_place, power = power, me_report = me_report })
 --- me-network issue #543: the block slots of the ME windows as inventory elements (blockinv.lua)
@@ -1466,6 +1469,7 @@ local function tests_running()
 	qualityup842.running(check)
 	fairsteps769.running(check)
 	patternscale753.running(check)
+	patternmachine850.running(check)
 	orderlimit750.running(check)
 	blockinv543.running(check)
 	sticky193.running(check)
@@ -2504,6 +2508,7 @@ script.on_nth_tick(10, function()
 	qualityup842.tick()
 	fairsteps769.tick()
 	patternscale753.tick()
+	patternmachine850.tick()
 	orderlimit750.tick()
 	blockinv543.tick()
 	sticky193.tick()
@@ -5509,6 +5514,7 @@ script.on_init(function()
 	for _, f in pairs(margin51.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(busaccel110.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(accel110.setup(s)) do fails[#fails + 1] = f end
+	for _, f in pairs(patternmachine850.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(damaged84.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(refused85.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(tagitem479.setup(s)) do fails[#fails + 1] = f end
