@@ -253,7 +253,12 @@ name you see in your language, issue #295, and the internal name), next to it a 
 tabs (issue #514, only in a game with qualities: a comparator **>**, **<**, **=**, **≥**, **≤** or **≠** (as in the
 game's own filters, issue #520) and **Any quality** or a quality; the game's "Increase quality" / "Decrease quality"
 keys step it while no picker is shown and the cursor is empty, issue #804;
-fluids count as normal quality; the wireless terminal has it too), and four
+fluids count as normal quality; the wireless terminal has it too), under them a row of **item group tabs** (issue #848,
+as the game's crafting menu has: **All** and a tab for every item group the Storage or Crafting tab has something of after
+the search, kind and quality filter, in the game's order; a tab shows only that group's items and fluids, the Crafting tab
+the craftable items whose product is in that group. The choice is yours for every terminal window, like the sort; while the
+chosen group has nothing to show, say during a search that finds nothing of it, the tabs show All, and the group comes back
+when it has something again. Not on the Jobs and Cells tabs), and four
 tabs (the Patterns tab is the **ME Pattern Terminal** since issue #130, below):
 
 * **Storage:** sort (by amount, by name, by quality: higher quality first, then name, then amount; by mod: the mod that adds
@@ -2668,7 +2673,8 @@ says so, and after Enter the handler writes the stored value back (`G.show_numbe
 each shows data from a `*_data` function and changes things through a function of the block's module or a small
 `set_*` helper; the remote interface `gregtorio-me-gui` exposes the same functions to the runtime test. Nothing of a
 window is in storage except the terminal's tab, search, quality filter, picked craft and rows kept at 0
-(`storage.fork_me_terminal[player]`) and the player's sort, its direction and kind (`storage.fork_me_term_prefs[player]`,
+(`storage.fork_me_terminal[player]`) and the player's sort, its direction, kind and item group tab (issue #848: `group`, an
+item group name or nil for All) (`storage.fork_me_term_prefs[player]`,
 issue #602: every terminal window uses them; the tiers and mods to sort by come from `scripts/fork-me-sortkeys.lua`: the
 tiers are read from the runtime prototypes, because a dependent mod rewrites recipes and unlocks after this mod's last data
 stage, once in `on_init` and `on_configuration_changed` (about 0.9 s with Gregtorio) into `storage.fork_me_tiers`).

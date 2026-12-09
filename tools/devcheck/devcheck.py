@@ -1310,6 +1310,7 @@ RUNTIME_TESTS = (
     ("HELDFLUID", "the pipette key for fluids (issue #754)"),
     ("PATTERNSCALE", "scaling a processing pattern's amounts (issue #753)"),
     ("PATTERNMACHINE", "the machine of an encoded pattern (issue #850)"),
+    ("GROUPTERM", "ME Terminal item group tabs (issue #848)"),
     ("BLOCKINV", "ME windows: block slots as inventory elements (issue #543)"),
     ("PATTERNCAP", "ME Pattern Capacity Card (issue #156)"),
     ("IFACETERM", "ME Interface Terminal (issue #336)"),
