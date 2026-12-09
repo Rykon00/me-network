@@ -3143,6 +3143,19 @@ stage, which names this mod's category too: found by the test with Gregtorio, th
 and its beacons). The ME Molecular Assembler keeps it. A category that another mod adds in its own data-final-fixes after this
 one is not in the lists made here, so such a mod lists its machines itself.
 
+**A mod that fills the empty lists itself** (issue #849): Pyanodons Post-processing gives every furnace, assembling machine,
+mining drill, lab, beacon and rocket silo without a list `{ productivity, speed, efficiency, quality }` in its
+data-final-fixes (`prototype.allowed_module_categories = prototype.allowed_module_categories or default_mods`), and
+pyalienlife's farm modules (one category per animal or plant) fit only into the farms, whose lists it sets itself. With no
+dependency between the two, Factorio's load order put this mod's data-final-fixes first (pypostprocessing sits deep behind
+the Py chain), so the lists were already full and every machine took every farm module. `(?) pypostprocessing` in
+`info.json` makes this mod load after it; the loop then finds only lists, and takes this mod's category out of them (none
+holds it). Any mod with the same pattern needs such a hidden optional dependency; the loop itself stays as it is, `nil`
+meaning every category for every other mod. Tested by hand with a stand-in of pypostprocessing behind a chain of four
+dependencies (it must load later than this mod without the dependency, or the test proves nothing): without the
+dependency `assembling-machine-3`, `electric-furnace`, `beacon` and `lab` took the farm category, with it they have the
+four defaults, the farm keeps its own and the ME Molecular Assembler `{ "me-acceleration" }`.
+
 **The recipe is unlocked where the cards are.** A mod that replaced the recipe list of the technology ME Upgrade Cards
 (Gregtorio Continued does) has not heard of the card, so `data-final-fixes.lua` adds the unlock of `me-acceleration-card` to
 that technology when nothing unlocks it (as for the crafting blocks, #6). Gregtorio's compat file can give the card its own

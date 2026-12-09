@@ -38,6 +38,11 @@ end
 --- machines "every category but mold" in its data stage, which names this mod's category too) loses this mod's category. The
 --- ME Molecular Assembler is the one machine that keeps it (its list is only the card). A category another mod adds in its own
 --- data-final-fixes, after this one, is not in the lists made here: such a mod lists its machines itself.
+--- Issue #849: a mod that fills the `nil` lists with defaults of its own in its data-final-fixes must load before this mod
+--- (a hidden optional dependency in info.json), or it finds every list filled here and its defaults never apply. The known
+--- case is Pyanodons: pypostprocessing gives every machine without a list {productivity, speed, efficiency, quality}, and
+--- pyalienlife's farm modules (vrauks, auogs, moss, ...) fit only into the farms, whose lists pyalienlife sets itself.
+--- Loaded before it, this loop gave every assembling machine all of the farm categories.
 do
 	local categories = {}
 	for name in pairs(data.raw["module-category"] or {}) do
