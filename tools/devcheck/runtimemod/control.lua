@@ -1170,6 +1170,11 @@ qualityup842 = require("qualityup")({ me_place = me_place, power = power, me_rep
 fairsteps769 = require("fairsteps")({ me_place = me_place, power = power, me_report = me_report })
 --- me-network issue #753: x2 .. /4 for a processing pattern's amounts (patternscale.lua)
 patternscale753 = require("patternscale")({ me_report = me_report })
+--- me-network issue #850: the machine (family) in an encoded pattern's tooltip (patternmachine.lua)
+groupterm848 = require("groupterm")({ me_place = me_place, power = power, me_report = me_report,
+	me_drive = function(...) return me_drive(...) end, me_connect = function(...) return me_connect(...) end })
+patternmachine850 = require("patternmachine")({ me_place = me_place, power = power, me_report = me_report,
+	me_drive = function(...) return me_drive(...) end, me_connect = function(...) return me_connect(...) end })
 --- me-network issue #750: the limit of a crafting order (orderlimit.lua)
 orderlimit750 = require("orderlimit")({ me_place = me_place, power = power, me_report = me_report })
 --- me-network issue #543: the block slots of the ME windows as inventory elements (blockinv.lua)
@@ -1466,6 +1471,8 @@ local function tests_running()
 	qualityup842.running(check)
 	fairsteps769.running(check)
 	patternscale753.running(check)
+	patternmachine850.running(check)
+	groupterm848.running(check)
 	orderlimit750.running(check)
 	blockinv543.running(check)
 	sticky193.running(check)
@@ -2418,7 +2425,7 @@ local function schedule_digest()
 end
 
 --- the checks of a single tick (margin.lua: the cap of each visit's tick); after the mod's own on_tick (this mod loads later)
-script.on_event(defines.events.on_tick, function() margin51.on_tick() end)
+script.on_event(defines.events.on_tick, function() margin51.on_tick() fluidout827.on_tick() end)
 
 script.on_nth_tick(10, function()
 	if game.tick == 1000 or game.tick == 1400 then log("DEVCHECK-RUNTIME-SCHEDULE " .. game.tick .. " " .. schedule_digest()) end
@@ -2504,6 +2511,8 @@ script.on_nth_tick(10, function()
 	qualityup842.tick()
 	fairsteps769.tick()
 	patternscale753.tick()
+	patternmachine850.tick()
+	groupterm848.tick()
 	orderlimit750.tick()
 	blockinv543.tick()
 	sticky193.tick()
@@ -5509,6 +5518,8 @@ script.on_init(function()
 	for _, f in pairs(margin51.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(busaccel110.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(accel110.setup(s)) do fails[#fails + 1] = f end
+	for _, f in pairs(patternmachine850.setup(s)) do fails[#fails + 1] = f end
+	for _, f in pairs(groupterm848.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(damaged84.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(refused85.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(tagitem479.setup(s)) do fails[#fails + 1] = f end

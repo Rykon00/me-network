@@ -38,6 +38,11 @@ end
 --- machines "every category but mold" in its data stage, which names this mod's category too) loses this mod's category. The
 --- ME Molecular Assembler is the one machine that keeps it (its list is only the card). A category another mod adds in its own
 --- data-final-fixes, after this one, is not in the lists made here: such a mod lists its machines itself.
+--- Issue #849: a mod that fills the `nil` lists with defaults of its own in its data-final-fixes must load before this mod
+--- (a hidden optional dependency in info.json), or it finds every list filled here and its defaults never apply. The known
+--- case is Pyanodons: pypostprocessing gives every machine without a list {productivity, speed, efficiency, quality}, and
+--- pyalienlife's farm modules (vrauks, auogs, moss, ...) fit only into the farms, whose lists pyalienlife sets itself.
+--- Loaded before it, this loop gave every assembling machine all of the farm categories.
 do
 	local categories = {}
 	for name in pairs(data.raw["module-category"] or {}) do
@@ -57,6 +62,41 @@ do
 					entity.allowed_module_categories = kept
 				end
 			end
+		end
+	end
+end
+
+--- Issue #850: the machine families of ME_NETWORK.set_machine_family keep only names of crafting machines and of recipe
+--- categories (one log line per name dropped); a family left without either is dropped. (A family registered in a later
+--- data-final-fixes is not checked here; the runtime skips unknown names as well.)
+do
+	local md = data.raw["mod-data"]["fork-me-network"]
+	local families = md and md.data.machine_families or {}
+	local names = {}
+	for name in pairs(families) do names[#names + 1] = name end
+	table.sort(names)
+	local function machine(name)
+		return (data.raw["assembling-machine"] or {})[name] or (data.raw["furnace"] or {})[name]
+	end
+	local function category(name) return (data.raw["recipe-category"] or {})[name] end
+	local function keep(family, list, exists, what)
+		local kept = {}
+		for _, e in ipairs(list or {}) do
+			if exists(e) then kept[#kept + 1] = e else log("ME-NETWORK: machine family " .. family .. ": " .. e .. " is no " .. what .. ", dropped") end
+		end
+		return kept
+	end
+	for _, name in ipairs(names) do
+		local f = families[name]
+		f.entities = keep(name, f.entities, machine, "crafting machine")
+		f.categories = keep(name, f.categories, category, "recipe category")
+		if f.icon_entity and not machine(f.icon_entity) then
+			log("ME-NETWORK: machine family " .. name .. ": icon " .. f.icon_entity .. " is no crafting machine, dropped")
+			f.icon_entity = nil
+		end
+		if #f.entities == 0 and #f.categories == 0 then
+			log("ME-NETWORK: machine family " .. name .. " has no crafting machine and no recipe category, dropped")
+			families[name] = nil
 		end
 	end
 end

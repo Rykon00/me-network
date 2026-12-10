@@ -1243,6 +1243,9 @@ local function cell_from_tags(name, tags)
 	for key, count in pairs(stored.items or {}) do
 		if type(key) == "string" and type(count) == "number" and count > 0 then
 			local k = alias_key(key)                      -- a replaced item counts as its replacement (issue #3)
+			--- issue #850: an encoded pattern stored with its description (before 0.7.9) is keyed without it
+			local sd = stored.data and stored.data[key]
+			k = M.undescribed_key(k, sd)
 			local old, old_q = legacy_key(k)
 			if old then
 				--- issue #777: an old drive item counts as its ME Drive, its cells (with its fluid) and its card; the cell may
@@ -1258,7 +1261,7 @@ local function cell_from_tags(name, tags)
 			else
 				if not counts[k] then keys[#keys + 1] = k end
 				counts[k] = (counts[k] or 0) + count
-				if stored.data and stored.data[key] then data[k] = stored.data[key] end
+				if sd then data[k] = M.undescribed_data((parse_key(k)), sd) end
 			end
 		end
 	end
@@ -4128,6 +4131,9 @@ function M.storable(stack)
 		label = stack.label
 		if label then color = stack.label_color end
 		tags, desc = stack.tags, stack.custom_description
+		--- issue #850: an item whose description is made from its tags (an encoded pattern, G.describers) is keyed by its tags
+		--- alone; stack_def makes its description anew (one whose describer makes none, a broken pattern, keeps its own)
+		if G.describers[stack.name] and G.described(stack.name, tags) then desc = nil end
 		own = label or (tags and next(tags)) or (desc and desc ~= "")
 	end
 	if class == "plain" or class == "tags" then
@@ -4200,7 +4206,7 @@ local function stack_def(net, key, count)
 		if data.health then def.health = data.health end                -- issue #102: a damaged item comes out as damaged
 		--- (only an item with tags has a description of its own; the terminal shows the one in the key for the others. Issue
 		--- #481: the damage text of a damaged item's key is none of the stack's, also when the item became one with tags later)
-		local d = data.description
+		local d = G.described(name, data.tags) or data.description          -- (issue #850: made anew from the tags)
 		if d and not (type(d) == "table" and d[1] == "fork-me-net.damaged-item") and prototypes.item[name].type == "item-with-tags" then
 			def.custom_description = d
 		end
@@ -5930,11 +5936,33 @@ end
 --- Issue #503: the stored key of an item that no longer exists (a mod removed or renamed it; a JSON migration renames items
 --- in the engine's inventories only, never in `storage`) is the key of its replacement (M.alias: the same quality and tags),
 --- or nil when there is none: it is dropped, as the engine drops removed items. Other keys (fluids too) come back as they are.
-function M.live_key(key)
-	if type(key) ~= "string" or is_fluid_key(key) or key_item_exists(key) then return key end
+--- Issue #850: a key of an item with a describer (G.describers: the encoded pattern) that still has the description in its
+--- data (stored before 0.7.9) is the key without it, as N.storable keys such a stack now; `data` is the key's data where the
+--- caller has it (else it is read from the key).
+function M.live_key(key, data)
+	if type(key) ~= "string" or is_fluid_key(key) then return key end
+	if key_item_exists(key) then return M.undescribed_key(key, data) end
 	local new = alias_key(key)
-	if new ~= key and key_item_exists(new) then return new end
+	if new ~= key and key_item_exists(new) then return M.undescribed_key(new, data) end
 	return nil
+end
+
+--- Issue #850: the data of a key of an item with a describer without its description (N.storable's fields but that one), or
+--- `data` itself for any other item or data without a description
+function M.undescribed_data(name, data)
+	if type(data) ~= "table" or data.description == nil or not G.described(name, data.tags) then return data end
+	return { tags = data.tags or {}, health = data.health, label = data.label, label_color = data.label_color }
+end
+
+--- Issue #850: `key` without the description in its data (see M.live_key); any other key as it is
+function M.undescribed_key(key, data)
+	if not key:find('"description"', 1, true) then return key end
+	local name, q, json = parse_key(key)
+	if not (json and G.describers[name]) then return key end
+	local d = type(data) == "table" and data or helpers.json_to_table(json)
+	local u = M.undescribed_data(name, d)
+	if u == d then return key end
+	return key_of(name, q, helpers.table_to_json(u))
 end
 
 --- Issue #503: a key set ({ key -> true }) with live keys only, nil when empty; `set` itself when nothing changed
@@ -5979,25 +6007,27 @@ end
 function M.live_contents(items, data, note)
 	local dead
 	for key in pairs(items) do
-		if M.live_key(key) ~= key then dead = true break end
+		if M.live_key(key, data and data[key]) ~= key then dead = true break end
 	end
 	if not dead then return nil end
 	local keys = {}
 	for key in pairs(items) do keys[#keys + 1] = key end
 	table.sort(keys)
-	local out, odata = {}, {}
+	local out, odata, live = {}, {}, {}
 	for _, key in ipairs(keys) do
-		local k = M.live_key(key)
+		local k = M.live_key(key, data and data[key])
+		live[key] = k or false
 		if k then out[k] = (out[k] or 0) + items[key] end
 		if k ~= key then note(key, items[key], k) end
 	end
 	for _, key in ipairs(keys) do                     -- (the data of a live key first, a replaced key's only where none)
 		local d = data and data[key]
-		if d and M.live_key(key) == key then odata[key] = d end
+		if d and live[key] == key then odata[key] = d end
 	end
 	for _, key in ipairs(keys) do
-		local k, d = M.live_key(key), data and data[key]
-		if d and k and k ~= key and odata[k] == nil and out[k] then odata[k] = d end
+		local k, d = live[key], data and data[key]
+		--- (issue #850: an encoded pattern's data loses its description with it)
+		if d and k and k ~= key and odata[k] == nil and out[k] then odata[k] = M.undescribed_data((parse_key(k)), d) end
 	end
 	return out, odata
 end
@@ -6007,6 +6037,7 @@ end
 M.dead_names = {}
 function M.note_removed_item(key, count, new)
 	local name = parse_key(key)
+	if new and parse_key(new) == name then return end         -- (issue #850: the same item under a new key, nothing removed)
 	local r = M.dead_names[name]
 	if not r then
 		r = { 0, new and (parse_key(new)) or nil }
@@ -6866,6 +6897,15 @@ remote.add_interface("gregtorio-me-network", {
 		inv.destroy()
 		return n
 	end,
+	--- tests (issue #850): `count` of the key `key` with `data` straight into the cells of one drive, as an older version stored
+	--- it, and the cleaning of the keys that on_configuration_changed runs before the graph rebuild
+	store_key_in_drive = function(drive, key, count, data)
+		local s = state()
+		local d = drive and drive.valid and s.drives[drive.unit_number]
+		return d and store_key_in_drive(s, d, drive.unit_number, key, count, data) or 0
+	end,
+	clean_removed_items = function() M.clean_removed_items() end,
+	live_key = function(key, data) return M.live_key(key, data) end,
 	--- what a build event does for `entity` placed from `stack`
 	built = function(entity, stack) M.on_built(entity, { stack = stack }) end,
 	extract_to = function(entity, target, key, count) return M.extract_to(M.network_of(entity), target, key, count) end,

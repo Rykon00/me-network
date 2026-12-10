@@ -5395,6 +5395,12 @@ remote.add_interface("gregtorio-me-autocraft", {
 	--- the pattern provider (issue #80): slots, the window's slot click, priority, blueprint settings
 	provider_info = function(provider) return M.provider_info(provider) end,
 	insert_pattern = function(provider, stack, slot) return M.insert_pattern(provider, stack, slot) end,
+	--- tests (issue #850): the stack definition of a pattern (nil when it does not validate) and the machine groups of a recipe
+	pattern_stack_def = function(def)
+		local d = P.normalize(def)
+		return d and P.stack_def(d) or nil
+	end,
+	pattern_machines = function(recipe) return P.machines_of(recipe) end,
 	take_pattern = function(provider, slot, target) return M.take_pattern(provider, slot, target) end,
 	provider_click = function(cursor, inventory, provider, slot, shift) return M.provider_click(cursor, inventory, provider, slot, shift) end,
 	--- issue #156: the card slots of a provider (the window's functions and the tests')

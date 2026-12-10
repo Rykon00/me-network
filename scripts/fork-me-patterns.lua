@@ -16,6 +16,7 @@
 --------------------------------------------------------------------------------
 
 local N = require("scripts.fork-me-network")
+local G = require("scripts.fork-me-gui")
 
 local M = {}
 
@@ -333,6 +334,121 @@ local function concat(parts)
 	return concat(groups)
 end
 
+--------------------------------------------------------------------------------
+--- Issue #850: the machine a pattern belongs to (a line of its tooltip). Prototype data only, read once per load (never in
+--- `storage`): the crafting machines (assembling machines and furnaces, not hidden) by crafting category, and the machine
+--- families other mods registered with ME_NETWORK.set_machine_family (mod-data "fork-me-network", machine_families: a family
+--- names its machines, e.g. every tier of a lathe and the steam one, and/or its recipe categories, e.g. `lv-lathe-recipes` to
+--- `uxv-lathe-recipes`; docs/API.md). The machines of a recipe's categories are grouped by the family of the category, else
+--- by the family of the machine, else by fast_replaceable_group, else each is a group of its own; a group is shown by its family's name,
+--- else by its first machine (the lowest crafting speed, then by order and name). At most MACHINE_GROUPS groups, then "+N".
+--- A recipe no machine makes (only by hand) gets no line.
+--------------------------------------------------------------------------------
+
+local MACHINE_GROUPS = 3
+local machine_cache = { by_category = nil, family_of = nil, category_family = nil, families = nil, recipe = {} }
+
+local function machine_facts()
+	if machine_cache.by_category then return end
+	local by_category, family_of, category_family, families = {}, {}, {}, {}
+	local md = prototypes.mod_data["fork-me-network"]
+	local ids = {}
+	for name in pairs(md and md.data.machine_families or {}) do ids[#ids + 1] = name end
+	table.sort(ids)                       -- (a name in two families: the first by family name, the same on every load)
+	for _, name in ipairs(ids) do
+		local f = md.data.machine_families[name]
+		if type(f) == "table" then
+			families[name] = f
+			for _, e in pairs(type(f.entities) == "table" and f.entities or {}) do
+				if type(e) == "string" and not family_of[e] then family_of[e] = name end
+			end
+			for _, c in pairs(type(f.categories) == "table" and f.categories or {}) do
+				if type(c) == "string" and not category_family[c] then category_family[c] = name end
+			end
+		end
+	end
+	for name, proto in pairs(prototypes.get_entity_filtered{ { filter = "type", type = { "assembling-machine", "furnace" } } }) do
+		if not proto.hidden then
+			for category in pairs(proto.crafting_categories or {}) do
+				local list = by_category[category]
+				if not list then
+					list = {}
+					by_category[category] = list
+				end
+				list[#list + 1] = name
+			end
+		end
+	end
+	machine_cache.by_category, machine_cache.family_of, machine_cache.families = by_category, family_of, families
+	machine_cache.category_family = category_family
+end
+
+local function speed_of(proto)
+	local ok, v = pcall(function() return proto.get_crafting_speed() end)
+	return ok and type(v) == "number" and v or 0
+end
+
+--- the machine groups of a recipe: a list of { entity = name shown as its icon, name = LocalisedString } (cached per recipe)
+function M.machines_of(recipe_name)
+	local cached = machine_cache.recipe[recipe_name]
+	if cached then return cached end
+	machine_facts()
+	local recipe = prototypes.recipe[recipe_name]
+	local groups, order = {}, {}
+	local seen = {}
+	for _, category in pairs(recipe and recipe.categories or {}) do
+		for _, name in ipairs(machine_cache.by_category[category] or {}) do
+			if not seen[name] then
+				seen[name] = true
+				local proto = prototypes.entity[name]
+				local family = machine_cache.category_family[category] or machine_cache.family_of[name]
+				local id = family and ("family:" .. family)
+					or (proto.fast_replaceable_group and proto.fast_replaceable_group ~= "" and ("group:" .. proto.fast_replaceable_group))
+					or ("entity:" .. name)
+				local g = groups[id]
+				if not g then
+					g = { family = family, members = {} }
+					groups[id] = g
+					order[#order + 1] = id
+				end
+				g.members[#g.members + 1] = { name = name, speed = speed_of(proto), order = proto.order or "" }
+			end
+		end
+	end
+	local out = {}
+	for _, id in ipairs(order) do
+		local g = groups[id]
+		table.sort(g.members, function(a, b)
+			if a.speed ~= b.speed then return a.speed < b.speed end
+			if a.order ~= b.order then return a.order < b.order end
+			return a.name < b.name
+		end)
+		local first = g.members[1]
+		local f = g.family and machine_cache.families[g.family]
+		local icon = f and type(f.icon_entity) == "string" and prototypes.entity[f.icon_entity] and f.icon_entity or first.name
+		out[#out + 1] = { entity = icon, name = f and f.localised_name or prototypes.entity[first.name].localised_name,
+			sort = (prototypes.entity[icon].order or "") .. "\0" .. icon }
+	end
+	table.sort(out, function(a, b) return a.sort < b.sort end)
+	machine_cache.recipe[recipe_name] = out
+	return out
+end
+
+--- the tooltip line of the machines of a recipe ("\nMachine: [entity=...] Lathe"), or nil when no machine makes it
+function M.machine_line(recipe_name)
+	local list = M.machines_of(recipe_name)
+	if #list == 0 then return nil end
+	local parts = {}
+	for i, m in ipairs(list) do
+		if i > MACHINE_GROUPS then
+			parts[#parts + 1] = { "", ", ", { "fork-me-pattern.tip-machines-more", #list - MACHINE_GROUPS } }
+			break
+		end
+		parts[#parts + 1] = { "", i > 1 and ", " or "", "[entity=" .. m.entity .. "] ", m.name }
+	end
+	return { "", "\n", { #list == 1 and "fork-me-pattern.tip-machine" or "fork-me-pattern.tip-machines", concat(parts) } }
+end
+
 local function row_text(r)
 	if is_fluid(r.key) then
 		local proto = prototypes.fluid[fluid_name(r.key)]
@@ -358,11 +474,26 @@ function M.description(def)
 	else
 		parts[#parts + 1] = { "fork-me-pattern.tip-processing" }
 	end
+	--- issue #850: the machine (family) of a pattern with a recipe; a processing pattern written by hand has none
+	local machines = type(def.recipe) == "string" and prototypes.recipe[def.recipe] and M.machine_line(def.recipe)
+	if machines then parts[#parts + 1] = machines end
 	parts[#parts + 1] = { "", "\n", { "fork-me-pattern.tip-inputs" } }
 	for _, r in ipairs(def.inputs) do parts[#parts + 1] = row_text(r) end
 	parts[#parts + 1] = { "", "\n", { "fork-me-pattern.tip-outputs" } }
 	for _, r in ipairs(def.outputs) do parts[#parts + 1] = row_text(r) end
 	return concat(parts)
+end
+
+--- Issue #850: the description of an encoded pattern is made from its tag (scripts/fork-me-gui.lua describers): what the
+--- network gives out, and what its terminal shows, always has the current text. A pattern that no longer validates keeps the
+--- text of its raw data where that can be made, else none.
+G.describers[M.ENCODED] = function(tags)
+	local raw = tags[M.TAG]
+	if type(raw) ~= "table" then return nil end
+	local def = M.normalize(raw)
+	if def then return M.description(def) end
+	local ok, d = pcall(M.description, raw)
+	return ok and d or nil
 end
 
 --- the item stack definition of an encoded pattern
