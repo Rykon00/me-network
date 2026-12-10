@@ -14,6 +14,13 @@
 ---   * Crafting tab (scripts/fork-me-autocraft.lua): every item or fluid a pattern can make, in the storage
 ---     grid's style. A click picks it: amount field, the plan preview (what is taken from storage, what is
 ---     missing, as slot buttons) and the Craft button.
+---   * Issue #848: a row of item group tabs under the search row, as the game's crafting menu has: "All" and every item group
+---     that the Storage or the Crafting tab (the one shown) has something of after the search, the kind and the quality filter.
+---     A tab shows only that group's entries (an item's or a fluid's prototype group; the Crafting tab: the group of what the
+---     pattern makes); "All" shows everything, as before. One choice for both tabs and every terminal window, the player's
+---     (storage.fork_me_term_prefs[player_index].group: an item group name, nil for All). While the chosen group has nothing to
+---     show (a search that finds nothing of it) the tabs show All, and the choice comes back when the group has something again.
+---     Hidden on the Jobs and Cells tabs.
 ---   * Jobs tab: the crafting jobs of the network with progress and a cancel button.
 ---   * Cells tab: the drives of the network (higher priority first) with their cells; a click on a drive opens
 ---     the drive window, a click on a cell its cell window (scripts/fork-me-windows.lua; "Back" returns here).
@@ -143,10 +150,13 @@ local function info_of(key)
 		if key_info_n >= 50000 then key_info, key_info_n = {}, 0 end   -- (keys with data can be many)
 		if N.is_fluid_key(key) then
 			local name = N.fluid_name(key)                  -- (issue #159: one entry per temperature, "fluid/<name>@<degrees>")
-			i = { fluid = true, name = name, level = level_of("normal"), ok = prototypes.fluid[name] ~= nil }
+			local proto = prototypes.fluid[name]
+			i = { fluid = true, name = name, level = level_of("normal"), ok = proto ~= nil, group = proto and proto.group.name }
 		else
 			local name, quality, json = N.parse_key(key)
-			i = { name = name, quality = quality, level = level_of(quality), special = json ~= nil, ok = prototypes.item[name] ~= nil }
+			local proto = prototypes.item[name]
+			i = { name = name, quality = quality, level = level_of(quality), special = json ~= nil, ok = proto ~= nil,
+				group = proto and proto.group.name }                -- (issue #848: the item group tab it is listed under)
 		end
 		key_info[key] = i
 		key_info_n = key_info_n + 1
@@ -325,6 +335,59 @@ function M.entries(net, filter, sort, kind, fresh, index, view, vsig, quality, d
 	for _, f in ipairs(liquids) do list[#list + 1] = f end
 	if not fresh then per.of[id] = { cver = net.cver, usable = usable, items = items, liquids = liquids, list = list } end
 	return list
+end
+
+--- Issue #848: the item group of a key (an item's or a fluid's prototype group), nil for a prototype that is gone
+function M.group_of(key) return info_of(key).group end
+
+--- Issue #848: the entries of `list` (M.entries') in item group `group`, the groups the list has ({ name -> true }) and the
+--- group that was applied (nil: All, also for a group the list has nothing of). Kept per list (weak: M.entries gives the same
+--- table while nothing changed), so an unchanged window reads its list once.
+local group_views = setmetatable({}, { __mode = "k" })
+function M.by_group(list, group)
+	local v = group_views[list]
+	if not v then                                     -- (the groups and the chosen group's entries in one pass)
+		local present, mine = {}, group and {} or nil
+		for _, e in ipairs(list) do
+			local g = info_of(e.key).group
+			if g then
+				present[g] = true
+				if g == group then mine[#mine + 1] = e end
+			end
+		end
+		v = { present = present, by = {} }
+		if group then v.by[group] = mine end
+		group_views[list] = v
+	end
+	if not (group and v.present[group]) then return list, v.present, nil end
+	local out = v.by[group]
+	if not out then
+		out = {}
+		for _, e in ipairs(list) do
+			if info_of(e.key).group == group then out[#out + 1] = e end
+		end
+		v.by[group] = out
+	end
+	return out, v.present, group
+end
+
+--- Issue #848: the item groups of `present` ({ name -> true }) in the game's order (as its crafting menu shows them); kept per
+--- `present` (weak: the one of a kept list comes back while nothing changed)
+local group_lists = setmetatable({}, { __mode = "k" })
+function M.group_list(present)
+	local kept = group_lists[present]
+	if kept then return kept end
+	local out = {}
+	for name in pairs(present) do
+		if prototypes.item_group[name] then out[#out + 1] = name end
+	end
+	table.sort(out, function(a, b)
+		local oa, ob = prototypes.item_group[a].order, prototypes.item_group[b].order
+		if oa ~= ob then return oa < ob end
+		return a < b
+	end)
+	group_lists[present] = out
+	return out
 end
 
 --- The crafting tab's preview for `amount` of `key`: { ok, reason, runs, steps, reserve = { key -> n },
@@ -640,6 +703,40 @@ local function add_quality_filter(parent, st)
 	return true
 end
 
+--- Issue #848: the row of item group tabs (filled by M.refresh_groups)
+local GROUP_COLUMNS = 8
+local function build_groups(content)
+	local row = content.add{ type = "table", name = "fork_me_groups", column_count = GROUP_COLUMNS }
+	row.style.horizontal_spacing = 0
+	row.style.vertical_spacing = 0
+	row.visible = false
+	return row
+end
+
+--- Issue #848: the group tabs show `groups` (names, in order) after "All", the tab of `chosen` (nil: All) pressed; made
+--- anew only when the groups or the chosen one changed (st.groups_shown), so an open tooltip stays. `groups` nil: hidden.
+function M.refresh_groups(st, frame, groups, chosen)
+	local row = G.find(frame, "fork_me_groups")
+	if not row then return end                                     -- (a window built by an older version)
+	local sig = groups and (tostring(chosen) .. "|" .. table.concat(groups, ",")) or "-"
+	if st.groups_shown == sig and row.visible == (groups ~= nil) then return end
+	st.groups_shown = sig
+	row.clear()
+	row.visible = groups ~= nil
+	if not groups then return end
+	local size = math.floor(WIDTH / GROUP_COLUMNS)
+	local all = row.add{ type = "button", caption = { "fork-me-terminal.group-all" }, style = "filter_group_button_tab_slightly_larger",
+		tooltip = { "fork-me-terminal.group-all-tooltip" }, tags = G.act("term_group", { group = false, what = "all" }) }
+	all.toggled = chosen == nil
+	all.style.width, all.style.height = size, size
+	for _, name in ipairs(groups) do
+		local b = row.add{ type = "sprite-button", sprite = "item-group/" .. name, style = "filter_group_button_tab_slightly_larger",
+			tooltip = prototypes.item_group[name].localised_name, tags = G.act("term_group", { group = name, what = name }) }
+		b.toggled = name == chosen
+		b.style.width, b.style.height = size, size
+	end
+end
+
 --- the row above the tabs: the search field and (issue #514) the quality filter
 function M.build_top(content, st)
 	local top = G.row(content)
@@ -658,7 +755,7 @@ local function build_chest(content, entity)
 	row.add{ type = "label", name = "fork_me_chest_cell_line" }
 	row.add{ type = "empty-widget" }.style.horizontally_stretchable = true
 	row.add{ type = "label", caption = { "fork-me-gui.priority" }, tooltip = { "fork-me-gui.priority-tooltip" } }
-	G.number_field(row, N.get_priority(entity), G.act("chest_priority"), 70, true).tooltip = { "fork-me-gui.priority-tooltip" }
+	G.number_field(row, N.get_priority(entity), G.act("chest_priority"), 70, true).tooltip = G.number_tooltip({ "fork-me-gui.priority-tooltip" })
 	local input = G.row(content)
 	input.add{ type = "label", caption = { "fork-me-terminal.chest-input" } }
 	input.add{ type = "sprite-button", name = "fork_me_chest_input", style = "slot_button", tags = G.act("chest_input") }
@@ -716,6 +813,8 @@ local function open(player, entity)
 	G.label(content, "", WIDTH, nil, "fork_me_net_line")
 	if G.wireless_mode_button then G.wireless_mode_button(content, entity, "pattern") end   -- (issue #210: a wireless window)
 	M.build_top(content, st)
+	build_groups(content)                                          -- (issue #848)
+	st.groups_shown = nil
 	local tabs = content.add{ type = "tabbed-pane", name = "fork_me_tabs", tags = G.act("term_tab") }
 	for _, name in ipairs(chest and CHEST_TABS or TABS) do
 		local tab = tabs.add{ type = "tab", caption = { "fork-me-gui.tab-" .. name } }
@@ -764,12 +863,17 @@ local function refresh_storage(player, st, frame, net)
 	local p = prefs(player.index)                                  -- (issue #602: the player's sort and kind)
 	local sort, kind, desc = p.sort, p.kind, desc_of(p)
 	local items = M.entries(net, st.filter, sort, kind, nil, player.index, view, vsig, st.quality, desc)
+	--- issue #848: the chosen item group's entries
+	local present, group
+	items, present, group = M.by_group(items, p.group)
+	M.refresh_groups(st, frame, M.group_list(present), group)
 	local total = #items
 	--- Issue #602: a row that this window showed and whose amount reached 0 in the network stays in its place, greyed, with 0
 	--- (st.zero: key -> its place), until the window closes or what the list shows changes (sort, direction, kind, search,
 	--- quality filter, view cells); it comes back as a row of its own when the network has the key again.
 	local _, _, qid = quality_test(st.quality)
 	local lid = sort .. "|" .. kind .. "|" .. tostring(desc) .. "|" .. st.filter .. "|" .. (qid or "") .. "|" .. (vsig or "")
+		.. "|" .. (group or "")                                     -- (issue #848)
 	local shown = st.shown
 	local zero = st.zero
 	if type(shown) == "table" and shown.lid == lid then
@@ -862,7 +966,7 @@ local function refresh_storage(player, st, frame, net)
 	end
 end
 
-local function refresh_crafting(st, frame, net, index)
+local function refresh_crafting(st, frame, net, index, chosen)
 	local total, free, _, slots = autocraft.cpu_summary(net)
 	local keys, ignored = autocraft.craftable(net)
 	G.find(frame, "fork_me_craft_info").caption = { "fork-me-craft.info", total, free, #keys, ignored.total or 0,
@@ -871,12 +975,23 @@ local function refresh_crafting(st, frame, net, index)
 	local names = filter ~= "" and Names.names_of(index) or nil      -- (issue #295: the names the player sees)
 	local qcmp, qlevel = quality_test(st.quality)                  -- (issue #514)
 	local crafting = autocraft.crafting_amounts(net)               -- (issue #544: the second number, what jobs craft of it)
-	local shown, sig = {}, {}
+	--- issue #848: the keys the search and the quality filter pass, then those of the chosen item group (its output's group)
+	local passed, present = {}, {}
 	for _, key in pairs(keys) do
 		local fluid = key:sub(1, 6) == "fluid/"
 		local name = fluid and key:sub(7) or N.parse_key(key)
 		if (filter == "" or key:find(filter, 1, true) or Names.matches(names, fluid and "fluid" or "item", name, filter, lower))
-			and (not qcmp or quality_passes(info_of(key).level, qcmp, qlevel)) and #shown < MAX_CRAFT_BUTTONS then
+			and (not qcmp or quality_passes(info_of(key).level, qcmp, qlevel)) then
+			passed[#passed + 1] = key
+			local g = info_of(key).group
+			if g then present[g] = true end
+		end
+	end
+	local group = chosen and present[chosen] and chosen or nil
+	M.refresh_groups(st, frame, M.group_list(present), group)
+	local shown, sig = {}, {}
+	for _, key in ipairs(passed) do
+		if (not group or info_of(key).group == group) and #shown < MAX_CRAFT_BUTTONS then
 			local d = autocraft.describe(key)
 			if d then
 				local count = d.fluid and N.count_key(net, key) or N.count(net, d.name, d.quality)   -- (issue #352: its quality)
@@ -885,7 +1000,7 @@ local function refresh_crafting(st, frame, net, index)
 			end
 		end
 	end
-	sig = table.concat(sig, ",") .. "|" .. tostring(st.pick)
+	sig = table.concat(sig, ",") .. "|" .. tostring(st.pick) .. "|" .. tostring(group)
 	if st.craft_shown ~= sig then
 		st.craft_shown = sig
 		local grid = G.find(frame, "fork_me_craft_grid")
@@ -1027,6 +1142,8 @@ local function status_text(j)
 		return j.wait and { "fork-me-craft.wait-" .. j.wait } or { "fork-me-craft.status-running" }
 	elseif j.status == "failed" then
 		return { "fork-me-craft.status-failed", j.reason or "" }
+	elseif j.status == "done" and j.reason then                -- (issue #842: done with less than asked for)
+		return { "fork-me-craft.status-done-short", j.reason }
 	elseif j.status == "queued" and j.wait == "cpu-bytes" and j.bytes then
 		return { "fork-me-craft.status-queued-bytes", G.fmt(j.bytes) }
 	end
@@ -1123,6 +1240,7 @@ function M.refresh(player, frame)
 	if not net then
 		net_line.caption = { "fork-me-net.status-" .. why }
 		G.find(frame, "fork_me_grid").clear()
+		M.refresh_groups(st, frame, nil)                           -- (issue #848)
 		st.shown, st.craft_shown, st.jobs_shown, st.cells_shown, st.plan_shown = nil, nil, nil, nil, nil
 		return true
 	end
@@ -1135,9 +1253,11 @@ function M.refresh(player, frame)
 	local tab = TABS[tabs.selected_tab_index or 1]
 	st.tab = tabs.selected_tab_index
 	if tab == "storage" then refresh_storage(player, st, frame, net)
-	elseif tab == "crafting" then refresh_crafting(st, frame, net, player.index)
-	elseif tab == "jobs" then refresh_jobs(st, frame, net)
-	else refresh_cells(st, frame, net) end
+	elseif tab == "crafting" then refresh_crafting(st, frame, net, player.index, prefs(player.index).group)
+	else
+		M.refresh_groups(st, frame, nil)                           -- (issue #848: no group tabs on these tabs)
+		if tab == "jobs" then refresh_jobs(st, frame, net) else refresh_cells(st, frame, net) end
+	end
 	return true
 end
 
@@ -1202,6 +1322,14 @@ G.on("term_search", function(event, player, el)
 	local st = st_of(player)
 	if not st then return end
 	st.filter = el.text
+	M.refresh(player)
+end)
+
+--- issue #848: a group tab (false: All); the player's choice for every terminal window
+G.on("term_group", function(event, player, el)
+	if not st_of(player) then return end
+	local group = el.tags.group
+	prefs(player.index).group = type(group) == "string" and group or nil
 	M.refresh(player)
 end)
 
@@ -1353,7 +1481,10 @@ end)
 G.on("chest_priority", function(event, player, el)
 	if event.name ~= defines.events.on_gui_text_changed and event.name ~= defines.events.on_gui_confirmed then return end
 	local st = st_of(player)
-	if st and st.entity and st.entity.valid then N.set_priority(st.entity, tonumber(el.text) or 0) end
+	if not (st and st.entity and st.entity.valid) then return end
+	local n, confirmed = G.field_number(event, player, el, { negative = true })   -- (issue #844: nil sets nothing)
+	if n then N.set_priority(st.entity, n) end
+	if confirmed then G.show_number(el, N.get_priority(st.entity)) end
 end)
 
 G.on("chest_input", function(event, player)
@@ -1380,7 +1511,9 @@ end)
 G.on("term_amount", function(event, player, el)
 	local st = st_of(player)
 	if not st then return end
-	st.amount = math.max(0, math.floor(tonumber(el.text) or 0))
+	local n, confirmed = G.field_number(event, player, el)            -- (issue #844: nil keeps the amount)
+	if n then st.amount = n end
+	if confirmed then G.show_number(el, st.amount or 1) end
 	M.refresh(player)
 end)
 
@@ -1461,10 +1594,21 @@ remote.add_interface("gregtorio-me-terminal", {
 		if views then view, vsig = VC.filter(VC.inventory(terminal, player)) end
 		return net and M.entries(net, filter, sort, kind, fresh, index, view, vsig, quality, desc) or {}
 	end,
+	--- issue #848 (the benchmark): the entries of M.entries (`fresh` as there) in item group `group` (nil: All), as a refresh of
+	--- the Storage tab computes them: how many, the group tabs (names in order) and the group applied. `group` false: the list
+	--- alone, without the group view (the benchmark's line to compare with)
+	group_view = function(terminal, group, fresh)
+		local net = network(terminal)
+		if not net then return 0, {}, nil end
+		local all = M.entries(net, "", "count", "all", fresh)
+		if group == false then return #all, {}, nil end
+		local list, present, applied = M.by_group(all, group)
+		return #list, M.group_list(present), applied
+	end,
 	--- issue #602: the player's sort preference { sort, kind, desc = the direction now }
 	prefs = function(index)
 		local p = prefs(index)
-		return { sort = p.sort, kind = p.kind, desc = desc_of(p) }
+		return { sort = p.sort, kind = p.kind, desc = desc_of(p), group = p.group }     -- (issue #848: group)
 	end,
 	--- issue #602: the tier and the mod of an item or fluid (scripts/fork-me-sortkeys.lua)
 	sort_keys = function(fluid, name) return { tier = SK.tier_of(fluid, name), mod = SK.mod_of(fluid, name) } end,
@@ -1476,6 +1620,8 @@ remote.add_interface("gregtorio-me-terminal", {
 	problem = function(terminal) return problem(terminal) end,
 	--- the crafting tab: preview and the Craft button; the jobs tab; the cells tab
 	craft_preview = function(terminal, key, amount) return M.craft_preview(terminal, key, amount) end,
+	--- issue #844 (tests): the craft amount the crafting tab of player `index` (or a stand-in's) holds
+	player_amount = function(index) local st = state()[index] return st and st.amount end,
 	start_craft = function(terminal, key, amount, cpu) return M.start_craft(terminal, key, amount, cpu) end,
 	cancel_job = function(id) return M.cancel_job(id) end,
 	jobs = function(terminal) return M.jobs(terminal) end,

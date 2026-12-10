@@ -129,6 +129,41 @@ drive. Items removed without a replacement are dropped, as the game drops them f
 ME_NETWORK.replace_item("apatite-lens", "green-sapphire-lens")
 ```
 
+### `ME_NETWORK.set_machine_family(def)`
+
+Since issue #850: the tooltip of an encoded pattern names the machine the pattern belongs to ("Machine: [icon] Lathe").
+Without a family it groups the crafting machines of the pattern's recipe by their `fast_replaceable_group` and shows the
+slowest machine of each group by its own name ("Assembling machine 1"); a machine without a group is a line of its own. A
+mod whose machines come in tiers that share recipe categories but not one `fast_replaceable_group` (or that has steam
+variants of electric machines) names its families here, so that each reads as one line with one name and no tier:
+
+```lua
+-- by recipe categories, the form Gregtorio Continued uses (Rykon00/Gregtorio#853, its
+-- prototypes/201-fork-machine-families.lua): every tier's category of the lathe is "Lathe", whichever machine takes it
+ME_NETWORK.set_machine_family{
+	name = "gregtorio-lathe",                           -- the family's id (a second call with it replaces the family)
+	localised_name = { "gregtorio-machine-family.lathe" },
+	categories = { "lv-lathe-recipes", "mv-lathe-recipes", "hv-lathe-recipes" },
+	icon_entity = "lv-lathe",                           -- optional; default: the slowest of the recipe's machines in it
+}
+-- by machines: a family names its crafting machines
+ME_NETWORK.set_machine_family{
+	name = "my-lathe",
+	localised_name = { "my-mod.lathe" },
+	entities = { "steam-lathe", "lv-lathe", "mv-lathe", "large-lathe" },
+}
+```
+
+A family needs `categories` (names of recipe categories), `entities` (names of crafting machines: assembling machines and
+furnaces; the rocket silo is never shown) or both. A recipe's machines are grouped by the family of the recipe category
+they make it in, else by the family that names the machine; a category or machine named by two families belongs to the
+first by family name. The families are kept in the mod-data `fork-me-network` (`data.machine_families`: { name -> {
+localised_name, entities, categories, icon_entity } }); call it in any data stage of a mod that loads after me-network.
+`data-final-fixes.lua` of me-network drops names that are no crafting machine or no recipe category (and a family left
+with neither) with a log line `ME-NETWORK: machine family ...`; the runtime skips unknown names too, so a family set in a
+later `data-final-fixes.lua` works as well. Which machines make a recipe is not changed by this: a family only names a
+group. The machines of a recipe that are in no family are still grouped and named as above.
+
 ### Helpers of this mod
 
 `add_item`, `add_recipe`, `add_technology` and `unit` are what this mod's own prototype files use (items with the
@@ -268,6 +303,16 @@ The remote interfaces are `gregtorio-me-network` (storage: `insert`, `extract`, 
 `gregtorio-me-fluid-storagebus`, `gregtorio-me-autocraft`, `gregtorio-me-circuit`, `gregtorio-me-fluids`,
 `gregtorio-me-terminal`, `gregtorio-me-gui`, `gregtorio-me-migrate` (names kept from Gregtorio Continued). The tests
 in `tools/devcheck/runtimemod/control.lua` use most of their functions.
+
+Factorissimo 3 (`scripts/fork-me-factorissimo.lua`, the optional mod `factorissimo-2-notnotmelon`): the remote interface
+`me-network-factorissimo` has `info(entity)` (the factory port an ME Cable stands on: `{ key, linked }`, `key` = factory
+id .. ":" .. connection id; nil on no port) and, for the tests, `step()`, `forget()`, `rescan()` and
+`cleanup_as_if_removed()` and `budget(n)`. `gregtorio-me-network` has `set_flink(a, b, side_a, side_b)`,
+`unset_flink(a, b)` and `flink_of(entity)` (the smallest unit it is linked to, nil: none): a factory port link between two
+members on any two surfaces, a graph edge like the one of two ME Wireless Links; a member may have several (`set_flink`
+with `b` nil and `unset_flink` with `b` nil: all of `a` go; the sides are bits of the cable picture, 1 north, 2 east, 4
+south, 8 west, where an ME Cable draws its arm). A mod with rooms of its own can link two ME Cables through its wall with
+it; it must unlink them itself when its wall goes (a removed cable loses its links by itself).
 
 Since 0.2.0 (issue #3): `gregtorio-me-io` takes config rows with fluids (`{ type = "fluid", name, amount }`) and the
 sides of an interface (`set_interface_config(entity, config, sides)`, `set_interface_key`, `set_interface_side`,

@@ -220,7 +220,7 @@ local function open_drive(player, drive, opts)
 	G.label(content, { "fork-me-gui.drive-help" }, WIDTH)
 	local row = G.row(content)
 	row.add{ type = "label", caption = { "fork-me-gui.priority" }, tooltip = { "fork-me-gui.priority-tooltip" } }
-	G.number_field(row, N.get_priority(drive), G.act("drive_priority"), 70, true).tooltip = { "fork-me-gui.priority-tooltip" }
+	G.number_field(row, N.get_priority(drive), G.act("drive_priority"), 70, true).tooltip = G.number_tooltip({ "fork-me-gui.priority-tooltip" })
 	local status = content.add{ type = "label", name = "fork_me_drive_status" }
 	content.add{ type = "flow", name = "fork_me_drive_cells", direction = "vertical" }
 	G.back_button(content, via)
@@ -242,7 +242,10 @@ G.window("drive", { open = open_drive, refresh = M.refresh_drive, entities = { "
 G.on("drive_priority", function(event, player, el)
 	if event.name ~= defines.events.on_gui_text_changed and event.name ~= defines.events.on_gui_confirmed then return end
 	local drive = window_entity(player)
-	if drive then N.set_priority(drive, tonumber(el.text) or 0) end
+	if not drive then return end
+	local n, confirmed = G.field_number(event, player, el, { negative = true })   -- (issue #844: nil sets nothing)
+	if n then N.set_priority(drive, n) end
+	if confirmed then G.show_number(el, N.get_priority(drive)) end
 end)
 
 G.on("drive_slot", function(event, player, el)
@@ -615,8 +618,8 @@ local function qbridge_content(content, entity)
 	G.label(content, { entity.name == qbridge.LINK and "fork-me-gui.wlink-help" or "fork-me-gui.qbridge-help" }, WIDTH)
 	local row = G.row(content)
 	row.add{ type = "label", caption = { "fork-me-gui.qbridge-frequency" }, tooltip = { "fork-me-gui.qbridge-frequency-tooltip" } }
-	local f = row.add{ type = "textfield", name = "fork_me_qb_freq", numeric = true, allow_decimal = false, allow_negative = false,
-		lose_focus_on_confirm = true, tooltip = { "fork-me-gui.qbridge-frequency-tooltip" }, tags = G.act("qb_freq") }
+	local f = row.add{ type = "textfield", name = "fork_me_qb_freq", numeric = false, lose_focus_on_confirm = true,
+		tooltip = G.number_tooltip({ "fork-me-gui.qbridge-frequency-tooltip" }), tags = G.act("qb_freq") }
 	f.style.width = 120
 	G.label(content, "", WIDTH, nil, "fork_me_qb_status")
 	G.label(content, "", WIDTH, nil, "fork_me_qb_power")
@@ -669,13 +672,21 @@ end
 G.window("quantum-bridge", { open = open_qbridge, refresh = M.refresh_qbridge, entities = { qbridge.NAME, qbridge.LINK },
 	shift = M.store_shift, control = M.store_all, message = G.net_message, hint = { "fork-me-gui.store-help" } })
 
+--- Issue #844: the frequency a confirmed field asks for (empty: 0, none), or nil when its text is no number (said so;
+--- the refresh then writes the stored frequency back)
+local function frequency_of(player, el)
+	if el.text:match("^%s*$") then return 0 end
+	return G.field_number({ name = defines.events.on_gui_confirmed }, player, el)
+end
+
 --- the frequency: set when the field is confirmed (Enter; a number, empty: 0, none). Not on every change, which would
 --- link the bridge to each number on the way (typing 12 to 1 first); the game has no event for leaving a field.
 G.on("qb_freq", function(event, player, el)
 	if event.name ~= defines.events.on_gui_confirmed then return end
 	local entity = window_entity(player)
 	if not entity then return end
-	if not qbridge.set_frequency(entity, el.text == "" and 0 or tonumber(el.text)) then
+	local f = frequency_of(player, el)
+	if f and not qbridge.set_frequency(entity, f) then
 		player.create_local_flying_text{ text = { "fork-me-gui.qbridge-frequency-refused" }, create_at_cursor = true }
 	end
 	el.tags = G.act("qb_freq")         -- the refresh writes the stored frequency back (a refused one, 007 as 7)
@@ -692,8 +703,8 @@ function M.p2p_content(content)
 	G.label(content, { "fork-me-gui.p2p-help" }, WIDTH)
 	local row = G.row(content)
 	row.add{ type = "label", caption = { "fork-me-gui.qbridge-frequency" }, tooltip = { "fork-me-gui.p2p-frequency-tooltip" } }
-	local f = row.add{ type = "textfield", name = "fork_me_p2p_freq", numeric = true, allow_decimal = false, allow_negative = false,
-		lose_focus_on_confirm = true, tooltip = { "fork-me-gui.p2p-frequency-tooltip" }, tags = G.act("p2p_freq") }
+	local f = row.add{ type = "textfield", name = "fork_me_p2p_freq", numeric = false, lose_focus_on_confirm = true,
+		tooltip = G.number_tooltip({ "fork-me-gui.p2p-frequency-tooltip" }), tags = G.act("p2p_freq") }
 	f.style.width = 120
 	row.add{ type = "switch", name = "fork_me_p2p_role", left_label_caption = { "fork-me-gui.p2p-input" },
 		right_label_caption = { "fork-me-gui.p2p-output" }, tooltip = { "fork-me-gui.p2p-role-tooltip" }, tags = G.act("p2p_role") }
@@ -746,7 +757,8 @@ G.on("p2p_freq", function(event, player, el)
 	local entity = window_entity(player)
 	if not entity then return end
 	local d = qbridge.p2p.info(entity)
-	if not qbridge.p2p.set(entity, el.text == "" and 0 or tonumber(el.text), d and d.output) then
+	local f = frequency_of(player, el)
+	if f and not qbridge.p2p.set(entity, f, d and d.output) then
 		player.create_local_flying_text{ text = { "fork-me-gui.qbridge-frequency-refused" }, create_at_cursor = true }
 	end
 	el.tags = G.act("p2p_freq")
@@ -994,7 +1006,14 @@ end)
 G.on("lif_amount", function(event, player, el)
 	if event.name ~= defines.events.on_gui_text_changed and event.name ~= defines.events.on_gui_confirmed then return end
 	local entity = window_entity(player)
-	if entity then lif.set_amount(entity, el.tags.tab, el.tags.index, tonumber(el.text) or 0) end
+	if not entity then return end
+	local n, confirmed = G.field_number(event, player, el)            -- (issue #844: nil sets nothing)
+	if n then lif.set_amount(entity, el.tags.tab, el.tags.index, n) end
+	if confirmed then
+		local d = lif.info(entity)
+		local r = d and d[el.tags.tab] and d[el.tags.tab][el.tags.index]
+		G.show_number(el, r and r.amount or 0)
+	end
 end)
 
 G.on("lif_accept", function(event, player, el)
@@ -1339,7 +1358,7 @@ local function open_provider(player, entity, opts)
 	G.label(content, { "fork-me-gui.provider-help" }, WIDTH)
 	local row = G.row(content)
 	row.add{ type = "label", caption = { "fork-me-gui.priority" }, tooltip = { "fork-me-gui.provider-priority-tooltip" } }
-	G.number_field(row, autocraft.get_priority(entity), G.act("prov_priority"), 70, true).tooltip = { "fork-me-gui.provider-priority-tooltip" }
+	G.number_field(row, autocraft.get_priority(entity), G.act("prov_priority"), 70, true).tooltip = G.number_tooltip({ "fork-me-gui.provider-priority-tooltip" })
 	--- issue #335: the blocking mode (it acts on the chests next to the provider only)
 	row = G.row(content)
 	row.add{ type = "label", caption = { "fork-me-gui.provider-blocking" }, tooltip = { "fork-me-gui.provider-blocking-tooltip" } }
@@ -1528,7 +1547,10 @@ end)
 G.on("prov_priority", function(event, player, el)
 	if event.name ~= defines.events.on_gui_text_changed and event.name ~= defines.events.on_gui_confirmed then return end
 	local entity = window_entity(player)
-	if entity then autocraft.set_priority(entity, tonumber(el.text) or 0) end
+	if not entity then return end
+	local n, confirmed = G.field_number(event, player, el, { negative = true })   -- (issue #844: nil sets nothing)
+	if n then autocraft.set_priority(entity, n) end
+	if confirmed then G.show_number(el, autocraft.get_priority(entity)) end
 end)
 
 --------------------------------------------------------------------------------
@@ -1769,17 +1791,30 @@ picker.on_confirm("maint_target", function(player, data, choice)
 	G.refresh_one(player)
 end)
 
+--- issue #844: a row's amount or batch as stored (the field shows it after Enter)
+local function maint_row_value(entity, row, field)
+	local m = circuit.get_maintainer(entity)
+	local r = m and m.rows and m.rows[row]
+	return r and r[field] or 0
+end
+
 G.on("maint_amount", function(event, player, el)
 	if event.name ~= defines.events.on_gui_text_changed and event.name ~= defines.events.on_gui_confirmed then return end
 	local entity = window_entity(player)
-	if entity then circuit.set_maintainer(entity, nil, tonumber(el.text) or 0, nil, el.tags.row or 1) end
+	if not entity then return end
+	local n, confirmed = G.field_number(event, player, el)            -- (issue #844: nil sets nothing)
+	if n then circuit.set_maintainer(entity, nil, n, nil, el.tags.row or 1) end
+	if confirmed then G.show_number(el, maint_row_value(entity, el.tags.row or 1, "amount")) end
 end)
 
 --- issue #351: a row's batch
 G.on("maint_batch", function(event, player, el)
 	if event.name ~= defines.events.on_gui_text_changed and event.name ~= defines.events.on_gui_confirmed then return end
 	local entity = window_entity(player)
-	if entity then circuit.set_maintainer(entity, nil, nil, nil, el.tags.row or 1, tonumber(el.text) or 0) end
+	if not entity then return end
+	local n, confirmed = G.field_number(event, player, el)            -- (issue #844: nil sets nothing)
+	if n then circuit.set_maintainer(entity, nil, nil, nil, el.tags.row or 1, n) end
+	if confirmed then G.show_number(el, maint_row_value(entity, el.tags.row or 1, "batch")) end
 end)
 
 G.on("maint_circuit", function(event, player, el)
@@ -1820,8 +1855,12 @@ G.on("maint_lcond_const", function(event, player, el)
 	local entity = window_entity(player)
 	local l = entity and circuit.get_logistic(entity)
 	if not l then return end
-	l.cond.constant = math.floor(tonumber(el.text) or 0)
-	circuit.set_logistic(entity, nil, l.cond)                 -- (no refresh: the field keeps its focus)
+	local n, confirmed = G.field_number(event, player, el, { negative = true })   -- (issue #844: nil sets nothing)
+	if n then
+		l.cond.constant = n
+		circuit.set_logistic(entity, nil, l.cond)             -- (no refresh: the field keeps its focus)
+	end
+	if confirmed then G.show_number(el, circuit.get_logistic(entity).cond.constant or 0) end
 end)
 
 --- issue #351: craft what the circuit asks
@@ -1852,7 +1891,10 @@ end)
 G.on("maint_cond_const", function(event, player, el)
 	if event.name ~= defines.events.on_gui_text_changed and event.name ~= defines.events.on_gui_confirmed then return end
 	local entity = window_entity(player)
-	if entity then circuit.set_condition(entity, nil, nil, nil, tonumber(el.text) or 0) end
+	if not entity then return end
+	local n, confirmed = G.field_number(event, player, el, { negative = true })   -- (issue #844: nil sets nothing)
+	if n then circuit.set_condition(entity, nil, nil, nil, n) end
+	if confirmed then G.show_number(el, circuit.get_condition(entity).constant) end
 end)
 
 --------------------------------------------------------------------------------
@@ -1995,7 +2037,7 @@ local function open_interface(player, entity, opts)
 	G.label(content, { "fork-me-gui.interface-help" }, WIDTH)
 	local row = G.row(content)                        -- issue #17: the interface's priority
 	row.add{ type = "label", caption = { "fork-me-gui.priority" }, tooltip = { "fork-me-gui.interface-priority-tooltip" } }
-	G.number_field(row, io.get_interface_priority(entity), G.act("if_priority"), 70, true).tooltip = { "fork-me-gui.interface-priority-tooltip" }
+	G.number_field(row, io.get_interface_priority(entity), G.act("if_priority"), 70, true).tooltip = G.number_tooltip({ "fork-me-gui.interface-priority-tooltip" })
 	--- issue #196: the card slots (only the Interface Capacity Card fits), the rows in a list that scrolls when cards add rows
 	row = G.row(content)
 	row.add{ type = "label", caption = { "fork-me-gui.cards" }, tooltip = { "fork-me-gui.interface-cards-tooltip" } }
@@ -2125,7 +2167,7 @@ function M.refresh_interface(player, frame)
 			G.key_button(t, c and io.row_key(c) or nil, G.act("if_item", { index = i }), { "fork-me-gui.key-slot-tooltip" })
 			local f = G.number_field(t, c and c.amount or 0, G.act("if_amount", { index = i }), 70)
 			f.enabled = c ~= nil
-			f.tooltip = c and c.type == "fluid" and { "fork-me-gui.interface-fluid-amount", G.fmt(d.volume) } or nil
+			f.tooltip = G.number_tooltip(c and c.type == "fluid" and { "fork-me-gui.interface-fluid-amount", G.fmt(d.volume) } or nil)
 		end
 	end)
 	local side_sig = { config_sig(d.config, d.slots) }
@@ -2256,13 +2298,22 @@ G.on("if_amount", function(event, player, el)
 	local entity = window_entity(player)
 	if not entity then return end
 	local c = io.get_interface_config(entity)[el.tags.index]
-	if c then io.set_interface_key(entity, el.tags.index, io.row_key(c), tonumber(el.text) or 0) end
+	if not c then return end
+	local n, confirmed = G.field_number(event, player, el)            -- (issue #844: nil sets nothing)
+	if n then io.set_interface_key(entity, el.tags.index, io.row_key(c), n) end
+	if confirmed then
+		c = io.get_interface_config(entity)[el.tags.index]
+		G.show_number(el, c and c.amount or 0)
+	end
 end)
 
 G.on("if_priority", function(event, player, el)
 	if event.name ~= defines.events.on_gui_text_changed and event.name ~= defines.events.on_gui_confirmed then return end
 	local entity = window_entity(player)
-	if entity then io.set_interface_priority(entity, tonumber(el.text) or 0) end
+	if not entity then return end
+	local n, confirmed = G.field_number(event, player, el, { negative = true })   -- (issue #844: nil sets nothing)
+	if n then io.set_interface_priority(entity, n) end
+	if confirmed then G.show_number(el, io.get_interface_priority(entity)) end
 end)
 
 G.on("if_side", function(event, player, el)
@@ -2354,7 +2405,7 @@ local function condition_row(box, prefix, act, c, second, default_cmp)
 	end
 	local field = G.number_field(row, c.constant or 0, G.act(act .. "_const"), 90, true)
 	field.name = prefix .. "_const"
-	field.tooltip = { "fork-me-gui.circuit-condition-constant" }
+	field.tooltip = G.number_tooltip({ "fork-me-gui.circuit-condition-constant" })
 	G.label(box, "", SIDE_WIDTH, nil, prefix .. "_state")
 end
 
@@ -2570,7 +2621,15 @@ for prefix, which in pairs({ cond = "circuit", lcond = "logistic" }) do
 	end)
 	G.on(prefix .. "_const", function(event, player, el)
 		if event.name ~= defines.events.on_gui_text_changed and event.name ~= defines.events.on_gui_confirmed then return end
-		set_condition(player, which, "constant", math.floor(tonumber(el.text) or 0))
+		local n, confirmed = G.field_number(event, player, el, { negative = true })   -- (issue #844: nil sets nothing)
+		if n then set_condition(player, which, "constant", n) end
+		if confirmed then
+			local entity = window_entity(player)
+			if entity and Conn.HOSTS[entity.name] then
+				local _, c = (which == "logistic" and Conn.logistic or Conn.condition)(entity)
+				G.show_number(el, c and c.constant or 0)
+			end
+		end
 	end)
 end
 
@@ -2770,7 +2829,7 @@ local function open_storage_bus(player, entity)
 	M.gfilter_row(content, "fork_me_sbus_gtext", "sbus_gtext")
 	row = G.row(content)
 	row.add{ type = "label", caption = { "fork-me-gui.priority" }, tooltip = { "fork-me-gui.storage-bus-priority-tooltip" } }
-	G.number_field(row, d.priority, G.act("sbus_priority"), 70, true).tooltip = { "fork-me-gui.storage-bus-priority-tooltip" }
+	G.number_field(row, d.priority, G.act("sbus_priority"), 70, true).tooltip = G.number_tooltip({ "fork-me-gui.storage-bus-priority-tooltip" })
 	--- issue #17: the cards, the extract setting, the void warning
 	row = G.row(content)
 	row.add{ type = "label", caption = { "fork-me-gui.cards" }, tooltip = { "fork-me-gui.storage-bus-cards-tooltip" } }
@@ -2866,7 +2925,13 @@ end)
 G.on("sbus_priority", function(event, player, el)
 	if event.name ~= defines.events.on_gui_text_changed and event.name ~= defines.events.on_gui_confirmed then return end
 	local entity = window_entity(player)
-	if entity then sbus.set_priority(entity, tonumber(el.text) or 0) end
+	if not entity then return end
+	local n, confirmed = G.field_number(event, player, el, { negative = true })   -- (issue #844: nil sets nothing)
+	if n then sbus.set_priority(entity, n) end
+	if confirmed then
+		local d = sbus.info(entity)
+		G.show_number(el, d and d.priority or 0)
+	end
 end)
 
 G.on("sbus_filter", function(event, player, el)
@@ -3460,6 +3525,46 @@ remote.add_interface("gregtorio-me-gui", {
 		local ok = M.refresh_p2p({ valid = true, can_reach_entity = function() return true end }, frame, true)
 		return { ok = ok, text = G.find(frame, "fork_me_p2p_freq").text, role = G.find(frame, "fork_me_p2p_role").switch_state,
 			status = G.find(frame, "fork_me_p2p_status").caption, carry = G.find(frame, "fork_me_p2p_carry").caption }
+	end,
+	--- Issue #844 (tests): the number parser of the fields
+	parse_number = function(text, opts) return G.parse_number(text, opts) end,
+	--- Issue #844 (tests): `text` typed into the text field of the stand-in's open window whose action is `act` (and whose
+	--- tags.<field> is `value`, when `field` is given), then its on_gui_text_changed, or with `confirm` its on_gui_confirmed,
+	--- through the action's handler. Returns { text = the field's text afterwards, texts = the stand-in's flying texts }, or
+	--- false when there is no such field.
+	stand_in_type = function(name, act, text, confirm, field, value)
+		local sp = stand_ins[name]
+		local frame = G.window_of(sp)
+		local queue, i, el = { frame }, 1, nil
+		while frame and queue[i] and not el do
+			for _, c in pairs(queue[i].children) do
+				local tags = c.tags or {}
+				if c.type == "textfield" and tags.fork_me_act == act and (field == nil or tags[field] == value) then el = c break end
+				queue[#queue + 1] = c
+			end
+			i = i + 1
+		end
+		if not el then return false end
+		el.text = text
+		local e = confirm and defines.events.on_gui_confirmed or defines.events.on_gui_text_changed
+		G.run_action({ name = e, element = el }, sp, el)
+		return { text = el.text, texts = sp.texts }
+	end,
+	--- Issue #844 (tests): the picker's temperature field in a stand-in of the picker's frame (tags `tags`, without a chosen
+	--- fluid, so Enter does not take it in) in the screen of the stand-in `name` (made with `gui`): `text` typed, then its
+	--- text changed or (`confirm`) confirmed event through the handler. Returns { temperature = the frame's afterwards,
+	--- text = the field's }.
+	picker_temp_view = function(name, tags, text, confirm)
+		local sp = stand_ins[name]
+		local old = sp.gui.screen[picker.NAME]
+		if old then old.destroy() end
+		local frame = sp.gui.screen.add{ type = "frame", name = picker.NAME, tags = tags }
+		local f = frame.add{ type = "textfield", name = "fork_me_pk_temp", tags = G.act("pk_temp") }
+		f.text = text
+		G.run_action({ name = confirm and defines.events.on_gui_confirmed or defines.events.on_gui_text_changed, element = f }, sp, f)
+		local out = { temperature = frame.tags.temperature, text = f.text }
+		frame.destroy()
+		return out
 	end,
 	--- Issue #531: the ME Logistic Interface's window built into a stand-in frame and refreshed: { ok, status, net, rows (the
 	--- request tab's row buttons: { key, red }), asked (the request rows' "asks" captions), accept }

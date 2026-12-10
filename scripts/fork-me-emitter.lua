@@ -344,7 +344,7 @@ local function open(player, entity)
 	row = G.row(content)
 	row.add{ type = "drop-down", name = "fork_me_em_mode", items = { { "fork-me-emitter.mode-high" }, { "fork-me-emitter.mode-low" } },
 		selected_index = d.mode == "low" and 2 or 1, tags = G.act("em_mode") }
-	G.number_field(row, d.amount, G.act("em_amount"), 120).tooltip = { "fork-me-emitter.amount-tooltip" }
+	G.number_field(row, d.amount, G.act("em_amount"), 120).tooltip = G.number_tooltip({ "fork-me-emitter.amount-tooltip" })
 	row = G.row(content)
 	row.add{ type = "label", caption = { "fork-me-emitter.signal" }, tooltip = { "fork-me-emitter.signal-tooltip" } }
 	row.add{ type = "choose-elem-button", name = "fork_me_em_signal", elem_type = "signal", signal = d.signal,
@@ -423,8 +423,12 @@ end)
 G.on("em_amount", function(event, player, el)
 	if event.name ~= defines.events.on_gui_text_changed and event.name ~= defines.events.on_gui_confirmed then return end
 	local entity = window_entity(player)
-	if entity then M.set(entity, { amount = tonumber(el.text) or 0 }) end
-	if event.name == defines.events.on_gui_confirmed then G.refresh_one(player) end
+	local n, confirmed = G.field_number(event, player, el)            -- (issue #844: nil sets nothing)
+	if entity and n then M.set(entity, { amount = n }) end
+	if confirmed then
+		if entity then G.show_number(el, M.get(entity).amount) end
+		G.refresh_one(player)
+	end
 end)
 
 G.on("em_signal", function(event, player, el)
@@ -454,7 +458,7 @@ local function open_adv(player, entity)
 	for i = 1, ROWS do
 		local r = d.rows[i] or {}
 		grid.add{ type = "flow", name = "fork_me_aem_key_" .. i }
-		G.number_field(grid, r.amount or 0, G.act("aem_amount", { row = i }), 100).tooltip = { "fork-me-emitter.amount-tooltip" }
+		G.number_field(grid, r.amount or 0, G.act("aem_amount", { row = i }), 100).tooltip = G.number_tooltip({ "fork-me-emitter.amount-tooltip" })
 		grid.add{ type = "checkbox", name = "fork_me_aem_active_" .. i, state = r.active or false,
 			caption = { "fork-me-emitter.active" }, tooltip = { "fork-me-emitter.active-tooltip" }, tags = G.act("aem_active", { row = i }) }
 		grid.add{ type = "checkbox", name = "fork_me_aem_inverted_" .. i, state = r.inverted or false,
@@ -525,8 +529,13 @@ end)
 G.on("aem_amount", function(event, player, el)
 	if event.name ~= defines.events.on_gui_text_changed and event.name ~= defines.events.on_gui_confirmed then return end
 	local entity = window_entity(player)
-	if entity then M.set(entity, { row = el.tags.row, amount = tonumber(el.text) or 0 }) end
-	if event.name == defines.events.on_gui_confirmed then G.refresh_one(player) end
+	local n, confirmed = G.field_number(event, player, el)            -- (issue #844: nil sets nothing)
+	if entity and n then M.set(entity, { row = el.tags.row, amount = n }) end
+	if confirmed then
+		local r = entity and M.get(entity).rows[el.tags.row]
+		if entity then G.show_number(el, r and r.amount or 0) end
+		G.refresh_one(player)
+	end
 end)
 
 for _, field in ipairs({ "active", "inverted" }) do

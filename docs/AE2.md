@@ -253,7 +253,12 @@ name you see in your language, issue #295, and the internal name), next to it a 
 tabs (issue #514, only in a game with qualities: a comparator **>**, **<**, **=**, **≥**, **≤** or **≠** (as in the
 game's own filters, issue #520) and **Any quality** or a quality; the game's "Increase quality" / "Decrease quality"
 keys step it while no picker is shown and the cursor is empty, issue #804;
-fluids count as normal quality; the wireless terminal has it too), and four
+fluids count as normal quality; the wireless terminal has it too), under them a row of **item group tabs** (issue #848,
+as the game's crafting menu has: **All** and a tab for every item group the Storage or Crafting tab has something of after
+the search, kind and quality filter, in the game's order; a tab shows only that group's items and fluids, the Crafting tab
+the craftable items whose product is in that group. The choice is yours for every terminal window, like the sort; while the
+chosen group has nothing to show, say during a search that finds nothing of it, the tabs show All, and the group comes back
+when it has something again. Not on the Jobs and Cells tabs), and four
 tabs (the Patterns tab is the **ME Pattern Terminal** since issue #130, below):
 
 * **Storage:** sort (by amount, by name, by quality: higher quality first, then name, then amount; by mod: the mod that adds
@@ -1307,8 +1312,9 @@ first, the Space Exploration file on top of it:
   ends with less than asked for only when the network has no more of an ingredient for those runs (nothing is crafted
   for them, the plan is not made again) or after 8 such rounds (a product at a tiny chance must not hold a Crafting CPU
   for ever; a level maintainer or a Crafting Card asks again). Only the job's own item is topped up this way; a part made
-  on the way that came short is taken from the network's stock as before. A processing pattern is not affected: its
-  rows are amounts every run gives.
+  on the way that came short is taken from the network's stock as before (issue #842: or made again when it came in a
+  higher quality). A processing pattern is not affected by chance: its rows are amounts every run gives. A job that ends
+  with less than asked for says so in its status ("Done, short: ...", issue #842).
 - **Surfaces.** An ME Wireless Access Point reaches players on its own surface only; the ME Wireless Link joins blocks on
   one surface. The **ME Quantum Bridge** joins two networks on any two surfaces without a limit: a planet and its orbit,
   an asteroid field, a spaceship in flight (the test links Nauvis with a network in Nauvis Orbit and keeps the link while
@@ -1697,6 +1703,33 @@ an input tunnel on the provider's side, an output tunnel at each machine.
   for both kinds; a tunnel of one kind turns into the other in the crafting window (AE2 attunes a tunnel with a chest or a
   bucket).
 
+## Factorissimo
+
+With **Factorissimo 3** (the mod `factorissimo-2-notnotmelon`) an ME network passes the wall of a factory building through
+a cable, like its belts, pipes and circuit wires do:
+
+* Put an **ME Cable** on the tile outside a port of the building (where a belt or a pipe into the factory would end) and
+  an ME Cable on the tile of the same port inside, on the factory floor. The two cables are neighbours as if they stood
+  side by side: the network outside and the network inside are one network. Each of them draws an arm to the wall.
+  Factorissimo's own port markers show where the ports are; it shows no indicator of its own for an ME Cable (its list
+  of connection kinds is closed to other mods).
+* It costs nothing: no block, no research of its own and no power (a cable draws none).
+* Only the ME Cable passes a port. The ME Underground Cable does not: it is a pipe to ground, which Factorissimo takes
+  for one of its own pipes. Both cables must belong to the same force.
+* One network has one controller, here as everywhere: when the network outside has a controller, build the inside
+  without one. Two controllers in one network are a conflict and the network does not work until one is removed.
+* Remove one of the two cables and the networks are two again. Mine the factory building (or lose it to biters) and
+  the links of all its ports go at once; the cables on its floor stay. Put the building down again, anywhere, with
+  cables on the outside tiles of its ports, and the ports are linked again within a second.
+* A factory that Factorissimo does not run links nothing, as for its own connections: a factory inside a factory
+  without its recursion research. After the research its ports are linked within a few seconds (16 ports a second).
+* Factories in factories work the same way, through each wall on the way. A tile that is a port of two factories (the
+  tile between two buildings that stand a tile apart, or the inside tile of a factory next to a factory in it) needs one
+  cable only: it is linked through both.
+* An old save: when it is loaded with this version, cables that already stand on both tiles of a port are linked. Two
+  networks with a controller each then are one network with two controllers (see above).
+* Factorissimo taken out of a save: every link goes; the factory floors stay as surfaces with the cables on them.
+
 ## Old saves
 
 **A save of ME Network 0.5.0 or later loads with every later version** (0.7.0 was the one exception: it refused saves
@@ -1733,7 +1766,7 @@ Tech `me-autocrafting` (needs `me-storage-64k`, Automation 2 and Circuit network
 | **ME Pattern Terminal Ex** | the same block for processing patterns of up to 32 inputs and 8 outputs or 8 inputs and 32 outputs (issue #416, [below](#the-me-pattern-terminal-ex)); an ME Pattern Terminal, an advanced, a processing unit and an electronic circuit |
 | **ME Interface Terminal** | 1x1 block that lists every pattern provider and ME Interface of the network: take patterns out and put them in from one place, find a provider by what its patterns make or by the machine next to it ([below](#the-me-interface-terminal)) |
 | **ME Blank Pattern** | cheap item (2 per craft, recipe in **Recipes (standalone)**). Encoded in an **ME Pattern Terminal** |
-| **ME Encoded Pattern** | item with tags, stack size 1: one pattern. Its tooltip lists the kind, the inputs and the outputs |
+| **ME Encoded Pattern** | item with tags, stack size 1: one pattern. Its tooltip lists the kind, the machine it belongs to (issue #850: "Machine: Assembling machine 1"; a pattern made from a recipe only, a processing pattern written by hand has no machine line), the inputs and the outputs |
 | **ME Pattern Provider** | 1x1, no power, a member of the network. Holds **9 encoded patterns** (**Pattern Capacity Cards** in its three card slots add 9 each, up to 36); each one is a pattern of the network. The machines on the four tiles around it (or a chest there) do the work |
 | **ME Molecular Assembler** | **1x1** (one tile, like AE2's block) assembling machine for item-only crafting recipes (the item categories of the assembling machine 2, no fluid boxes), speed 2.5, 375 kW (Gregtorio Continued: its own categories and numbers), five module slots for Acceleration Cards. Since issue #560 a **member of the network that carries it**, like a cable (AE2): providers and assemblers touching each other in any arrangement are one network, without cables in between; no power connection: the ME Controller draws its energy usage while it crafts (with its cards' extra use) and a thirtieth of it while it is idle. While its network does not work it is switched off with a status saying why, and with a mark in the world (issue #743): one of the game's alert icons on the block, blinking like the game's alerts: "unplugged" without an ME Controller in its network (also an assembler on its own), "no power" when the ME Controller has none, the warning icon in a controller conflict; the ME Space Molecular Assembler that rests on a planet (Space Exploration) has a steady warning icon. The mark is a render object made when the assembler is switched off and removed when it is switched on |
 | **Crafting blocks** | 1x1 members of the network; a solid rectangle of them with at least one **crafting storage** is a Crafting CPU running one job (see [Crafting CPUs](#crafting-cpus)). The first: a single **ME 1k Crafting Storage** |
@@ -2032,6 +2065,18 @@ first one. Equal patterns in two providers are one pattern: its machines are poo
   what the circuit asks" reads every quality's signal. Normal quality keeps the plain item name everywhere, so patterns,
   plans and jobs of older saves are unchanged. AE2-U's substitution flags (another variant of an ingredient may stand in)
   are not built: a Factorio machine takes its ingredients only in its recipe's quality.
+* **Quality modules in a pattern's machine** (issue #842). A product that the machine makes in a higher quality than the
+  pattern names (the pattern's row or recipe in normal, the machine's quality modules gave an uncommon one) counts for that
+  row: the job's step is not left waiting for a normal item that never comes, whether the product is taken from the
+  machine or comes back into the network (a processing pattern into a chest: the higher qualities of a row are awaited
+  too). The upgraded item keeps its quality and goes into the network with the job's byproducts; it is never handed out as
+  the item that was asked for. What the job then lacks of its item is topped up as for products that come by chance
+  (issue #710, see Space Exploration): more runs of the step that makes it, their ingredients from the network's stock, at
+  most 8 rounds, nothing planned anew. A part made on the way that came upgraded and that the next step lacks is taken
+  from the network's stock, else the step that makes it gets more runs the same way. When neither works (the stock lacks
+  an ingredient, the 8 rounds are used up), the job ends with what it has, at once instead of stalling: its status in the
+  job list reads "Done, short: made 7 of 10 Electric furnace, 3 came in a higher quality", and a job a player started also
+  says so in the chat, with the reason.
 
 ### Patterns in providers: mining, destroying, blueprints
 
@@ -2621,11 +2666,15 @@ the game's window (setting `opened` to the ME window). `G.open_vanilla` lets the
 ME Interface's "Open inventory", a flag in `storage.fork_me_gui_bypass`, cleared by the next open key). The
 terminal step (every 60 ticks) refreshes the open windows (`G.refresh_all`, at most 30, one per player) and closes
 a window whose entity is gone or out of reach; a window rebuilds a part only when its data changed (a signature in
-the part's tags), so focused text fields keep their text. `scripts/fork-me-windows.lua` builds the block windows;
+the part's tags), so focused text fields keep their text. A number field (issue #844) is a plain text field read through
+`G.field_number` (`G.parse_number`: SI suffixes k/M/G/b, then `helpers.evaluate_expression` in `pcall` for `+ - * / ^ ( )`,
+rounded, negative or not, clamped per field): an unfinished text sets nothing while it is typed, an invalid one on Enter
+says so, and after Enter the handler writes the stored value back (`G.show_number`). `scripts/fork-me-windows.lua` builds the block windows;
 each shows data from a `*_data` function and changes things through a function of the block's module or a small
 `set_*` helper; the remote interface `gregtorio-me-gui` exposes the same functions to the runtime test. Nothing of a
 window is in storage except the terminal's tab, search, quality filter, picked craft and rows kept at 0
-(`storage.fork_me_terminal[player]`) and the player's sort, its direction and kind (`storage.fork_me_term_prefs[player]`,
+(`storage.fork_me_terminal[player]`) and the player's sort, its direction, kind and item group tab (issue #848: `group`, an
+item group name or nil for All) (`storage.fork_me_term_prefs[player]`,
 issue #602: every terminal window uses them; the tiers and mods to sort by come from `scripts/fork-me-sortkeys.lua`: the
 tiers are read from the runtime prototypes, because a dependent mod rewrites recipes and unlocks after this mod's last data
 stage, once in `on_init` and `on_configuration_changed` (about 0.9 s with Gregtorio) into `storage.fork_me_tiers`).
@@ -2709,6 +2758,27 @@ kept in the tag `fork_me_pattern` of an encoded pattern item (`scripts/fork-me-p
 `normalize`, identity `id_of`, tooltip `description`, `encode`, `clear`). A crafting pattern's rows are copied from
 its recipe for the tooltip; the planner and the jobs read the recipe itself. The identity of a pattern is
 `c/<recipe>` or `p/<sorted inputs>><sorted outputs>`: equal patterns in several providers are one pattern.
+
+**The machine line of the tooltip** (issue #850, asked for by Sunken): a crafting pattern and a processing pattern filled
+from a recipe name the machines of the recipe's categories (`patterns.machines_of`, cached per recipe for the load; the
+crafting machines by category are read once per load: assembling machines and furnaces that are not hidden, never the
+rocket silo). They are grouped so that every tier of a machine is one line: by the family another mod registered with
+`ME_NETWORK.set_machine_family` (Gregtorio Continued: "Lathe" for every tier and the steam one, `docs/API.md`), else by
+`fast_replaceable_group` (the three assembling machines, the three furnaces), else each machine alone. A group is shown by
+the family's name, else by its slowest machine ("Assembling machine 1"), with its icon; at most 3 groups, then "+N more".
+A recipe no machine makes (by hand only, the rocket part) gets no line. In the base game the iron gear wheel reads
+"Machines: Assembling machine 1, ME Molecular Assembler", iron plate "Machine: Stone furnace".
+
+The description is no part of the network's key of a stored pattern (since 0.7.9): `scripts/fork-me-gui.lua` keeps a
+table of describers (`G.describers`: item name -> function(tags) -> description) in which `fork-me-patterns.lua` puts the
+encoded pattern, `N.storable` keys such an item by its tags alone, and every stack the network gives out, like the
+terminal's tooltip of the key, gets its description made anew. A description that changes with an update (a family a mod
+adds) therefore neither shows an old text nor makes two keys of one pattern. A pattern that no longer validates (its
+recipe is gone) keeps the description it came with in its key. Keys of patterns stored before 0.7.9 (with the description)
+are mapped onto the new key by `on_configuration_changed`'s cleaning of keys (`N.live_key`, `N.undescribed_key`; the cells
+of drives and ME Chests, the storage bus snapshots, a cell item that comes back into a drive), the counts added. The pattern
+provider keeps its patterns as data and writes their items anew, so they always show the line; a pattern lying in a chest
+or an inventory gets it when it next passes through the network, a provider or the ME Pattern Terminal.
 
 `storage.fork_ae2.providers[unit]` holds a provider's `slots` (the patterns exactly as they came out of the items),
 `pending` (blueprint patterns waiting for a blank), `priority`, its position (to drop the patterns of a provider that

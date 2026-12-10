@@ -137,11 +137,15 @@ return function(H)
 			return
 		end
 
-		--- wait until every job ended
+		--- wait until every job ended (the last status seen of each: a finished job leaves the list once more than MAX_FINISHED
+		--- jobs of the map finished after it, scripts/fork-me-autocraft.lua, which the other tests' jobs can make happen first)
 		local function over(j) return not j or j.status == "done" or j.status == "failed" or j.status == "cancelled" end
+		st.seen = st.seen or {}
 		local all = true
 		for _, j in ipairs(JOBS) do
-			if not over(remote.call(AC, "job", st.jobs[j[1]])) then all = false end
+			local job = remote.call(AC, "job", st.jobs[j[1]])
+			if job then st.seen[j[1]] = job.status end
+			if not over(job) then all = false end
 		end
 		if not all then
 			if tick - st.started > TIMEOUT then
@@ -157,7 +161,8 @@ return function(H)
 		local used = 0
 		for _, j in ipairs(JOBS) do
 			local job = remote.call(AC, "job", st.jobs[j[1]])
-			expect(job and job.status == "done", "the job for token " .. j[1] .. " ended as " .. tostring(job and job.status))
+			local status = job and job.status or st.seen[j[1]]
+			expect(status == "done", "the job for token " .. j[1] .. " ended as " .. tostring(status))
 			local n = remote.call(NET, "count", t, "zz-devcheck-grid-token-" .. j[1])
 			expect(n == j[3], "tokens " .. j[1] .. " made: " .. n .. ", expected " .. j[3])
 			used = used + n * grid(j[4])                 -- (what the machines took; the rest came back into the network)

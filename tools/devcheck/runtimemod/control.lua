@@ -1038,6 +1038,12 @@ bench17 = require("workbench")({ me_place = me_place, cable_row = cable_row, pow
 parking38 = require("parking")({ me_place = me_place, cable_row = cable_row, power = power, me_report = me_report })
 --- me-network issue #43: the removal from the cable graph (graph.lua)
 graph43 = require("graph")({ me_place = me_place, me_report = me_report })
+--- the factory port link of the cable graph (flink.lua)
+flink = require("flink")({ me_place = me_place, power = power, me_report = me_report,
+	me_drive = function(...) return me_drive(...) end })
+--- the ME Cable through a factory port of Factorissimo (factorissimo.lua; skipped without it)
+factorissimo_port = require("factorissimo")({ me_place = me_place, power = power, me_report = me_report,
+	me_drive = function(...) return me_drive(...) end })
 --- me-network issue #43: the holder cursors of the storage engine (holders.lua)
 holders43 = require("holders")({ me_place = me_place, me_report = me_report })
 --- me-network issue #38, part 3: the command /me-stats (stats.lua)
@@ -1099,6 +1105,8 @@ sortprefs602 = require("sortprefs")({ me_place = me_place, power = power, me_rep
 	me_connect = me_connect })
 --- me-network issue #677: config slots take the item in the cursor (cursorslot.lua)
 cursorslot677 = require("cursorslot")({ me_place = me_place, power = power, me_report = me_report, me_connect = me_connect })
+--- me-network issue #844: the number fields take SI suffixes and arithmetic (numinput.lua)
+numinput844 = require("numinput")({ me_place = me_place, power = power, me_report = me_report, me_connect = me_connect })
 --- me-network issue #603: the wireless refill (wrefill.lua)
 wrefill603 = require("wrefill")({ me_place = me_place, power = power, me_report = me_report, me_drive = me_drive,
 	me_connect = me_connect })
@@ -1156,10 +1164,17 @@ craftrows751 = require("craftrows")({ me_report = me_report })
 heldfluid754 = require("heldfluid")({ me_report = me_report })
 --- me-network issue #752: machines fed while they work (feeding.lua)
 feeding752 = require("feeding")({ me_place = me_place, power = power, me_report = me_report })
+--- me-network issue #842: products in a higher quality (qualityup.lua)
+qualityup842 = require("qualityup")({ me_place = me_place, power = power, me_report = me_report })
 --- me-network issue #769: the steps of a job share their machines (fairsteps.lua)
 fairsteps769 = require("fairsteps")({ me_place = me_place, power = power, me_report = me_report })
 --- me-network issue #753: x2 .. /4 for a processing pattern's amounts (patternscale.lua)
 patternscale753 = require("patternscale")({ me_report = me_report })
+--- me-network issue #850: the machine (family) in an encoded pattern's tooltip (patternmachine.lua)
+groupterm848 = require("groupterm")({ me_place = me_place, power = power, me_report = me_report,
+	me_drive = function(...) return me_drive(...) end, me_connect = function(...) return me_connect(...) end })
+patternmachine850 = require("patternmachine")({ me_place = me_place, power = power, me_report = me_report,
+	me_drive = function(...) return me_drive(...) end, me_connect = function(...) return me_connect(...) end })
 --- me-network issue #750: the limit of a crafting order (orderlimit.lua)
 orderlimit750 = require("orderlimit")({ me_place = me_place, power = power, me_report = me_report })
 --- me-network issue #543: the block slots of the ME windows as inventory elements (blockinv.lua)
@@ -1429,6 +1444,7 @@ local function tests_running()
 	qualityterm514.running(check)
 	sortprefs602.running(check)
 	cursorslot677.running(check)
+	numinput844.running(check)
 	wrefill603.running(check)
 	holderlists59.running(check)
 	crafter59.running(check)
@@ -1452,8 +1468,11 @@ local function tests_running()
 	craftrows751.running(check)
 	heldfluid754.running(check)
 	feeding752.running(check)
+	qualityup842.running(check)
 	fairsteps769.running(check)
 	patternscale753.running(check)
+	patternmachine850.running(check)
+	groupterm848.running(check)
 	orderlimit750.running(check)
 	blockinv543.running(check)
 	sticky193.running(check)
@@ -1523,6 +1542,8 @@ local function tests_running()
 	dragundo830.running(check)
 	remoteview176.running(check)
 	graph43.running(check)
+	flink.running(check)
+	factorissimo_port.running(check)
 	return running
 end
 
@@ -2404,7 +2425,7 @@ local function schedule_digest()
 end
 
 --- the checks of a single tick (margin.lua: the cap of each visit's tick); after the mod's own on_tick (this mod loads later)
-script.on_event(defines.events.on_tick, function() margin51.on_tick() end)
+script.on_event(defines.events.on_tick, function() margin51.on_tick() fluidout827.on_tick() end)
 
 script.on_nth_tick(10, function()
 	if game.tick == 1000 or game.tick == 1400 then log("DEVCHECK-RUNTIME-SCHEDULE " .. game.tick .. " " .. schedule_digest()) end
@@ -2463,6 +2484,7 @@ script.on_nth_tick(10, function()
 	qualityterm514.tick()
 	sortprefs602.tick()
 	cursorslot677.tick()
+	numinput844.tick()
 	wrefill603.tick()
 	holderlists59.tick()
 	crafter59.tick()
@@ -2486,8 +2508,11 @@ script.on_nth_tick(10, function()
 	craftrows751.tick()
 	heldfluid754.tick()
 	feeding752.tick()
+	qualityup842.tick()
 	fairsteps769.tick()
 	patternscale753.tick()
+	patternmachine850.tick()
+	groupterm848.tick()
 	orderlimit750.tick()
 	blockinv543.tick()
 	sticky193.tick()
@@ -2557,6 +2582,8 @@ script.on_nth_tick(10, function()
 	dragundo830.tick()
 	remoteview176.tick()
 	graph43.tick()
+	flink.tick()
+	factorissimo_port.tick()
 	done_test()
 end)
 
@@ -5491,6 +5518,8 @@ script.on_init(function()
 	for _, f in pairs(margin51.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(busaccel110.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(accel110.setup(s)) do fails[#fails + 1] = f end
+	for _, f in pairs(patternmachine850.setup(s)) do fails[#fails + 1] = f end
+	for _, f in pairs(groupterm848.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(damaged84.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(refused85.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(tagitem479.setup(s)) do fails[#fails + 1] = f end
@@ -5514,10 +5543,12 @@ script.on_init(function()
 	for _, f in pairs(qualityterm514.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(sortprefs602.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(cursorslot677.setup(s)) do fails[#fails + 1] = f end
+	for _, f in pairs(numinput844.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(holderlists59.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(crafter59.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(orderlimit750.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(feeding752.setup(s)) do fails[#fails + 1] = f end
+	for _, f in pairs(qualityup842.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(fairsteps769.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(holders43.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(storable76.setup(s)) do fails[#fails + 1] = f end
@@ -5601,6 +5632,8 @@ script.on_init(function()
 	for _, f in pairs(dragundo830.setup()) do fails[#fails + 1] = f end
 	for _, f in pairs(remoteview176.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(graph43.setup(s)) do fails[#fails + 1] = f end
+	for _, f in pairs(flink.setup(s)) do fails[#fails + 1] = f end
+	for _, f in pairs(factorissimo_port.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(wrefill603.setup(s)) do fails[#fails + 1] = f end
 	log("DEVCHECK-RUNTIME setup failed=" .. #fails .. " (" .. (script.active_mods["gregtorio-continued"] and "with Gregtorio Continued" or "vanilla") .. ")")
 	for _, f in pairs(fails) do log("DEVCHECK-RUNTIME-FAIL " .. f) end

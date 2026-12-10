@@ -19,6 +19,9 @@
 ---   ME_NETWORK.replace_item(old, new)             an item another mod removed or renamed (with a JSON migration): what the
 ---                                                 network stores of `old` becomes `new` when a save is loaded without
 ---                                                 `old` (issue #503; mod-data "fork-me-network", replaced_items)
+---   ME_NETWORK.set_machine_family(def)            name a machine family (def.name, def.localised_name, def.entities and/or
+---                                                 def.categories, optional def.icon_entity): an encoded pattern's tooltip names the family instead of
+---                                                 its machines (issue #850; mod-data "fork-me-network", machine_families)
 ---   ME_NETWORK.removed                            items this mod no longer lets players make: { old item ->
 ---                                                 the item that replaced it }; their recipes are ignored by
 ---                                                 replace_recipe and deleted in data-final-fixes.lua (issue #3)
@@ -188,6 +191,45 @@ function M.replace_item(old, new)
 	local md = data.raw["mod-data"]["fork-me-network"]
 	md.data.replaced_items = md.data.replaced_items or {}
 	md.data.replaced_items[old] = new
+end
+
+--- Issue #850: a machine family for the tooltip of an encoded pattern ("Machine: [entity=...] Lathe"). Without one the tooltip
+--- groups the machines of the pattern's recipe by their fast_replaceable_group and names the first machine of each group; a
+--- family names its machines itself, so that every tier of a machine and its steam variant read as one line with one name and
+--- no tier. `def`: { name = family id, localised_name = LocalisedString, entities = { crafting machine names },
+--- icon_entity = the machine shown as its icon (optional; default: the slowest of the recipe's machines in it) }. A machine
+--- belongs to one family: the first that names it. A second call with the same name replaces the family. Callable in any data
+--- stage of a mod that loads after me-network (data-final-fixes.lua drops names that are no crafting machine, with a log line,
+--- only for families registered before it ran; the runtime ignores unknown names too).
+function M.set_machine_family(def)
+	local function names_of(list, what)
+		if list == nil then return {} end
+		if type(list) ~= "table" then
+			error("ME_NETWORK.set_machine_family(def): def." .. what .. " must be a list of names, got " .. serpent.line(list))
+		end
+		local out = {}
+		for _, e in ipairs(list) do
+			if type(e) ~= "string" then error("ME_NETWORK.set_machine_family(def): def." .. what .. " must be names, got " .. serpent.line(e)) end
+			out[#out + 1] = e
+		end
+		return out
+	end
+	if type(def) ~= "table" or type(def.name) ~= "string" then
+		error("ME_NETWORK.set_machine_family(def): def.name (a string) and def.entities (entity names) or def.categories "
+			.. "(recipe category names), got " .. serpent.line(def))
+	end
+	local entities, categories = names_of(def.entities, "entities"), names_of(def.categories, "categories")
+	if #entities == 0 and #categories == 0 then
+		error("ME_NETWORK.set_machine_family(def): def.entities (entity names) or def.categories (recipe category names), "
+			.. "neither given: " .. serpent.line(def))
+	end
+	if def.icon_entity ~= nil and type(def.icon_entity) ~= "string" then
+		error("ME_NETWORK.set_machine_family(def): def.icon_entity must be an entity name, got " .. serpent.line(def.icon_entity))
+	end
+	local md = data.raw["mod-data"]["fork-me-network"]
+	md.data.machine_families = md.data.machine_families or {}
+	md.data.machine_families[def.name] = { localised_name = def.localised_name or { "?", def.name }, entities = entities,
+		categories = categories, icon_entity = def.icon_entity }
 end
 
 function M.remove_recipe(name)

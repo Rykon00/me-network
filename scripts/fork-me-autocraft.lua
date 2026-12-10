@@ -1461,6 +1461,116 @@ local function def_inputs(def)
 	return l
 end
 
+--- Issue #842: a machine with quality modules makes some products in a higher quality than the pattern names. Such an
+--- item is a result of its run all the same: it counts for the output row of its name in a lower quality (the nearest
+--- one), keeps its own key in the pool and goes into the network with the byproducts when the job closes. (One table of
+--- functions and per-load caches, a field: the main chunk is at Lua's limit of locals.)
+M.UPG = { level = {}, higher = {}, rows = setmetatable({}, { __mode = "k" }), row = setmetatable({}, { __mode = "k" }),
+	keys = setmetatable({}, { __mode = "k" }), NONE = {} }
+
+--- the level of a quality (false: no such quality)
+function M.UPG.quality_level(q)
+	local l = M.UPG.level[q]
+	if l == nil then
+		local p = prototypes.quality[q]
+		l = p and p.level or false
+		M.UPG.level[q] = l
+	end
+	return l
+end
+
+--- the names of the qualities above `q`, in a fixed order
+function M.UPG.higher_qualities(q)
+	local l = M.UPG.higher[q]
+	if not l then
+		l = {}
+		local lv = M.UPG.quality_level(q)
+		if lv then
+			for name, p in pairs(prototypes.quality) do
+				if name ~= "quality-unknown" and p.level > lv then l[#l + 1] = name end
+			end
+			table.sort(l)
+		end
+		M.UPG.higher[q] = l
+	end
+	return l
+end
+
+--- the output rows of a pattern as { key, amount per run, item name, quality level } (a processing pattern its rows, a
+--- crafting pattern its recipe's products in its quality); name and level only for plain items: a key with data never
+--- counts upgraded
+function M.UPG.out_rows(def)
+	local l = M.UPG.rows[def]
+	if not l then
+		l = {}
+		local function add(key, amount)
+			local name, q, json
+			if not is_fluid(key) then name, q, json = N.parse_key(key) end
+			local lv = name and not json and M.UPG.quality_level(q) or nil
+			l[#l + 1] = { key, amount, lv and name or nil, lv or nil }
+		end
+		if def.kind == "crafting" then
+			for _, p in pairs(def_products(def)) do add(key_of(p), p.amount or ((p.amount_min + p.amount_max) / 2)) end
+		else
+			for _, r in ipairs(def.outputs) do add(r.key, r.amount) end
+		end
+		M.UPG.rows[def] = l
+	end
+	return l
+end
+
+--- The output row that `key` counts for: its own row, else the row of its item in the nearest lower quality. Returns the
+--- row's key, its amount per run and true when `key` is such an upgrade; nil and 0 when it is no output of the pattern.
+--- Per pattern definition and key (weak, per load).
+function M.UPG.output_row(def, key)
+	local per = M.UPG.row[def]
+	if not per then
+		per = {}
+		M.UPG.row[def] = per
+	end
+	local r = per[key]
+	if not r then
+		r = M.UPG.NONE
+		local rows = M.UPG.out_rows(def)
+		for i = 1, #rows do
+			if rows[i][1] == key then r = { key, rows[i][2], false } break end
+		end
+		if r == M.UPG.NONE and not is_fluid(key) then
+			local name, q, json = N.parse_key(key)
+			local lv = not json and M.UPG.quality_level(q)
+			if lv then
+				local best
+				for i = 1, #rows do
+					local row = rows[i]
+					if row[3] == name and row[4] < lv and (not best or row[4] > best[4]) then best = row end
+				end
+				if best then r = { best[1], best[2], true } end
+			end
+		end
+		per[key] = r
+	end
+	if r == M.UPG.NONE then return nil, 0, false end
+	return r[1], r[2], r[3]
+end
+
+--- the keys that are credited to the output rows of a pattern: { { row key, { its key, its item in each higher quality } } }
+function M.UPG.credit_keys(def)
+	local l = M.UPG.keys[def]
+	if not l then
+		l = {}
+		for _, row in ipairs(M.UPG.out_rows(def)) do
+			local keys = { row[1] }
+			if row[3] then
+				local _, q = N.parse_key(row[1])
+				for _, hq in ipairs(M.UPG.higher_qualities(q)) do keys[#keys + 1] = N.key_of(row[3], hq) end
+			end
+			l[#l + 1] = { row[1], keys }
+		end
+		M.UPG.keys[def] = l
+	end
+	return l
+end
+
 local function copy_map(t)
 	local c = {}
 	for k, v in pairs(t) do c[k] = v end
@@ -2185,18 +2295,21 @@ end
 
 --- Outputs of processing steps that came back (from the machine or as arrivals): credited to the steps that wait
 --- for `key` (`first`: this step first), at most what their issued runs make. Returns the amount credited.
+--- Issue #842: an item in a higher quality than an output row of the pattern (quality modules) is credited to that row
+--- (`step.received` of the row's key) and counted in `job.upgraded`; the caller keeps it in the pool under its own key.
 local function credit(job, key, amount, first)
 	local left = amount
 	local function give(step)
 		if step.kind ~= "processing" or left <= 0 then return end
-		local per = P.output_of(step.def, key)
-		if per <= 0 then return end
-		local open = step.issued * per - (step.received[key] or 0)
-		if not is_fluid(key) then open = math.floor(open + 1e-9) end
+		local row, per, up = M.UPG.output_row(step.def, key)
+		if not row or per <= 0 then return end
+		local open = step.issued * per - (step.received[row] or 0)
+		if not is_fluid(row) then open = math.floor(open + 1e-9) end
 		local n = math.min(left, open)
 		if n > 0 then
-			step.received[key] = (step.received[key] or 0) + n
+			step.received[row] = (step.received[row] or 0) + n
 			left = left - n
+			if up then job.upgraded = (job.upgraded or 0) + n end
 		end
 	end
 	if first then give(job.steps[first]) end
@@ -2299,11 +2412,17 @@ local function flush_pool(job, net)
 end
 
 --- Everything a machine holds of a lease: products into the pool (items and fluid output boxes). For a
---- processing lease (`step` given) the outputs of its pattern are credited to the step.
-local function collect_output(job, net, machine, map, step)
+--- processing lease (`step` given) the outputs of its pattern are credited to the step. For a crafting lease (`cstep`:
+--- its step) the products in a higher quality than the recipe's are counted in `job.upgraded` (issue #842).
+local function collect_output(job, net, machine, map, step, cstep)
 	local function got(key, n)
 		pool_add(job, key, n)
-		if step then credit(job, key, n, step) end
+		if step then
+			credit(job, key, n, step)
+		elseif cstep then
+			local _, _, up = M.UPG.output_row(cstep.def, key)
+			if up then job.upgraded = (job.upgraded or 0) + n end
+		end
 	end
 	local out = output_inventory(machine)
 	if out then
@@ -2860,7 +2979,7 @@ local function close_lease(s, job, net, lease)
 	local m = lease.machine
 	local step = job.steps[lease.step]
 	if lease.kind == "crafting" then
-		collect_output(job, net, m, lease.fluid)
+		collect_output(job, net, m, lease.fluid, nil, step)
 		take_back_input(job, m, step_ingredients(step), lease.fluid)
 		local runs = lease.runs
 		if lease.finished0 then
@@ -2914,7 +3033,8 @@ end
 function M.unblock(job, net, lease)
 	local m = lease.machine
 	if m.status ~= defines.entity_status.full_output then return false end
-	collect_output(job, net, m, lease.fluid, lease.kind ~= "crafting" and lease.step or nil)
+	local crafting = lease.kind == "crafting"
+	collect_output(job, net, m, lease.fluid, not crafting and lease.step or nil, crafting and job.steps[lease.step] or nil)
 	return true
 end
 
@@ -2998,7 +3118,7 @@ function M.top_up(job, net, lease, step, s)
 		end
 	end
 	if add <= 0 then return false end
-	collect_output(job, net, m, map, processing and lease.step or nil)
+	collect_output(job, net, m, map, processing and lease.step or nil, not processing and step or nil)
 	if not processing then
 		local crafted = m.products_finished - lease.finished0      -- (what it made so far counts now: the job's progress)
 		if crafted > 0 then
@@ -3156,7 +3276,7 @@ local function job_step(s, job, work)
 				local recipe_changed = real.kind == "crafting" and not M.has_recipe(m, real.recipe, real.quality)
 				if recipe_changed and not job.closing then
 					take_back_input(job, m, step_ingredients(step), real.fluid)
-					collect_output(job, net, m, real.fluid)
+					collect_output(job, net, m, real.fluid, nil, step)
 					release_lease(s, job, real)
 					begin_closing(s, job, "failed", { "fork-me-craft.reason-recipe-changed" })
 					progress = true
@@ -3314,6 +3434,8 @@ local function job_step(s, job, work)
 		end
 		job.closing = "done"
 		job.closing_steps = 0
+		job.reason = M.short(job)                          -- (issue #842: less than asked for is said, never silent)
+		if job.reason then M.tell_short(job) end
 		set_wait(job, nil)
 		s.await = nil
 		if flush_pool(job, net) then finish(s, job, "done") end
@@ -3360,6 +3482,20 @@ local function job_step(s, job, work)
 							if short > 0 then
 								local got = N.extract(net, ing.name, ing.quality or "normal", short)
 								if got > 0 then pool_add(job, key, got) job.idle = 0 end
+								--- issue #842: an intermediate that an earlier step made in a higher quality and the
+								--- network lacks: more runs of that step; when there can be none, the job ends with what it
+								--- has (said in its status), instead of failing after STALL_STEPS
+								if got < short then
+									local topped, applies = M.upgrade_top_up(job, net, key, (step.runs - step.issued) * ing.amount - (job.pool[key] or 0))
+									if topped then
+										job.idle = 0
+									elseif applies then
+										begin_closing(s, job, "done", M.short(job, true))
+										M.tell_short(job)
+										set_wait(job, nil)
+										return
+									end
+								end
 							end
 						end
 					end
@@ -3446,11 +3582,14 @@ local function await_index(s)
 					if net then
 						local keys = idx[net.id] or {}
 						idx[net.id] = keys
-						for _, r in ipairs(step.def.outputs) do
-							if waits_for(step, r.key) then
-								local ids = keys[r.key] or {}
-								keys[r.key] = ids
-								if ids[#ids] ~= id then ids[#ids + 1] = id end
+						--- (issue #842: a row's item in every higher quality too, so an arrival finds its job by one lookup)
+						for _, rk in ipairs(M.UPG.credit_keys(step.def)) do
+							if waits_for(step, rk[1]) then
+								for _, k in ipairs(rk[2]) do
+									local ids = keys[k] or {}
+									keys[k] = ids
+									if ids[#ids] ~= id then ids[#ids + 1] = id end
+								end
 							end
 						end
 					end
@@ -3473,9 +3612,11 @@ local function awaiting(net, key)
 	for _, id in ipairs(ids) do
 		local job = s.jobs[id]
 		for _, step in ipairs(job and job.steps or {}) do
-			if step.kind == "processing" and waits_for(step, key) then
-				local per = P.output_of(step.def, key)
-				if per > 0 then n = n + math.max(0, step.issued * per - (step.received[key] or 0)) end
+			if step.kind == "processing" then
+				local row, per = M.UPG.output_row(step.def, key)       -- (issue #842: an upgraded item counts for its row)
+				if row and per > 0 and waits_for(step, row) then
+					n = n + math.max(0, step.issued * per - (step.received[row] or 0))
+				end
 			end
 		end
 	end
@@ -3792,7 +3933,44 @@ end
 --- or after TOP_UPS rounds (a product at a tiny chance must not keep a CPU for ever; the level maintainer or the Crafting
 --- Card that asked starts the next job). Only the step that makes the job's item is topped up: an intermediate that came
 --- short is taken from the network's stock, or stalls the job, as before (step 5 of job_step).
+--- Issue #842: the same for a recipe of a certain yield whose products came in a higher quality (quality modules: the job
+--- counted them, `job.upgraded`, but they are another item than the one asked for), and for an intermediate of such a job
+--- that the next step lacks (M.upgrade_top_up, from step 5). A job that ends with less than asked for says so (M.short).
 M.TOP_UPS = 8
+
+--- `runs` more of `step` to make `short` of `key`: the ingredients of those runs that the pool lacks come from the
+--- network's stock (all of them or nothing). Returns true when it added the runs.
+function M.top_up_step(job, net, step, key, short)
+	local yield = def_yield(step.def, key)
+	if yield <= 0 then return false end
+	local runs = math.ceil(short / yield - 1e-9)
+	local inputs = def_inputs(step.def)
+	local take = {}
+	for j = 1, #inputs do
+		local k = inputs[j][1]
+		local lack = inputs[j][2] * runs - (job.pool[k] or 0)
+		if lack > FLUID_EPS then
+			if is_fluid(k) then lack = lack + FLUID_MARGIN end
+			if base_count(net, k) < lack then return false end
+			take[#take + 1] = { k, lack }
+		end
+	end
+	for _, t in ipairs(take) do
+		local got
+		if is_fluid(t[1]) then
+			got = fluids.remove_key(net, t[1], t[2])
+		else
+			local name, q = N.parse_key(t[1])
+			got = N.extract(net, name, q, t[2])
+		end
+		if got > 0 then pool_add(job, t[1], got) end
+	end
+	step.runs = step.runs + runs
+	job.total_runs = job.total_runs + runs
+	job.topups = (job.topups or 0) + 1
+	return true
+end
+
 function M.chance_top_up(job, net)
 	local key = job.item
 	if job.closing or not key or (job.topups or 0) >= M.TOP_UPS then return false end
@@ -3802,36 +3980,55 @@ function M.chance_top_up(job, net)
 		local step = job.steps[i]
 		local yield, exact = def_yield(step.def, key)
 		if yield > 0 then
-			if exact then return false end
-			local runs = math.ceil(short / yield - 1e-9)
-			local inputs = def_inputs(step.def)
-			local take = {}
-			for j = 1, #inputs do
-				local k = inputs[j][1]
-				local lack = inputs[j][2] * runs - (job.pool[k] or 0)
-				if lack > FLUID_EPS then
-					if is_fluid(k) then lack = lack + FLUID_MARGIN end
-					if base_count(net, k) < lack then return false end
-					take[#take + 1] = { k, lack }
-				end
-			end
-			for _, t in ipairs(take) do
-				local got
-				if is_fluid(t[1]) then
-					got = fluids.remove_key(net, t[1], t[2])
-				else
-					local name, q = N.parse_key(t[1])
-					got = N.extract(net, name, q, t[2])
-				end
-				if got > 0 then pool_add(job, t[1], got) end
-			end
-			step.runs = step.runs + runs
-			job.total_runs = job.total_runs + runs
-			job.topups = (job.topups or 0) + 1
-			return true
+			if exact and (job.upgraded or 0) <= 0 then return false end   -- (issue #842: nothing came in another quality)
+			return M.top_up_step(job, net, step, key, short)
 		end
 	end
 	return false
+end
+
+--- Issue #842: a step of a job with upgraded products lacks `short` of the intermediate `key` (an earlier step made some of
+--- it in a higher quality) and the network has none: more runs of the job's step that makes it, by the rules above
+--- (TOP_UPS, the ingredients from the stock, nothing planned anew). Returns true when it added runs, and as its second
+--- value whether the rule applies (a job with upgraded products and a step that makes `key`): when it applies and no runs
+--- could be added, the job cannot make its item any more and ends with what it has (step 5 of job_step).
+function M.upgrade_top_up(job, net, key, short)
+	if job.closing or (job.upgraded or 0) <= 0 or short <= FLUID_EPS then return false, false end
+	for i = #job.steps, 1, -1 do
+		local step = job.steps[i]
+		if def_yield(step.def, key) > 0 then
+			if (job.topups or 0) >= M.TOP_UPS then return false, true end
+			return M.top_up_step(job, net, step, key, short), true
+		end
+	end
+	return false, false
+end
+
+--- Issue #842: the reason of a job that ends done with less of its item than asked for (nil when it has all): a job's
+--- end with a shortfall is never silent. Called before the pool is flushed (the item still in the pool counts). `always`:
+--- the reason also when the item is all there (a job closed for a missing intermediate).
+function M.short(job, always)
+	local key = job.item
+	if not key then return nil end
+	local made = (job.sent or 0) + (job.pool[key] or 0)
+	if not always and made + (is_fluid(key) and FLUID_MARGIN or FLUID_EPS) >= job.amount then return nil end   -- (fixed point remainders)
+	local d = M.describe(key)
+	local name = d and d.localised_name or key
+	local function fmt(n) return is_fluid(key) and string.format("%.1f", n) or tostring(math.floor(n + 1e-9)) end
+	if (job.upgraded or 0) > 0 then
+		return { "fork-me-craft.reason-short-upgraded", fmt(made), fmt(job.amount), name, tostring(job.upgraded) }
+	end
+	return { "fork-me-craft.reason-short", fmt(made), fmt(job.amount), name }
+end
+
+--- the force of a job a player started is told of its shortfall (a block's job, a level maintainer's or a Crafting Card's,
+--- starts again by itself: its job list says it); once, when the job closes
+function M.tell_short(job)
+	if job.owner then return end
+	local force = job.force and game.forces[job.force]
+	local surface = job.surface and game.get_surface(job.surface)
+	if not (force and force.valid) then return end
+	force.print({ "fork-me-craft.short-message", job.reason, surface and job.pos and N.place.gps(job.pos, surface) or "" })
 end
 
 --- Issue #418: the plan of `amount` more joins `job`: its ingredients are taken out of the network into the job's pool, each
@@ -3968,6 +4165,7 @@ function M.job(id)
 		wait = job.wait, done = job.done_runs, total = job.total_runs, pool = job.pool, sent = job.sent or 0,
 		leases = #job.leases, owner = job.owner, ops = job_ops(s, job), group = job.group, bytes = job_bytes(job),
 		steps = steps, reason = job.reason, problem = job.problem, topups = job.topups or 0, fed = job.fed or 0,
+		upgraded = job.upgraded or 0,                       -- (issue #842: products that came in a higher quality)
 		stepped = job.stepped }                             -- (the tick of its last step: the tests count them, issue #815)
 end
 
@@ -5197,6 +5395,12 @@ remote.add_interface("gregtorio-me-autocraft", {
 	--- the pattern provider (issue #80): slots, the window's slot click, priority, blueprint settings
 	provider_info = function(provider) return M.provider_info(provider) end,
 	insert_pattern = function(provider, stack, slot) return M.insert_pattern(provider, stack, slot) end,
+	--- tests (issue #850): the stack definition of a pattern (nil when it does not validate) and the machine groups of a recipe
+	pattern_stack_def = function(def)
+		local d = P.normalize(def)
+		return d and P.stack_def(d) or nil
+	end,
+	pattern_machines = function(recipe) return P.machines_of(recipe) end,
 	take_pattern = function(provider, slot, target) return M.take_pattern(provider, slot, target) end,
 	provider_click = function(cursor, inventory, provider, slot, shift) return M.provider_click(cursor, inventory, provider, slot, shift) end,
 	--- issue #156: the card slots of a provider (the window's functions and the tests')
