@@ -1,5 +1,6 @@
 ---------------------------------------------------------------------------------------------------
 Version: 0.7.9
+Date: 2026-12-10
   Features:
     - Factorissimo 3 (factorissimo-2-notnotmelon): an ME Cable on the outside tile of a port of a factory building and an ME Cable on the inside tile of the same port are now one network, as if the two cables stood side by side. No block, no research and no power is needed for it; each of the two cables draws an arm to the wall. Only the ME Cable passes a port (the ME Underground Cable is a pipe to ground, which Factorissimo takes for a pipe), both cables must belong to one force, and a factory that Factorissimo does not run (a factory in a factory without its recursion research) links nothing. A factory building that is mined or destroyed takes the links of its ports at once; put down again, its ports are linked within a second. As everywhere, one network has one controller: build the inside of a factory without a controller when the network outside has one.
     - Factorissimo 3, old saves: when a save is loaded with this version, ME Cables that already stand on both tiles of a factory port are linked. Two networks that each have a controller then become one network with two controllers, which does not work until one of them is removed.
