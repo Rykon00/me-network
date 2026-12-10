@@ -5,7 +5,8 @@
 --- plan with; the bonus products of the productivity come on top, so near the end of the job the plant stands at a full
 --- output with a craft it cannot finish while every run has been handed out. Nothing collected its output then and the
 --- job waited forever; a machine at a full output is now emptied at the job's next step (M.unblock).
---- Checked: the plant stood at a full output at least once (else the test shows nothing), the job ends, the water and the
+--- Checked: the plant stood at a full output in at least one tick (else the test shows nothing; looked at every tick, issue
+--- #852: the state lasts until the job's next step, with Gregtorio Continued a single tick), the job ends, the water and the
 --- plates used are exact, the oil is the runs' and the bonus (a multiple of 50 above RUNS x 50), nothing is left in the
 --- plant.
 --- Without the recipe (another mod took the vanilla machine, module, items, fluids or category): nothing to check.
@@ -88,27 +89,26 @@ return function(H)
 			local id, why = remote.call(AC, "start", sc.ctrl, "fluid/crude-oil", RUNS * OUT)
 			expect(id ~= nil, "the job did not start: " .. tostring(why))
 			if not id then return finish() end
-			st.job, st.at, st.phase, st.max_out, st.full = id, tick, "run", 0, 0
+			st.job, st.at, st.phase, st.max_out, st.full_ticks = id, tick, "run", 0, 0
 			return
 		end
 		for i = 1, sc.m.fluids_count do
 			local f = sc.m.get_fluid(i)
 			if f and f.name == "crude-oil" then st.max_out = math.max(st.max_out, f.amount) end
 		end
-		if sc.m.status == defines.entity_status.full_output then st.full = st.full + 1 end
 		local j = remote.call(AC, "job", st.job) or {}
 		if j.status ~= "done" then
 			if j.status == "failed" or j.status == "cancelled" or tick > st.at + TIMEOUT then
 				expect(false, "the job did not end: " .. serpent.line({ j.status, j.reason, j.done, j.total, j.wait, j.problem }, { comment = false })
 					.. "; the network has " .. fluid("crude-oil") .. " crude oil, the machine holds " .. held()
 					.. " (" .. tostring(sc.m.crafting_progress) .. " progress, " .. sc.m.products_finished .. " crafts, at a full output in "
-					.. st.full .. " checks)")
+					.. st.full_ticks .. " ticks)")
 				finish()
 			end
 			return
 		end
 		local oil = fluid("crude-oil")
-		expect(st.full > 0, "the plant never stood at a full output: the test shows nothing (at most " .. st.max_out .. " in its box)")
+		expect(st.full_ticks > 0, "the plant never stood at a full output: the test shows nothing (at most " .. st.max_out .. " in its box)")
 		expect(oil > RUNS * OUT and math.abs(oil / OUT - math.floor(oil / OUT + 0.5)) < 0.001 and oil <= RUNS * OUT * 1.3 + 0.01,
 			"after the job: " .. oil .. " crude oil, expected a multiple of " .. OUT .. " above " .. RUNS * OUT .. " (the bonus) and at most "
 			.. RUNS * OUT * 1.3)
@@ -117,7 +117,17 @@ return function(H)
 			.. (WATER - RUNS * WATER_PER))
 		expect(held() == "", "fluid left in the machine: " .. held())
 		return finish(string.format("%d runs with productivity ended after %d ticks with %d crude oil (%d and the bonus); the plant "
-			.. "stood at a full output (%d in its box) in %d checks and was emptied", RUNS, tick - st.at, oil, RUNS * OUT, st.max_out, st.full))
+			.. "stood at a full output (%d in its box) in %d ticks and was emptied", RUNS, tick - st.at, oil, RUNS * OUT, st.max_out, st.full_ticks))
+	end
+
+	--- every tick while the job runs (issue #852): the full output lasts until the job's next step (M.unblock), often less than
+	--- the ten ticks between two calls of T.tick, so a sample there missed it with Gregtorio Continued's timing (one tick)
+	function T.on_tick()
+		local st = storage.fluidout827
+		if not (st and st.phase == "run" and not st.done) then return end
+		local m = storage.fluidout827_scene and storage.fluidout827_scene.m
+		if not (m and m.valid) then return end
+		if m.status == defines.entity_status.full_output then st.full_ticks = (st.full_ticks or 0) + 1 end
 	end
 
 	function T.running(check) check(storage.fluidout827 and storage.fluidout827.done, "a job on a machine with a full fluid output") end

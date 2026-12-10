@@ -2425,7 +2425,7 @@ local function schedule_digest()
 end
 
 --- the checks of a single tick (margin.lua: the cap of each visit's tick); after the mod's own on_tick (this mod loads later)
-script.on_event(defines.events.on_tick, function() margin51.on_tick() end)
+script.on_event(defines.events.on_tick, function() margin51.on_tick() fluidout827.on_tick() end)
 
 script.on_nth_tick(10, function()
 	if game.tick == 1000 or game.tick == 1400 then log("DEVCHECK-RUNTIME-SCHEDULE " .. game.tick .. " " .. schedule_digest()) end
