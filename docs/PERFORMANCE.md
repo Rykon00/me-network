@@ -5352,3 +5352,47 @@ the processing jobs stayed at "outputs" (the chest's job counted 0 awaited uncom
 network), the chain at "ingredients", and the crafting jobs ended done with no normal item; with the change every job
 ends with its amount, the upgraded products in the network, and a job without stock for more runs ends at once, done, with
 "made 0 of 2 Wooden chest, 2 came in a higher quality" in its status.
+
+## Item group tabs in the ME Terminal (issue #848), and the pattern tooltip's machine (issue #850)
+
+**What runs where.** The group tabs cost nothing while no terminal window is open: they are computed at a window's refresh
+(once per second, and at a click). A refresh of the Storage tab takes the terminal's list (`M.entries`, unchanged) and
+`M.by_group` of it: on a new list one pass over its entries that finds the groups it has and the chosen group's entries (the
+group of a key is read once per key into `info_of`'s cache), kept per list in a weak table, so a refresh while nothing changed
+reads two table lookups; the tab names in the game's order (`M.group_list`) are kept with the list's groups. The Crafting tab
+adds the group test to its existing loop over the craftable keys. The tab buttons are made anew only when the groups or the
+chosen tab change. Issue #850 adds nothing periodic either: the machine line is made when a pattern's description is made
+(a stack written, a terminal tooltip of a new key), the machine lookup cached per recipe for the load; `N.live_key` gets a
+plain `string.find` for keys that exist.
+
+**What a refresh computes** (`bench --profile 1000,5000`, the profile run's window lines, µs per call, the median of three
+runs; the bench network holds 951 keys in 8 item groups; "no copy": the remote returns only a count, unlike the older
+`terminal entries` lines, which hold the remote's copy of the list):
+
+| | 1000: without tabs | 1000: with tabs | 5000: without tabs | 5000: with tabs |
+|---|---|---|---|---|
+| fresh list (All / a group) | 3687 | 2198 / 2380 | 2197 | 2873 / 2958 |
+| nothing changed | 5.1 | 7.1 | 5.4 | 7.7 |
+| one amount changed | 1151 | 1753 | 1980 | 2259 |
+
+A fresh list lies within the run-to-run spread (2000 to 3900 µs for the same line). A window whose list changed pays 0.3 to
+0.6 ms more per refresh for the second view of 951 entries, once per second while it is open. Before the one-pass and the kept
+tab names (commit "one pass and a kept tab list per refresh") an unchanged window took 47 to 53 µs with the tabs, from
+sorting the tab names at every refresh.
+
+**Cost of the ticks.** `bench --check 32382aa` (`main`), three rounds in turns, Factorio 2.1.25 headless in a cloud container
+(four cores):
+
+| | main | #849, #850, #848 |
+|---|---|---|
+| 100: script avg / p99 ms | 0.210 / 2.01 | 0.215 / 2.31 |
+| 1000: script avg / p99 ms | 0.412 / 2.46 | 0.412 / 2.30 |
+| 5000: script avg / p99 ms | 1.082 / 3.86 | 1.055 / 3.68 |
+| 5000: ticks over 5 ms | 21 | 18 |
+| 5000: Lua alloc KB per tick | 53.51 | 53.51 |
+| 5000: mod heap alive kB | 59 810 | 59 830 |
+| every size: items/s, fluid/s, provider crafts/s, latencies, starved arrivals, pair machines' utilisation | | identical |
+
+Regressions beyond the noise: 0. A first run of the same check failed at 1000 (script avg 0.381 -> 0.462 ms, p99, gc) in all
+three rounds; `--check 32382aa --sizes 1000 --runs 5` right after gave 0.424 -> 0.423 ms and the second full check above
+0.412 -> 0.412, with the Lua allocation per tick identical in all of them: a slow phase of the container, not the change.
