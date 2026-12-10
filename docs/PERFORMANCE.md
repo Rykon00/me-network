@@ -5396,3 +5396,19 @@ sorting the tab names at every refresh.
 Regressions beyond the noise: 0. A first run of the same check failed at 1000 (script avg 0.381 -> 0.462 ms, p99, gc) in all
 three rounds; `--check 32382aa --sizes 1000 --runs 5` right after gave 0.424 -> 0.423 ms and the second full check above
 0.412 -> 0.412, with the Lua allocation per tick identical in all of them: a slow phase of the container, not the change.
+
+**The feed scene and #850** (`bench --feed-only --runs 3`, once with `--from-ref 32382aa` (`main`) and once with the working
+copy, one after the other; `--check` does not run it). Its jobs hand out crafting and processing patterns all the time, the
+part of autocrafting nearest to the patterns; #850 changes only how a pattern's description is made and keyed, so the scene
+should not move:
+
+| feed scene (27 machines) | main: script avg / p99 ms | #850: script avg / p99 ms | throughput, top-ups |
+|---|---|---|---|
+| chain | 0.154 / 1.55 | 0.147 / 1.39 | identical (112.4/s, 4261) |
+| fluid | 0.152 / 1.30 | 0.137 / 1.21 | identical (112.5/s, 2502) |
+| items | 0.097 / 0.74 | 0.089 / 0.66 | identical (112.5/s, 873) |
+| processing | 0.100 / 0.79 | 0.092 / 0.72 | identical (112.5/s, 873) |
+
+Machine utilisation 100 % (the chain's processing step 99.9 %) in both, the mod's heap after a collection 4.30 to 4.38 MB in
+both. The working copy is a little lower everywhere, within the spread of one version's runs (`main`'s items scene: 0.060 to
+0.109 ms): no difference.
