@@ -346,13 +346,17 @@ function M.group_of(key) return info_of(key).group end
 local group_views = setmetatable({}, { __mode = "k" })
 function M.by_group(list, group)
 	local v = group_views[list]
-	if not v then
-		local present = {}
+	if not v then                                     -- (the groups and the chosen group's entries in one pass)
+		local present, mine = {}, group and {} or nil
 		for _, e in ipairs(list) do
 			local g = info_of(e.key).group
-			if g then present[g] = true end
+			if g then
+				present[g] = true
+				if g == group then mine[#mine + 1] = e end
+			end
 		end
 		v = { present = present, by = {} }
+		if group then v.by[group] = mine end
 		group_views[list] = v
 	end
 	if not (group and v.present[group]) then return list, v.present, nil end
@@ -367,8 +371,12 @@ function M.by_group(list, group)
 	return out, v.present, group
 end
 
---- Issue #848: the item groups of `present` ({ name -> true }) in the game's order (as its crafting menu shows them)
+--- Issue #848: the item groups of `present` ({ name -> true }) in the game's order (as its crafting menu shows them); kept per
+--- `present` (weak: the one of a kept list comes back while nothing changed)
+local group_lists = setmetatable({}, { __mode = "k" })
 function M.group_list(present)
+	local kept = group_lists[present]
+	if kept then return kept end
 	local out = {}
 	for name in pairs(present) do
 		if prototypes.item_group[name] then out[#out + 1] = name end
@@ -378,6 +386,7 @@ function M.group_list(present)
 		if oa ~= ob then return oa < ob end
 		return a < b
 	end)
+	group_lists[present] = out
 	return out
 end
 
@@ -1586,11 +1595,14 @@ remote.add_interface("gregtorio-me-terminal", {
 		return net and M.entries(net, filter, sort, kind, fresh, index, view, vsig, quality, desc) or {}
 	end,
 	--- issue #848 (the benchmark): the entries of M.entries (`fresh` as there) in item group `group` (nil: All), as a refresh of
-	--- the Storage tab computes them: how many, the group tabs (names in order) and the group applied
+	--- the Storage tab computes them: how many, the group tabs (names in order) and the group applied. `group` false: the list
+	--- alone, without the group view (the benchmark's line to compare with)
 	group_view = function(terminal, group, fresh)
 		local net = network(terminal)
 		if not net then return 0, {}, nil end
-		local list, present, applied = M.by_group(M.entries(net, "", "count", "all", fresh), group)
+		local all = M.entries(net, "", "count", "all", fresh)
+		if group == false then return #all, {}, nil end
+		local list, present, applied = M.by_group(all, group)
 		return #list, M.group_list(present), applied
 	end,
 	--- issue #602: the player's sort preference { sort, kind, desc = the direction now }

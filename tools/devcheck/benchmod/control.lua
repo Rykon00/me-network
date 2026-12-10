@@ -2401,6 +2401,13 @@ local function engine_profile(b)
 		--- the entries of one group), against the fresh list alone above; and of the kept list while nothing changed (a version
 		--- before #848 has no group_view: skipped)
 		if remote.interfaces[TERM].group_view then
+			time_it("window: terminal entries without group tabs (fresh list, no copy)", 20, function() return remote.call(TERM, "group_view", term, false, true) end, out)
+			remote.call(TERM, "group_view", term, false)
+			time_it("window: terminal entries without group tabs, nothing changed (no copy)", 20, function() return remote.call(TERM, "group_view", term, false) end, out)
+			time_it("window: terminal entries without group tabs, one amount changed (no copy)", 20, function(i)
+				if i % 2 == 1 then remote.call(NET, "insert", b.anchor, "iron-plate", 1) else remote.call(NET, "extract", b.anchor, "iron-plate", 1) end
+				return remote.call(TERM, "group_view", term, false)
+			end, out)
 			time_it("window: terminal entries + group tabs, All (fresh list)", 20, function() return remote.call(TERM, "group_view", term, nil, true) end, out)
 			time_it("window: terminal entries + group tabs, intermediate-products (fresh list)", 20,
 				function() return remote.call(TERM, "group_view", term, "intermediate-products", true) end, out)
