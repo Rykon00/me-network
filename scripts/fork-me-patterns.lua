@@ -338,24 +338,32 @@ end
 --- Issue #850: the machine a pattern belongs to (a line of its tooltip). Prototype data only, read once per load (never in
 --- `storage`): the crafting machines (assembling machines and furnaces, not hidden) by crafting category, and the machine
 --- families other mods registered with ME_NETWORK.set_machine_family (mod-data "fork-me-network", machine_families: a family
---- names its machines, e.g. every tier of a lathe and the steam one; docs/API.md). The machines of a recipe's categories are
---- grouped by family, else by fast_replaceable_group, else each is a group of its own; a group is shown by its family's name,
+--- names its machines, e.g. every tier of a lathe and the steam one, and/or its recipe categories, e.g. `lv-lathe-recipes` to
+--- `uxv-lathe-recipes`; docs/API.md). The machines of a recipe's categories are grouped by the family of the category, else
+--- by the family of the machine, else by fast_replaceable_group, else each is a group of its own; a group is shown by its family's name,
 --- else by its first machine (the lowest crafting speed, then by order and name). At most MACHINE_GROUPS groups, then "+N".
 --- A recipe no machine makes (only by hand) gets no line.
 --------------------------------------------------------------------------------
 
 local MACHINE_GROUPS = 3
-local machine_cache = { by_category = nil, family_of = nil, families = nil, recipe = {} }
+local machine_cache = { by_category = nil, family_of = nil, category_family = nil, families = nil, recipe = {} }
 
 local function machine_facts()
 	if machine_cache.by_category then return end
-	local by_category, family_of, families = {}, {}, {}
+	local by_category, family_of, category_family, families = {}, {}, {}, {}
 	local md = prototypes.mod_data["fork-me-network"]
-	for name, f in pairs(md and md.data.machine_families or {}) do
-		if type(f) == "table" and type(f.entities) == "table" then
+	local ids = {}
+	for name in pairs(md and md.data.machine_families or {}) do ids[#ids + 1] = name end
+	table.sort(ids)                       -- (a name in two families: the first by family name, the same on every load)
+	for _, name in ipairs(ids) do
+		local f = md.data.machine_families[name]
+		if type(f) == "table" then
 			families[name] = f
-			for _, e in pairs(f.entities) do
+			for _, e in pairs(type(f.entities) == "table" and f.entities or {}) do
 				if type(e) == "string" and not family_of[e] then family_of[e] = name end
+			end
+			for _, c in pairs(type(f.categories) == "table" and f.categories or {}) do
+				if type(c) == "string" and not category_family[c] then category_family[c] = name end
 			end
 		end
 	end
@@ -372,6 +380,7 @@ local function machine_facts()
 		end
 	end
 	machine_cache.by_category, machine_cache.family_of, machine_cache.families = by_category, family_of, families
+	machine_cache.category_family = category_family
 end
 
 local function speed_of(proto)
@@ -392,7 +401,7 @@ function M.machines_of(recipe_name)
 			if not seen[name] then
 				seen[name] = true
 				local proto = prototypes.entity[name]
-				local family = machine_cache.family_of[name]
+				local family = machine_cache.category_family[category] or machine_cache.family_of[name]
 				local id = family and ("family:" .. family)
 					or (proto.fast_replaceable_group and proto.fast_replaceable_group ~= "" and ("group:" .. proto.fast_replaceable_group))
 					or ("entity:" .. name)

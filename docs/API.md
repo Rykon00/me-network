@@ -138,20 +138,29 @@ mod whose machines come in tiers that share recipe categories but not one `fast_
 variants of electric machines) names its families here, so that each reads as one line with one name and no tier:
 
 ```lua
--- Gregtorio Continued (Rykon00/Gregtorio#853): every tier of the lathe, its steam variant and the multiblock are "Lathe"
+-- by recipe categories, the form Gregtorio Continued uses (Rykon00/Gregtorio#853, its
+-- prototypes/201-fork-machine-families.lua): every tier's category of the lathe is "Lathe", whichever machine takes it
 ME_NETWORK.set_machine_family{
-	name = "lathe",                                     -- the family's id (a second call with it replaces the family)
+	name = "gregtorio-lathe",                           -- the family's id (a second call with it replaces the family)
 	localised_name = { "gregtorio-machine-family.lathe" },
-	entities = { "steam-lathe", "lv-lathe", "mv-lathe", "hv-lathe", "ev-lathe", "iv-lathe", "large-lathe" },
+	categories = { "lv-lathe-recipes", "mv-lathe-recipes", "hv-lathe-recipes" },
 	icon_entity = "lv-lathe",                           -- optional; default: the slowest of the recipe's machines in it
+}
+-- by machines: a family names its crafting machines
+ME_NETWORK.set_machine_family{
+	name = "my-lathe",
+	localised_name = { "my-mod.lathe" },
+	entities = { "steam-lathe", "lv-lathe", "mv-lathe", "large-lathe" },
 }
 ```
 
-`entities` are names of crafting machines (assembling machines and furnaces; the rocket silo is never shown). A machine
-belongs to the first family that names it. The families are kept in the mod-data `fork-me-network`
-(`data.machine_families`: { name -> { localised_name, entities, icon_entity } }); call it in any data stage of a mod that
-loads after me-network. `data-final-fixes.lua` of me-network drops names that are no crafting machine (and a family left
-without one) with a log line `ME-NETWORK: machine family ...`; the runtime skips unknown names too, so a family set in a
+A family needs `categories` (names of recipe categories), `entities` (names of crafting machines: assembling machines and
+furnaces; the rocket silo is never shown) or both. A recipe's machines are grouped by the family of the recipe category
+they make it in, else by the family that names the machine; a category or machine named by two families belongs to the
+first by family name. The families are kept in the mod-data `fork-me-network` (`data.machine_families`: { name -> {
+localised_name, entities, categories, icon_entity } }); call it in any data stage of a mod that loads after me-network.
+`data-final-fixes.lua` of me-network drops names that are no crafting machine or no recipe category (and a family left
+with neither) with a log line `ME-NETWORK: machine family ...`; the runtime skips unknown names too, so a family set in a
 later `data-final-fixes.lua` works as well. Which machines make a recipe is not changed by this: a family only names a
 group. The machines of a recipe that are in no family are still grouped and named as above.
 

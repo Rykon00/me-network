@@ -19,8 +19,8 @@
 ---   ME_NETWORK.replace_item(old, new)             an item another mod removed or renamed (with a JSON migration): what the
 ---                                                 network stores of `old` becomes `new` when a save is loaded without
 ---                                                 `old` (issue #503; mod-data "fork-me-network", replaced_items)
----   ME_NETWORK.set_machine_family(def)            name a machine family (def.name, def.localised_name, def.entities, optional
----                                                 def.icon_entity): an encoded pattern's tooltip names the family instead of
+---   ME_NETWORK.set_machine_family(def)            name a machine family (def.name, def.localised_name, def.entities and/or
+---                                                 def.categories, optional def.icon_entity): an encoded pattern's tooltip names the family instead of
 ---                                                 its machines (issue #850; mod-data "fork-me-network", machine_families)
 ---   ME_NETWORK.removed                            items this mod no longer lets players make: { old item ->
 ---                                                 the item that replaced it }; their recipes are ignored by
@@ -202,21 +202,34 @@ end
 --- stage of a mod that loads after me-network (data-final-fixes.lua drops names that are no crafting machine, with a log line,
 --- only for families registered before it ran; the runtime ignores unknown names too).
 function M.set_machine_family(def)
-	if type(def) ~= "table" or type(def.name) ~= "string" or type(def.entities) ~= "table" or #def.entities == 0 then
-		error("ME_NETWORK.set_machine_family(def): def.name (a string) and def.entities (a list of entity names), got " .. serpent.line(def))
+	local function names_of(list, what)
+		if list == nil then return {} end
+		if type(list) ~= "table" then
+			error("ME_NETWORK.set_machine_family(def): def." .. what .. " must be a list of names, got " .. serpent.line(list))
+		end
+		local out = {}
+		for _, e in ipairs(list) do
+			if type(e) ~= "string" then error("ME_NETWORK.set_machine_family(def): def." .. what .. " must be names, got " .. serpent.line(e)) end
+			out[#out + 1] = e
+		end
+		return out
+	end
+	if type(def) ~= "table" or type(def.name) ~= "string" then
+		error("ME_NETWORK.set_machine_family(def): def.name (a string) and def.entities (entity names) or def.categories "
+			.. "(recipe category names), got " .. serpent.line(def))
+	end
+	local entities, categories = names_of(def.entities, "entities"), names_of(def.categories, "categories")
+	if #entities == 0 and #categories == 0 then
+		error("ME_NETWORK.set_machine_family(def): def.entities (entity names) or def.categories (recipe category names), "
+			.. "neither given: " .. serpent.line(def))
 	end
 	if def.icon_entity ~= nil and type(def.icon_entity) ~= "string" then
 		error("ME_NETWORK.set_machine_family(def): def.icon_entity must be an entity name, got " .. serpent.line(def.icon_entity))
 	end
-	local entities = {}
-	for _, e in ipairs(def.entities) do
-		if type(e) ~= "string" then error("ME_NETWORK.set_machine_family(def): def.entities must be entity names, got " .. serpent.line(e)) end
-		entities[#entities + 1] = e
-	end
 	local md = data.raw["mod-data"]["fork-me-network"]
 	md.data.machine_families = md.data.machine_families or {}
 	md.data.machine_families[def.name] = { localised_name = def.localised_name or { "?", def.name }, entities = entities,
-		icon_entity = def.icon_entity }
+		categories = categories, icon_entity = def.icon_entity }
 end
 
 function M.remove_recipe(name)

@@ -3,7 +3,8 @@
 ---   machine 1 for the assembling machines (one group, the slowest) and no assembling machine 2 or 3; the recipe of the test
 ---   family (data.lua) has two groups: "Devcheck family" (two machines, registered with ME_NETWORK.set_machine_family; its icon
 ---   the slower one, the "steam" variant) and the third machine, which stays apart. The name that is no machine was dropped
----   from the mod-data by data-final-fixes.lua.
+---   from the mod-data by data-final-fixes.lua. A family registered by recipe categories (Gregtorio's form) is one group with
+---   its given icon for a recipe of two of its categories; its unknown category was dropped.
 --- * The description of a crafting pattern and of a processing pattern filled from a recipe has the machine line
 ---   (fork-me-pattern.tip-machine or tip-machines), a hand-written processing pattern has none.
 --- * The network keys an encoded pattern by its tags alone (no description in the key's data), and a pattern taken out gets its
@@ -69,6 +70,27 @@ return function(H)
 		local md = prototypes.mod_data["fork-me-network"].data.machine_families
 		local entities = md and md["zz-devcheck-family"] and md["zz-devcheck-family"].entities or {}
 		expect(#entities == 2, "the family's machines in the mod-data: " .. serpent.line(entities) .. ", the unknown name not dropped")
+		--- with Gregtorio: its families by recipe categories (Rykon00/Gregtorio#853), a lathe recipe reads "Lathe" without a tier
+		if gregtorio then
+			local lathe
+			for name in pairs(prototypes.get_recipe_filtered{ { filter = "category", category = "lv-lathe-recipes" } }) do
+				lathe = name
+				break
+			end
+			if lathe then
+				local ms = remote.call(AC, "pattern_machines", lathe)
+				expect(#ms == 1 and type(ms[1].name) == "table" and ms[1].name[1] == "gregtorio-machine-family.lathe",
+					"Gregtorio lathe recipe " .. lathe .. ": not one group named by gregtorio-machine-family.lathe: " .. serpent.line(ms))
+			end
+		end
+		--- a family by recipe categories (Gregtorio's form): one group, its icon the given one, the unknown category dropped
+		local cat = remote.call(AC, "pattern_machines", "zz-devcheck-catfam-recipe")
+		expect(#cat == 1 and cat[1].entity == "zz-devcheck-catfam-lv-machine" and type(cat[1].name) == "table"
+			and cat[1].name[2] == "Devcheck category family",
+			"category family recipe: not one group named Devcheck category family with the lv machine's icon: " .. serpent.line(cat))
+		local cf = md and md["zz-devcheck-catfam"]
+		expect(cf and #cf.categories == 2 and #cf.entities == 0,
+			"the category family in the mod-data: " .. serpent.line(cf) .. ", the unknown category not dropped")
 
 		--- the descriptions
 		local crafting = remote.call(AC, "pattern_stack_def", { kind = "crafting", recipe = "zz-devcheck-family-recipe" })

@@ -66,9 +66,9 @@ do
 	end
 end
 
---- Issue #850: the machine families of ME_NETWORK.set_machine_family keep only names of crafting machines (one log line per name
---- dropped); a family left without machines is dropped. (A family registered in a later data-final-fixes is not checked here;
---- the runtime skips unknown names as well.)
+--- Issue #850: the machine families of ME_NETWORK.set_machine_family keep only names of crafting machines and of recipe
+--- categories (one log line per name dropped); a family left without either is dropped. (A family registered in a later
+--- data-final-fixes is not checked here; the runtime skips unknown names as well.)
 do
 	local md = data.raw["mod-data"]["fork-me-network"]
 	local families = md and md.data.machine_families or {}
@@ -78,19 +78,24 @@ do
 	local function machine(name)
 		return (data.raw["assembling-machine"] or {})[name] or (data.raw["furnace"] or {})[name]
 	end
+	local function category(name) return (data.raw["recipe-category"] or {})[name] end
+	local function keep(family, list, exists, what)
+		local kept = {}
+		for _, e in ipairs(list or {}) do
+			if exists(e) then kept[#kept + 1] = e else log("ME-NETWORK: machine family " .. family .. ": " .. e .. " is no " .. what .. ", dropped") end
+		end
+		return kept
+	end
 	for _, name in ipairs(names) do
 		local f = families[name]
-		local kept = {}
-		for _, e in ipairs(f.entities) do
-			if machine(e) then kept[#kept + 1] = e else log("ME-NETWORK: machine family " .. name .. ": " .. e .. " is no crafting machine, dropped") end
-		end
-		f.entities = kept
+		f.entities = keep(name, f.entities, machine, "crafting machine")
+		f.categories = keep(name, f.categories, category, "recipe category")
 		if f.icon_entity and not machine(f.icon_entity) then
 			log("ME-NETWORK: machine family " .. name .. ": icon " .. f.icon_entity .. " is no crafting machine, dropped")
 			f.icon_entity = nil
 		end
-		if #kept == 0 then
-			log("ME-NETWORK: machine family " .. name .. " has no crafting machine, dropped")
+		if #f.entities == 0 and #f.categories == 0 then
+			log("ME-NETWORK: machine family " .. name .. " has no crafting machine and no recipe category, dropped")
 			families[name] = nil
 		end
 	end
