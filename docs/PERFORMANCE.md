@@ -5412,3 +5412,24 @@ should not move:
 Machine utilisation 100 % (the chain's processing step 99.9 %) in both, the mod's heap after a collection 4.30 to 4.38 MB in
 both. The working copy is a little lower everywhere, within the spread of one version's runs (`main`'s items scene: 0.060 to
 0.109 ms): no difference.
+
+**The planner scene and #850** (`bench --planner-only --runs 3`, once with `--from-ref 32382aa` (`main`) and once with the
+working copy, then `bench --compare-plans 32382aa`). The planner builds 363 encoded patterns on 43 providers and plans the
+deepest targets; #850 adds the machine line to the patterns' descriptions and a describer to their keys, which the planner
+must not see:
+
+| planner scene | main | #850 |
+|---|---|---|
+| script avg / p99 / max ms (median of 3) | 0.155 / 1.63 / 56.2 | 0.128 / 1.27 / 51.1 |
+| ticks over 5 ms | 6 | 4 |
+| load, first tick, first second | 0.11 s, 2.4 ms, 20.2 ms | 0.11 s, 2.5 ms, 20.7 ms |
+| mod heap alive after a collection | 19 075 kB | 19 111 kB |
+| 10 plans: steps, runs, missing | | identical |
+| 10 plans: fresh ms | 0.29 to 2.81 | 0.29 to 0.64 |
+| 10 plans: refresh ms | 0.037 to 0.057 | 0.037 to 0.060 |
+| 10 failing plans ms | 0.26 to 1.81 | 0.20 to 1.99 |
+| 5 job starts x10 ms | 1.13 to 8.40 (sum 14.5) | 0.88 to 9.09 (sum 13.9) |
+
+The single timings jump between runs in both directions (`main`'s 2.81 ms fresh plan, the working copy's 1.73 ms failing
+plan); none of the rows moves beyond that. The mod heap grows by 36 kB, the machine lists cached per recipe. `--compare-plans
+32382aa`: 378 plans compared (the 43 provider scans and the ignored patterns among them), 0 differ.
