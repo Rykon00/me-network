@@ -1585,6 +1585,14 @@ remote.add_interface("gregtorio-me-terminal", {
 		if views then view, vsig = VC.filter(VC.inventory(terminal, player)) end
 		return net and M.entries(net, filter, sort, kind, fresh, index, view, vsig, quality, desc) or {}
 	end,
+	--- issue #848 (the benchmark): the entries of M.entries (`fresh` as there) in item group `group` (nil: All), as a refresh of
+	--- the Storage tab computes them: how many, the group tabs (names in order) and the group applied
+	group_view = function(terminal, group, fresh)
+		local net = network(terminal)
+		if not net then return 0, {}, nil end
+		local list, present, applied = M.by_group(M.entries(net, "", "count", "all", fresh), group)
+		return #list, M.group_list(present), applied
+	end,
 	--- issue #602: the player's sort preference { sort, kind, desc = the direction now }
 	prefs = function(index)
 		local p = prefs(index)
