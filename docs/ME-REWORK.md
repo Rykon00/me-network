@@ -156,9 +156,43 @@ an item with tags is stored with its tags and description under its own key, one
 Not storable (the interface leaves them in its slots, the terminal says so, each with a message that names
 the refusal): items with an inventory, armor (it can carry a grid), blueprints and books, planners and selection
 tools, the spidertron remote, vehicles and other items with entity data, items that spoil
-(the network would stop their decay), and partly used tools, ammunition and repair packs (the network would
-repair them). A damaged item is stored with its health since issue #104. See "What the network stores (issue #76)"
-below.
+(without an ME Preservation Storage Cell, issue #854, below), and partly used tools, ammunition and repair packs (the
+network would repair them). A damaged item is stored with its health since issue #104. See "What the network stores
+(issue #76)" below.
+
+**Items that spoil (issue #854): the ME Preservation Storage Cell.** Space Age only (`prototypes/network.lua`, its own
+technology). A cell spec of `kind = "preserve"`: an item cell that takes only keys whose item spoils in the key's quality
+(`N.spoil_ticks(key)`: the prototype's `get_spoil_ticks(quality)`, cached per load), while every other item cell refuses
+those keys (`cell_room`, `N.kind_fits`; the lookups keep a third list `preserve` beside `item` and `fluid`, `N.key_kind`).
+The design keeps every count an integer, so nothing else in the engine changes:
+* **Whole items under the plain key.** A stored egg is `biter-egg` with an integer count; the terminal, the buses, the
+  level maintainers and autocrafting see an ordinary count, and what comes out is a plain stack definition, which the game
+  makes fresh.
+* **The rest in ticks per cell.** `N.insert_spoiling` (taken by `N.insert_stack` and `N.insert_partial` for an item that
+  spoils): each item of a stack has `left = stack.spoil_tick - game.tick` ticks (0 ... S, S the key's spoil ticks); with
+  the rest R of the keeping cell (`N.fresh_cell`: the first preservation cell with a rest of the key, else the first that
+  holds it, else the first with room) c items give T = c * left + R; floor(T / S) whole items are stored and T mod S is the
+  cell's new rest, `cell.fresh[key]`. Integer arithmetic and rounding down only: no order of inserts gives more than their
+  ticks (the runtime test makes 200 inserts of one item at 10 %). The stack is taken as far as the network has room for the
+  whole items it gives.
+* **The rest travels with the cell** in its tags (`fork_me_cell.fresh`), read back by `cell_from_tags` (cut to S - 1).
+* **Never by count.** `N.insert` and `N.can_insert` refuse a key that spoils (0): a count has no freshness. `N.insert_fresh`
+  is the exception for counts that stand for fresh items the network handed out (a crafting job's pool, an extraction that
+  found no room in the player's inventory). `N.storable` still answers "cannot-store-spoil", so every path that asks it
+  and then moves by count (the ME Chest's slot, `store_in_drive`) still refuses them; so do the by-count import, the
+  storage buses and the ME Logistic Interface rows, which filter them themselves.
+* **Autocrafting** (the hole the comment on issue #854 named): `switch_recipe` stored a machine's leftovers through
+  `N.insert` by count, so nutrients spoiled in a biochamber came back fresh. It now stores a stack that spoils through
+  `N.insert_stack` (a preservation cell, with its freshness) and keeps the machine as it is when that fails. A lease's
+  unused inputs (`take_back_input`) go into the job's pool as the whole fresh items their ticks make, the rest to the
+  keeping cell (`N.keep_rest`). The ME Interface's surplus of an item that spoils goes in stack by stack.
+  One exception to "never by count", on purpose: what a crafting job awaits as the output of its pattern (`N.on_arrival`)
+  is taken by count before the rest of the stack goes in by freshness. Those are the job's own products, made from the
+  fresh ingredients it handed out (a product takes its ingredients' freshness); counted by freshness, a batch a little
+  older than new would always miss an item and the job would wait for it for ever. Only what jobs await, never more;
+  `N.no_arrival` (a machine emptied by `switch_recipe`) turns it off.
+* Balance: one tier at the size of a 16k cell, a recipe with carbon fiber (Gleba) and a technology with agricultural
+  science; no energy cost of its own (no cell draws power here). An egg does not hatch while it is stored.
 
 **What the network stores (issue #76):** `N.storable` decides by the prototype type (`N.item_class`), never by
 `stack.item`. `stack.item` (a `LuaItem`) is set for every stack with a state of its own, measured on 2.0.77: tools

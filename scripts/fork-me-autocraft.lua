@@ -234,10 +234,12 @@ local function network_of(entity)
 	return N.active_of(entity)
 end
 
---- store into the network without offering it to waiting jobs (a job's own pool, a machine emptied)
+--- store into the network without offering it to waiting jobs (a job's own pool, a machine emptied). Issue #854: a pool's
+--- count stands for fresh items (they came out of the network, or arrived through N.insert_spoiling as whole fresh items), so
+--- an item that spoils goes back by count too (N.insert_fresh); a machine's leftovers never come this way (switch_recipe).
 local function store_item(net, name, quality, count)
 	N.no_arrival = true
-	local n = N.insert(net, name, quality, count)
+	local n = N.insert_fresh(net, name, quality, count)
 	N.no_arrival = false
 	return n
 end
@@ -2456,7 +2458,30 @@ local function take_back_input(job, machine, ingredients, map)
 			local key = ing.type == "item" and N.item_exists(ing.name) and key_of(ing)   -- (issue #503: a removed item is gone)
 			if key and not back[key] then
 				local removed
-				if with_data(ing.name) then                     -- (issue #480: the stacks without tags only)
+				local S = N.spoil_ticks(key)
+				if S > 0 then
+					--- issue #854: an item that spoils comes back with its freshness: the job's pool gets the whole fresh items its
+					--- stacks stand for, the rest of their ticks goes to a preservation cell (N.keep_rest); `back` counts the items
+					--- (the runs the machine did not use)
+					local q, ticks = ing.quality or "normal", 0
+					removed = 0
+					for i = 1, #inp do
+						local st = inp[i]
+						if st.valid_for_read and st.name == ing.name and st.quality.name == q then
+							ticks = ticks + st.count * N.fresh_ticks(st, S)
+							removed = removed + st.count
+							st.clear()
+						end
+					end
+					if removed > 0 then
+						local whole = math.floor(ticks / S)
+						if whole > 0 then pool_add(job, key, whole) end
+						local net = job_network(job)
+						if net then N.keep_rest(net, key, ticks - whole * S) end
+						back[key] = removed
+					end
+					removed = 0
+				elseif with_data(ing.name) then                     -- (issue #480: the stacks without tags only)
 					local q = ing.quality or "normal"
 					local held = N.count_whole(inp, ing.name, q)
 					removed = held > 0 and N.remove_whole(inp, ing.name, q, held) or 0
@@ -2715,7 +2740,13 @@ local function switch_recipe(net, machine, recipe, quality)
 		if inv then
 			for _, c in pairs(inv.get_contents()) do
 				local q, n, data = c.quality or "normal", c.count, with_data(c.name)
-				if data then
+				if N.spoil_ticks(N.key_of(c.name, q)) > 0 then
+					--- issue #854: an item that spoils goes in stack by stack with its freshness (a preservation cell), below;
+					--- by count it would come out fresh
+					kept = kept or {}
+					kept[#kept + 1] = { inv = inv, name = c.name, quality = q, spoils = true }
+					n = 0
+				elseif data then
 					--- issue #480: by count only the stacks without tags; the ones with tags go in one by one (below)
 					local whole = N.count_whole(inv, c.name, q)
 					if whole < n then
@@ -2744,11 +2775,14 @@ local function switch_recipe(net, machine, recipe, quality)
 	end
 	if not fits then N.no_arrival = false return false end
 	--- issue #480: a stack with tags (a player put a turret with kills into the machine) goes in with them (N.insert_stack keys it
-	--- by its data); one the network does not take keeps the machine as it is (set_recipe would hand it back without its tags)
+	--- by its data); one the network does not take keeps the machine as it is (set_recipe would hand it back without its tags).
+	--- Issue #854: so does a stack of an item that spoils (N.insert_stack stores it with its freshness in a preservation cell;
+	--- without one, or without room, the machine keeps it and its recipe until it is used up or spoiled)
 	for _, k in pairs(kept or {}) do
 		for i = 1, #k.inv do
 			local stack = k.inv[i]
-			if stack.valid_for_read and stack.name == k.name and stack.quality.name == k.quality and not N.plain_stack(stack, stack.prototype) then
+			if stack.valid_for_read and stack.name == k.name and stack.quality.name == k.quality
+				and (k.spoils or not N.plain_stack(stack, stack.prototype)) then
 				N.insert_stack(net, stack)
 				if stack.valid_for_read then N.no_arrival = false return false end
 			end
@@ -5346,6 +5380,8 @@ remote.add_interface("gregtorio-me-autocraft", {
 	end,
 	--- issue #350: the mode of the CPU of a crafting block ("all", "player", "automation")
 	set_cpu_mode = function(block, mode) return M.set_cpu_mode(block, mode) end,
+	--- issue #854 (tests): what autocrafting does before it gives a machine another recipe (the network of `member`)
+	switch_recipe = function(member, machine, recipe, quality) return switch_recipe(network_of(member), machine, recipe, quality) end,
 	cancel = function(id) return M.cancel(id) end,
 	--- (tests, issue #704) the notes of what failed starts lacked: { [owner key] = the unit of the block that noted it }
 	missing_notes = function()

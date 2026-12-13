@@ -293,6 +293,14 @@ if data.raw["module-category"] and data.raw["module-category"]["quality"] and da
 	recipe("zz-devcheck-qu-chest", "wood", 1, "wooden-chest", "__base__/graphics/icons/wooden-chest.png")
 end
 
+--- Issue #854 (preserve.lua): a quick recipe with an ingredient that spoils (Space Age's nutrients) for an assembling machine
+if data.raw.item["nutrients"] and data.raw["assembling-machine"]["assembling-machine-3"] then
+	data:extend({ { type = "recipe", name = "zz-devcheck-spoil-gear", categories = { "crafting" }, energy_required = 0.1,
+		enabled = false, ingredients = { { type = "item", name = "nutrients", amount = 1 } },
+		results = { { type = "item", name = "iron-gear-wheel", amount = 1 } },
+		icon = "__base__/graphics/icons/iron-gear-wheel.png", subgroup = "intermediate-product" } })
+end
+
 --- Issue #591: Krastorio 2 lets a logistic robot carry 7 items and a construction robot 2 (vanilla: 1 each). The tests of the
 --- ME Logistic Interface count the robots' deliveries item by item (a requester gets what it asks, no more), so they run
 --- with the vanilla payload.

@@ -130,7 +130,7 @@ function M.serve(character, link)
 				local got = can > 0 and N.extract(net, name, q, can) or 0
 				if got > 0 then
 					local n = main.insert{ name = name, quality = q, count = got }
-					if n < got then N.insert(net, name, q, got - n) end      -- (no room: back into the network)
+					if n < got then N.insert_fresh(net, name, q, got - n) end   -- (no room: back into the network; #854: as it came)
 					moved, budget = moved + n, budget - n
 					if n < want then short = true end
 				else

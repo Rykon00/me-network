@@ -1125,6 +1125,40 @@ for i, v in ipairs(VOID_CELLS) do
 	cell_data[v[1]] = { tier = "void", kind = v[2] == "fluid" and "fluid" or nil, bytes = 0, per_type = 0, types = v[4],
 		void = true }
 end
+--------------------------------------------------------------------------------
+--- PRESERVATION CELL (issue #854, Space Age only: nothing spoils without it). An item cell of the kind "preserve": it takes the
+--- items that spoil and nothing else (normal cells take none of them). A stack goes in with its freshness: its whole fresh items
+--- count, what is left over is kept in ticks per key in the cell (tags `fork_me_cell.fresh`), and every item comes out fresh
+--- (scripts/fork-me-network.lua, M.insert_spoiling). One tier, the size of a 16k cell, at the price of a Gleba material and
+--- its own technology (no energy cost: a cell draws nothing here, the drive does). The 16k cell's picture in green until it has
+--- one of its own.
+--------------------------------------------------------------------------------
+if mods["space-age"] then
+	local PRESERVE = "me-preservation-storage-cell"
+	local p_item = ME.add_item{
+		type = "item-with-tags",
+		name = PRESERVE,
+		icon = HD_ICON .. "me-16k-storage-cell.png",
+		icon_size = 64,
+		subgroup = "fork-me-special-cells",
+		order = "c",
+		stack_size = 1,
+		recipe = { energy_required = 10, auto_recycle = false, ingredients = I{ "me-16k-storage-component", 1,
+			"basic-storage-housing", 1, "carbon-fiber", 10, "processing-unit", 4 } },
+	}
+	p_item.icons = { { icon = HD_ICON .. "me-16k-storage-cell.png", icon_size = 64, tint = { 0.45, 0.9, 0.5 } } }
+	local bytes, per_type = 16 * 1024, 16 * 8
+	cell_data[PRESERVE] = { tier = "preserve", kind = "preserve", bytes = bytes, per_type = per_type, types = MAX_TYPES }
+	p_item.localised_description = { "item-description.fork-me-preservation-cell", tostring(bytes), tostring(MAX_TYPES),
+		tostring((bytes - per_type) * 8) }
+	ME.add_technology{ name = "me-preservation-storage", prerequisites = { "me-network", "carbon-fiber" },
+		unit = { count = 500, time = 60, ingredients = { { "automation-science-pack", 1 }, { "logistic-science-pack", 1 },
+			{ "chemical-science-pack", 1 }, { "space-science-pack", 1 }, { "agricultural-science-pack", 1 } } },
+		recipes = { PRESERVE } }
+	--- (no picture of its own yet: the ME Network technology's)
+	data.raw.technology["me-preservation-storage"].icon = ME.technology_path .. "me-network.png"
+end
+
 ME.crafting_block_tech = ME.crafting_block_tech or {}
 ME.crafting_block_tech["me-void-storage-cell"] = "me-network"
 ME.crafting_block_tech["me-void-fluid-storage-cell"] = "me-fluid-storage"
