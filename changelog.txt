@@ -1,5 +1,6 @@
 ---------------------------------------------------------------------------------------------------
 Version: 0.7.10
+Date: 2026-12-13
   Features:
     - ME Preservation Storage Cell (Space Age, issue #854, asked for by g-bo-wen): the ME network can now store items that spoil, such as biter eggs, pentapod eggs, nutrients, bioflux and agricultural science packs. They go only into this cell, which takes nothing else; ordinary cells still refuse them. An item goes in with its freshness and counts as the whole fresh items it is worth: 5 biter eggs at 50 % are 2 eggs, and the half egg left over is kept in the cell and added to the next eggs that come in. What is stored does not spoil (an egg does not hatch in a cell), and everything that comes out is fresh, so Productivity module 3 and the Gleba chains can be autocrafted from storage. The left-over freshness stays with the cell when it is taken out of its drive. The cell has the size of a 16k cell, is made from a 16k storage component, a storage housing, carbon fiber and processing units, and is researched with ME Preservation Storage after Carbon fiber. The terminal, the ME Interface and the ME Import Bus take items that spoil stack by stack; the storage buses, the ME Logistic Interface rows and the ME Chest still leave them alone.
   Bugfixes:
