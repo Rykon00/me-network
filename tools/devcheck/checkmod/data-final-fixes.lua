@@ -227,6 +227,15 @@ for _, n in pairs(ME_NETWORK and ME_NETWORK.recipes or {}) do
 end
 section("GREGTORIOLOCKED", locked)
 
+--- Rykon00/Gregtorio#861: the technologies of this mod that Gregtorio switches off on purpose (its FORK_ME_TECHS_DISABLED, name
+--- -> reason; absent without Gregtorio): the ME Preservation Storage Cell's, since nothing spoils in Gregtorio
+local disabled = {}
+for _, n in pairs(ME_NETWORK and ME_NETWORK.technologies or {}) do
+	local why = FORK_ME_TECHS_DISABLED and FORK_ME_TECHS_DISABLED[n]
+	if why then disabled[#disabled + 1] = n .. "	" .. why end
+end
+section("GREGTORIODISABLED", disabled)
+
 --- Issue #487 (the port to Factorio 2.1): every key a prototype still carries that Factorio removed (removed-keys.lua,
 --- written by tools/devcheck/removed_keys.py from the API of both versions). Factorio 2.1 refuses a few of them with an error
 --- (a recipe's `category`, a product's `probability`, an item's `fuel_category`, a fluid box's temperatures) and ignores the
