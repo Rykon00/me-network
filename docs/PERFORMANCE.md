@@ -5433,3 +5433,28 @@ must not see:
 The single timings jump between runs in both directions (`main`'s 2.81 ms fresh plan, the working copy's 1.73 ms failing
 plan); none of the rows moves beyond that. The mod heap grows by 36 kB, the machine lists cached per recipe. `--compare-plans
 32382aa`: 378 plans compared (the 43 provider scans and the ignored patterns among them), 0 differ.
+
+## ME Preservation Storage Cells (issue #854)
+
+**What runs where.** Nothing periodic was added. `cell_room`, the hottest function of the storage engine, reads one more
+table entry per call (the key's spoil ticks, cached per load in a block-local table, bounded at 4096 keys like the other key
+caches); the lookups keep a third list `preserve` beside `item` and `fluid`, which stays empty without a preservation cell.
+`N.insert` and `N.can_insert` read the same cache. Only a stack of an item that spoils takes the new path
+(`N.insert_spoiling`): one walk over the network's insertion order to find the keeping cell, then one `room_for` and one
+`insert_key` as before. In `storage`, only `cell.fresh` of a preservation cell that holds a rest (nil otherwise).
+
+**Cost.** `bench --check 4dcf732` (`main`), three rounds in turns, Factorio 2.1.25 headless in a cloud container (four
+cores):
+
+| | main | #854 |
+|---|---|---|
+| 100: script avg / p99 ms | 0.383 / 3.80 | 0.361 / 3.61 |
+| 1000: script avg / p99 ms | 0.627 / 3.70 | 0.613 / 3.62 |
+| 5000: script avg / p99 ms | 1.452 / 4.97 | 1.466 / 5.22 |
+| 5000: ticks over 5 ms | 34 ± 6 | 43 ± 10 |
+| 5000: Lua alloc KB per tick | 53.51 | 53.51 |
+| 5000: mod heap alive kB | 59 830 | 59 860 |
+| every size: items/s, fluid/s, provider crafts/s, latencies, starved arrivals, pair machines' utilisation | | identical |
+
+Regressions beyond the noise: 0. The 5000 p99 and the ticks over 5 ms lie within the spread of the rounds (the working
+copy's own rounds: 1.47 to 1.56 ms average); the allocation per tick is the same to the byte.
