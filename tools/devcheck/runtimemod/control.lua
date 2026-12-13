@@ -1166,6 +1166,8 @@ heldfluid754 = require("heldfluid")({ me_report = me_report })
 feeding752 = require("feeding")({ me_place = me_place, power = power, me_report = me_report })
 --- me-network issue #842: products in a higher quality (qualityup.lua)
 qualityup842 = require("qualityup")({ me_place = me_place, power = power, me_report = me_report })
+--- me-network issue #854: the ME Preservation Storage Cell (preserve.lua)
+preserve854 = require("preserve")({ me_place = me_place, power = power, me_report = me_report })
 --- me-network issue #769: the steps of a job share their machines (fairsteps.lua)
 fairsteps769 = require("fairsteps")({ me_place = me_place, power = power, me_report = me_report })
 --- me-network issue #753: x2 .. /4 for a processing pattern's amounts (patternscale.lua)
@@ -1469,6 +1471,7 @@ local function tests_running()
 	heldfluid754.running(check)
 	feeding752.running(check)
 	qualityup842.running(check)
+	preserve854.running(check)
 	fairsteps769.running(check)
 	patternscale753.running(check)
 	patternmachine850.running(check)
@@ -2509,6 +2512,7 @@ script.on_nth_tick(10, function()
 	heldfluid754.tick()
 	feeding752.tick()
 	qualityup842.tick()
+	preserve854.tick()
 	fairsteps769.tick()
 	patternscale753.tick()
 	patternmachine850.tick()
@@ -5549,6 +5553,7 @@ script.on_init(function()
 	for _, f in pairs(orderlimit750.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(feeding752.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(qualityup842.setup(s)) do fails[#fails + 1] = f end
+	for _, f in pairs(preserve854.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(fairsteps769.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(holders43.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(storable76.setup(s)) do fails[#fails + 1] = f end

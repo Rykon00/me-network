@@ -803,8 +803,13 @@ def check_map(a, mapfile, textures=None):
     own_recipes = [n for k, n in own if k == "recipe"]
     own_techs = [n for k, n in own if k == "technology"]
     print(f"\nresearchable technologies of the game: {len(m.researched)} of {sum(1 for v in m.T.values() if v['en'])}")
-    techs = [f"{t}: cannot be researched" for t in own_techs if t not in m.researched]
-    print(f"technologies of me-network: {len(own_techs) - len(techs)} of {len(own_techs)} researchable")
+    # Rykon00/Gregtorio#861: a technology Gregtorio switches off on purpose (its FORK_ME_TECHS_DISABLED) is not researchable there
+    off = {row[0]: row[1] if len(row) > 1 else "" for row in sec.get("GREGTORIODISABLED", [])}
+    techs = [f"{t}: cannot be researched" for t in own_techs if t not in m.researched and t not in off]
+    techs += [f"{t}: in Gregtorio's FORK_ME_TECHS_DISABLED but researchable" for t in own_techs if t in off and t in m.researched]
+    switched_off = [f"{t}: {off[t]}" for t in own_techs if t in off and t not in m.researched]
+    print(f"technologies of me-network: {len(own_techs) - len(techs) - len(switched_off)} of {len(own_techs)} researchable")
+    report("technologies of me-network switched off by Gregtorio (its FORK_ME_TECHS_DISABLED, information)", switched_off)
     report("technologies of me-network that cannot be researched", techs)
     # Rykon00/Gregtorio#215: a recipe Gregtorio keeps locked on purpose (its FORK_RECIPES_LOCKED) is not unlocked there
     locked = {row[0]: row[1] if len(row) > 1 else "" for row in sec.get("GREGTORIOLOCKED", [])}
@@ -1306,6 +1311,7 @@ RUNTIME_TESTS = (
     ("ORDERLIMIT", "the limit of a crafting order (issue #750)"),
     ("FEEDING", "machines fed while they work (issue #752)"),
     ("QUALITYUP", "products in a higher quality from quality modules (issue #842)"),
+    ("PRESERVE", "ME Preservation Storage Cells for items that spoil (issue #854)"),
     ("FAIRSTEPS", "steps of a job share their machines (issue #769)"),
     ("HELDFLUID", "the pipette key for fluids (issue #754)"),
     ("PATTERNSCALE", "scaling a processing pattern's amounts (issue #753)"),

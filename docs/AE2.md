@@ -157,8 +157,21 @@ and taken out, in the ME Cell Workbench, in the ME IO Port, in a mined drive; un
   label, tags, description and health (placed again, the turret has its kills).
 * **Not storable:** items with an inventory or equipment grid (armor), blueprints and blueprint books, planners and
   selection tools, the spidertron remote, vehicles and other items with entity data, items that
-  spoil (the network would stop their decay), and partly used tools, ammunition and repair packs (a used science pack,
-  repair pack or magazine; a stack whose top item is used is refused as a whole). Each refusal says what was refused.
+  spoil unless the network has an **ME Preservation Storage Cell** (below) that takes them, and partly used tools,
+  ammunition and repair packs (a used science pack, repair pack or magazine; a stack whose top item is used is refused as a
+  whole). Each refusal says what was refused.
+* **Items that spoil** (Space Age; issue #854) go only into an **ME Preservation Storage Cell** (research ME Preservation
+  Storage after Carbon fiber; the size of a 16k cell, 63 types), and that cell takes nothing else; an ordinary cell never
+  takes them. A stack goes in **with its freshness**: it counts as the whole fresh items it is worth, so 5 biter eggs at
+  50 % are 2 eggs, and the half egg left over is kept in the cell (in ticks, per item and quality: a higher quality spoils
+  slower) and added to the next eggs that come in. What is stored does not spoil (an egg does not hatch in a cell), and
+  everything that comes out is fresh. The left-over freshness stays with the cell when it is taken out of its drive.
+  Nothing is ever made fresher than it was: what moves items by count (the by-count import, the storage buses, the
+  ME Logistic Interface's rows, the ME Chest's slot) still leaves items that spoil alone; the terminal, the ME Interface
+  and the ME Import Bus take them stack by stack. Autocrafting uses them like any other ingredient; a machine's leftovers
+  go back with their freshness, or stay in the machine when the network has no room for them in a preservation cell.
+  The one exception: the outputs of a processing pattern that a crafting job waits for count whole when they come back
+  (they were made from fresh ingredients a moment ago), so a job never waits for an item lost to rounding.
 * **Old drive items** (ME Drive 1k ... 256k from before the rework) cannot be crafted any more; placing one
   builds an ME Drive with its four (empty) cells, the 256k one also gives its acceleration card back.
 
@@ -809,8 +822,8 @@ logistic chests** stand on its tile; you never see them, the robots do. Its wind
   item that an interface of the same logistic network offers is **red** and asks for nothing (the status line counts
   them). What an interface takes in never goes into an ME Logistic Storage Bus of the same logistic network.
 * **Rows and cards**: 9 rows on each tab, 9 more per **Interface Capacity Card** (up to 36); a **Crafting Card** (above).
-  Items that spoil, items with tags or a label, tools and ammunition cannot be rows (the network does not store spoiling
-  items yet); spoiling trash stays in the storage chest.
+  Items that spoil, items with tags or a label, tools and ammunition cannot be rows (a row moves items by count, which
+  says nothing of their freshness: issue #854); spoiling trash stays in the storage chest.
 * The window also shows its **logistic network** (or that it stands in none: then it offers and requests nothing), what
   each chest holds now, the card slots and the cards it waits for.
 * **Mined**: the contents of its chests go into the network (without a working network into your inventory, as the mined
