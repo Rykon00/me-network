@@ -1111,9 +1111,67 @@ local function accepts(cell, key)
 end
 M.accepts = accepts
 
---- items (fluid units) of `key` the cell can still take; item cells take items, fluid cells fluids
-local function cell_room(cell, spec, key)
+--- Issue #854: ME Preservation Storage Cells. An item that spoils (its prototype's spoil ticks in the key's quality, which
+--- scale them) is stored only in a cell of the kind "preserve", and such a cell takes nothing else. Its count is the whole
+--- fresh items it stands for; what a stored stack had of freshness beyond them is kept in ticks per cell (`cell.fresh[key]`,
+--- an integer below the key's spoil ticks; M.insert_spoiling). Per load, bounded like the other key caches.
+--- (Locals inside a block: the main chunk is at its limit of 200 locals.)
+local cell_room
+do
+local SPOIL, SPOIL_N = {}, 0
+--- the spoil ticks of an item key in its quality (0: it does not spoil; fluids never do)
+local function spoil_ticks(key)
+	local v = SPOIL[key]
+	if v ~= nil then return v end
+	if SPOIL_N >= 4096 then SPOIL, SPOIL_N = {}, 0 end
+	v = 0
+	if not is_fluid_key(key) then
+		local name, q = parse_key(key)
+		local proto = prototypes.item[name]
+		if proto and prototypes.quality[q] then
+			local ok, t = pcall(proto.get_spoil_ticks, q)
+			if ok and type(t) == "number" and t > 0 then v = math.max(1, math.floor(t)) end
+		end
+	end
+	SPOIL[key], SPOIL_N = v, SPOIL_N + 1
+	return v
+end
+M.spoil_ticks = spoil_ticks
+
+--- a copy of a cell's rests ({ key -> ticks })
+function M.copy_fresh(fresh)
+	local out = {}
+	for k, v in pairs(fresh) do out[k] = v end
+	return out
+end
+
+--- the storage kind of a key ("fluid", "preserve" for an item that spoils, "item") and of a cell spec
+function M.key_kind(key)
+	if is_fluid_key(key) then return "fluid" end
+	local v = SPOIL[key]
+	if v == nil then v = spoil_ticks(key) end
+	return v > 0 and "preserve" or "item"
+end
+function M.spec_kind(spec)
+	local k = spec.kind
+	return (k == "fluid" or k == "preserve") and k or "item"
+end
+
+--- does a cell of `spec` take keys of `key`'s kind?
+function M.kind_fits(spec, key)
+	if fluid_cell(spec) ~= is_fluid_key(key) then return false end
+	local v = SPOIL[key]
+	if v == nil then v = spoil_ticks(key) end
+	return (spec.kind == "preserve") == (v > 0)
+end
+
+--- items (fluid units) of `key` the cell can still take; item cells take items, fluid cells fluids, preservation cells the
+--- items that spoil (issue #854)
+function cell_room(cell, spec, key)
 	if fluid_cell(spec) ~= is_fluid_key(key) or spec.creative then return 0 end   -- (issue #441: a creative cell only voids)
+	local sp = SPOIL[key]
+	if sp == nil then sp = spoil_ticks(key) end
+	if (spec.kind == "preserve") ~= (sp > 0) then return 0 end
 	local p = cell.partition                                  -- partitioned (R3); a fuzzy list or a blacklist (#17)
 	if cell.gf then                                           -- a group filter (issue #354)
 		if not accepts(cell, key) then return 0 end
@@ -1137,6 +1195,7 @@ local function cell_room(cell, spec, key)
 	--- issue #17, an Equal Distribution Card: no key holds more than AE2's share of the cell (cell.eq)
 	if cell.eq then room = math.min(room, math.max(0, cell.eq - (have or 0))) end
 	return room
+end
 end
 
 --- change the count of `key` in a cell by `delta`; returns the change of bytes and types
@@ -1275,6 +1334,18 @@ local function cell_from_tags(name, tags)
 			if type(d) == "table" then cell.data[key] = d end
 		end
 	end
+	--- issue #854: a preservation cell's freshness beyond its whole items, in ticks per key (an integer below the key's spoil
+	--- ticks: what a later version or a hand-made tag says more is cut, never rounded up)
+	if spec.kind == "preserve" and type(stored.fresh) == "table" then
+		for key, ticks in pairs(stored.fresh) do
+			local k = type(key) == "string" and alias_key(key)
+			local max = k and M.spoil_ticks(k) or 0
+			if max > 0 and type(ticks) == "number" and ticks >= 1 then
+				cell.fresh = cell.fresh or {}
+				cell.fresh[k] = math.min(max - 1, (cell.fresh[k] or 0) + math.floor(ticks))
+			end
+		end
+	end
 	cell.partition = M.clean_partition(spec, stored.partition)
 	cell.gtext = M.GF.clean(stored.gtext)                       -- issue #354: the Group Filter Card's text
 	cell.cards = M.clean_cards(spec, stored.cards)              -- issue #17: the cell's upgrade cards
@@ -1318,7 +1389,10 @@ function M.clean_partition(spec, partition)
 	for _, key in ipairs(keys) do
 		local ok
 		if is_fluid_key(key) then ok = (fluid_cell(spec) or spec.view) and prototypes.fluid[(split_fluid_key(key))] ~= nil   -- (#440)
-		else ok = not fluid_cell(spec) and not key:find("#") and prototypes.item[(parse_key(key))] ~= nil end
+		else
+			ok = not fluid_cell(spec) and not key:find("#") and prototypes.item[(parse_key(key))] ~= nil
+			if ok and spec.kind == "preserve" then ok = M.spoil_ticks(key) > 0 end   -- (issue #854: only what spoils)
+		end
 		if ok and not out[key] and n < spec.types then
 			out[key] = true
 			n = n + 1
@@ -1554,7 +1628,8 @@ end
 local function cell_stack(cell)
 	local plist = cell.partition or cell.deny or cell.gkeys   -- issue #17: a blacklist is kept as the partition
 	local cards = cell.cards and #cell.cards > 0 and { table.unpack(cell.cards) } or nil
-	if next(cell.items) == nil and not plist and not cards and not cell.gtext then
+	local fresh = cell.fresh and next(cell.fresh) and cell.fresh or nil      -- (issue #854: a preservation cell's rest)
+	if next(cell.items) == nil and not plist and not cards and not cell.gtext and not fresh then
 		return { name = cell.name, count = 1, quality = cell.quality }
 	end
 	local items, data = {}, {}
@@ -1579,7 +1654,8 @@ local function cell_stack(cell)
 	end
 	return {
 		name = cell.name, count = 1, quality = cell.quality,
-		tags = { [CELL_TAG] = { items = items, data = data, partition = plist, cards = cards, gtext = cell.gtext } },
+		tags = { [CELL_TAG] = { items = items, data = data, partition = plist, cards = cards, gtext = cell.gtext,
+			fresh = fresh and M.copy_fresh(fresh) or nil } },
 		custom_description = cell_description(cell, cell_spec(cell.name) or M.view_spec(cell.name), plist, cards, keys, list),
 	}
 end
@@ -2916,7 +2992,7 @@ local function voids(cell, key, data)
 		return h.voids ~= nil and h.voids(cell, key) == true
 	end
 	local spec = cell_spec(cell.name)
-	if not spec or fluid_cell(spec) ~= is_fluid_key(key) or not accepts(cell, key) then return false end
+	if not spec or not M.kind_fits(spec, key) or not accepts(cell, key) then return false end
 	if spec.creative then return cell.partition ~= nil end   -- issue #441: only what it lists (without a list: nothing)
 	if spec.void then return true end                   -- issue #354: a void cell voids whatever its filter lets in
 	if cell.partition or cell.deny or cell.gf then return true end
@@ -2940,8 +3016,8 @@ local function lookups(s, net)
 	local g
 	for rank, o in ipairs(order) do
 		if not (g and g.p == o.p) then
-			g = { p = o.p, parts = {}, fparts = {}, cells = { item = {}, fluid = {} }, ext = { item = {}, fluid = {} },
-				first = { item = 1, fluid = 1 } }
+			g = { p = o.p, parts = {}, fparts = {}, cells = { item = {}, fluid = {}, preserve = {} },
+				ext = { item = {}, fluid = {}, preserve = {} }, first = { item = 1, fluid = 1, preserve = 1 } }   -- (#854: preserve)
 			c.groups[#c.groups + 1] = g
 		end
 		local cid = o.cid
@@ -2980,7 +3056,7 @@ local function lookups(s, net)
 				list[#list + 1] = cid
 			end
 		else
-			local kind = fluid_cell(cell_spec(cell.name)) and "fluid" or "item"
+			local kind = M.spec_kind(cell_spec(cell.name))
 			local list = g.cells[kind]
 			list[#list + 1] = cid
 			at.kind, at.pos = kind, #list
@@ -3248,7 +3324,7 @@ local function room_for(net, key, want)
 		n = n + room_in(cell, key)
 		if want and n >= want then return n end
 	end
-	local kind = is_fluid_key(key) and "fluid" or "item"
+	local kind = M.key_kind(key)
 	local fname = c.fuzzy and name_of_key(key)
 	local alt = alt_key(key)                                     -- issue #159: the other fluid filter that takes the key
 	for _, g in ipairs(c.groups) do
@@ -3393,7 +3469,7 @@ local function insert_key(net, key, count, data, skip)
 	local s = state()
 	ins.net, ins.key, ins.left, ins.data, ins.s, ins.void, ins.skip = net, key, count, data, s, 0, skip
 	local c = lookups(s, net)
-	local kind = is_fluid_key(key) and "fluid" or "item"
+	local kind = M.key_kind(key)
 	if net.uniform then                                -- one priority, no partition: the cells that hold it first
 		local hl = holders(net, c, key, false)
 		for i = first_holder(net, c, key, hl, "hfs", true), #hl do
@@ -3483,7 +3559,6 @@ function M.never_stores(net, key, data)
 	local v = never[key]
 	if v ~= nil then return v end
 	v = true
-	local fluid = is_fluid_key(key)
 	local cells = net.cells
 	for _, o in ipairs(c.order) do
 		local cell = cells[o.cid]
@@ -3495,7 +3570,7 @@ function M.never_stores(net, key, data)
 				end
 			else
 				local spec = cell_spec(cell.name)
-				if spec and fluid_cell(spec) == fluid and accepts(cell, key) and not (spec.creative and not cell.partition) then
+				if spec and M.kind_fits(spec, key) and accepts(cell, key) and not (spec.creative and not cell.partition) then
 					v = false
 					break
 				end
@@ -3668,8 +3743,21 @@ local function awaited(net, key)
 	return M.awaiting(net, key) or 0
 end
 
---- the public API: plain items by name and quality; nothing happens when the network does not work (`skip`: insert_key's)
+--- the public API: plain items by name and quality; nothing happens when the network does not work (`skip`: insert_key's).
+--- Issue #854: an item that spoils is refused (0): a count says nothing of its freshness, and storing it would make it fresh
+--- (M.insert_spoiling stores a stack with its freshness; M.insert_fresh what came out of the network as fresh items).
 function M.insert(net, name, quality, count, skip)
+	if not (M.usable(net) and item_exists(name)) then return 0 end
+	local key = key_of(name, quality)
+	if M.spoil_ticks(key) > 0 then return 0 end
+	count = math.floor(count)
+	local claimed = arrive(net, key, count)
+	return claimed + insert_key(net, key, count - claimed, nil, skip)
+end
+
+--- Issue #854: as M.insert, also for an item that spoils, for a count that stands for fresh items the network handed out
+--- (a crafting job's pool, an extraction that found no room): it goes back as it came out. Never for items of the world.
+function M.insert_fresh(net, name, quality, count, skip)
 	if not (M.usable(net) and item_exists(name)) then return 0 end
 	local key = key_of(name, quality)
 	count = math.floor(count)
@@ -3711,6 +3799,7 @@ end
 function M.can_insert(net, name, quality, count)
 	if not M.usable(net) then return 0 end
 	local key = key_of(name, quality)
+	if M.spoil_ticks(key) > 0 then return 0 end                -- (issue #854: M.insert refuses it)
 	count = math.floor(count)
 	return math.min(count, room_for(net, key, count) + awaited(net, key))
 end
@@ -4168,11 +4257,132 @@ function M.storable(stack)
 	return nil, key_of(stack.name, stack.quality), nil
 end
 
+--- Issue #854: the preservation cell of the network that keeps the freshness rest of `key`: the first (in insertion order) that
+--- has a rest of it, else the first that holds it, else the first that could take it (kind, filter, room). nil: none.
+function M.fresh_cell(net, key)
+	local c = lookups(state(), net)
+	local holds, room
+	for _, o in ipairs(c.order) do
+		local cell = net.cells[o.cid]
+		if cell and not cell.ext then
+			local spec = cell_spec(cell.name)
+			if spec and spec.kind == "preserve" and accepts(cell, key) then
+				if cell.fresh and cell.fresh[key] then return cell, o.cid end
+				if not holds and cell.items[key] then holds = o
+				elseif not room and cell_room(cell, spec, key) > 0 then room = o end
+			end
+		end
+	end
+	local o = holds or room
+	if not o then return nil end
+	return net.cells[o.cid], o.cid
+end
+
+--- Issue #854: store (part of) a stack of an item that spoils with its freshness, into the preservation cells. The stack's
+--- freshness is integer ticks: each of its items has `stack.spoil_tick - game.tick` of the key's spoil ticks S left. With the
+--- rest R the keeping cell (M.fresh_cell) has of the key, c items give T = c * left + R ticks: floor(T / S) whole items go
+--- into the network (fresh, as every item that comes out of it), T mod S stays the cell's rest. Rounded down only, so no
+--- sequence of inserts makes more than went in; the rest is never above S - 1. As many of the stack as the network has room
+--- for the whole items they give (up to `max`). Only a whole stack (not used, damaged, tagged or labelled) is taken.
+--- Returns the count taken from the stack, or nil and a reason: "cannot-store-spoil" when no preservation cell takes it.
+function M.insert_spoiling(net, stack, max, skip)
+	local ok, why = M.usable(net)
+	if not ok then return nil, why end
+	if not (stack and stack.valid_for_read) then return nil, "empty" end
+	local proto = stack.prototype
+	local class = ITEM_CLASS[proto.type]
+	if net.chest or not (class == "plain" or class == "worn") or not M.plain_stack(stack, proto) then
+		return nil, "cannot-store-spoil"
+	end
+	local key = key_of(stack.name, stack.quality)
+	local S = M.spoil_ticks(key)
+	if S <= 0 then return nil, "cannot-store-spoil" end
+	local count = stack.count
+	if max and max < count then count = math.floor(max) end
+	if count <= 0 then return nil, "no-storage" end
+	--- a crafting job that waits for this item as the output of its pattern takes it by count (M.on_arrival): its own products,
+	--- made from the fresh ingredients it handed out; counted by freshness, a batch a little older than new would always miss
+	--- an item and the job would wait for it for ever. Only what jobs await, never more (N.no_arrival: a machine emptied).
+	local claimed = arrive(net, key, count)
+	if claimed > 0 then
+		if claimed >= stack.count then stack.clear() else stack.count = stack.count - claimed end
+		count = count - claimed
+		if count <= 0 or not stack.valid_for_read then return claimed end
+	end
+	local function done(n, reason)
+		if claimed > 0 then return claimed + (n or 0) end
+		if n then return n end
+		return nil, reason
+	end
+	local cell, cid = M.fresh_cell(net, key)
+	if not cell then return done(nil, "cannot-store-spoil") end
+	local left = M.fresh_ticks(stack, S)
+	if left <= 0 then return done(nil, "cannot-store-spoil") end    -- (it spoils now)
+	local R = cell.fresh and cell.fresh[key] or 0
+	local whole = math.floor((count * left + R) / S)
+	local room = room_for(net, key, whole)
+	if whole > room then
+		--- the most items whose whole items fit: floor((c * left + R) / S) <= room
+		count = math.min(count, math.floor(((room + 1) * S - 1 - R) / left))
+		if count <= 0 then return done(nil, "no-storage") end
+		whole = math.floor((count * left + R) / S)
+	end
+	local rest = count * left + R - whole * S
+	local stored = whole > 0 and insert_key(net, key, whole, nil, skip) or 0
+	if stored < whole then
+		--- (room_for counted what insert_key did not take: the items not stored stay in the stack, by whole S of their
+		--- freshness; the rest never grows above S - 1, what is cut is lost, never gained)
+		local back = math.floor((whole - stored) * S / left)
+		if back > count then back = count end
+		count = count - back
+		rest = math.max(0, count * left + R - stored * S)
+		if rest >= S then rest = S - 1 end
+		if count <= 0 then return done(nil, "no-storage") end
+	end
+	cell.fresh = cell.fresh or {}
+	cell.fresh[key] = rest > 0 and rest or nil
+	if not next(cell.fresh) then cell.fresh = nil end
+	mark_drive(state(), cid_unit(cid))
+	if count >= stack.count then stack.clear() else stack.count = stack.count - count end
+	return done(count)
+end
+
+--- Issue #854: the freshness of a stack of an item that spoils, in ticks per item (0 ... the key's spoil ticks)
+function M.fresh_ticks(stack, S)
+	local left = stack.spoil_tick - game.tick
+	if left < 0 then return 0 end
+	return left > S and S or left
+end
+
+--- Issue #854: `ticks` of freshness of `key` that are no whole item (what a crafting job took back of a machine's unused inputs
+--- beyond whole items) go to the rest of the network's keeping preservation cell (M.fresh_cell); a rest that reaches the key's
+--- spoil ticks becomes a whole item there when it has room. Without such a cell they are lost (never more than one item).
+function M.keep_rest(net, key, ticks)
+	ticks = math.floor(ticks or 0)
+	if ticks <= 0 or not M.usable(net) or net.chest then return end
+	local S = M.spoil_ticks(key)
+	if S <= 0 then return end
+	local cell, cid = M.fresh_cell(net, key)
+	if not cell then return end
+	local t = (cell.fresh and cell.fresh[key] or 0) + ticks
+	local whole = math.floor(t / S)
+	if whole > 0 then
+		local n = insert_key(net, key, whole)
+		t = t - n * S
+		if t >= S then t = S - 1 end
+	end
+	cell.fresh = cell.fresh or {}
+	cell.fresh[key] = t > 0 and t or nil
+	if not next(cell.fresh) then cell.fresh = nil end
+	mark_drive(state(), cid_unit(cid))
+end
+
 --- Store (part of) a LuaItemStack; the stack shrinks by what was stored. Returns the count, or nil and a reason.
 --- (`skip`: insert_key's, issue #531)
 function M.insert_stack(net, stack, skip)
 	local ok, why = M.usable(net)
 	if not ok then return nil, why end
+	if stack and stack.valid_for_read and item_facts(stack).spoils then return M.insert_spoiling(net, stack, nil, skip) end
 	local problem, key, data = M.storable(stack)
 	if problem then return nil, problem end
 	local claimed = (data or net.chest) and 0 or arrive(net, key, stack.count)
@@ -4186,6 +4396,7 @@ end
 function M.insert_partial(net, stack, max, skip)
 	local ok, why = M.usable(net)
 	if not ok then return nil, why end
+	if stack and stack.valid_for_read and item_facts(stack).spoils then return M.insert_spoiling(net, stack, max, skip) end
 	local problem, key, data = M.storable(stack)
 	if problem then return nil, problem end
 	local want = math.min(stack.count, math.floor(max))
@@ -6865,6 +7076,12 @@ remote.add_interface("gregtorio-me-network", {
 		return out
 	end,
 	insert_stack = function(entity, stack) return M.insert_stack(M.network_of(entity), stack) end,
+	--- issue #854 (tests): by count, also an item that spoils (what came out of the network); a drive cell's freshness rests
+	insert_fresh = function(entity, name, count, quality) return M.insert_fresh(M.network_of(entity), name, quality, count) end,
+	cell_fresh = function(drive, slot)
+		local cell = drive_cell(drive, slot)
+		return cell and cell.fresh and M.copy_fresh(cell.fresh) or {}
+	end,
 	--- fluids (issue #68, R2): by name, amounts may be fractional; issue #159: an optional temperature (nil: the default)
 	insert_fluid = function(entity, name, amount, temperature) return M.insert_fluid(M.network_of(entity), name, amount, temperature) end,
 	extract_fluid = function(entity, name, amount, temperature) return M.extract_fluid(M.network_of(entity), name, amount, temperature) end,

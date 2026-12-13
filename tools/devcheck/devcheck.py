@@ -1306,6 +1306,7 @@ RUNTIME_TESTS = (
     ("ORDERLIMIT", "the limit of a crafting order (issue #750)"),
     ("FEEDING", "machines fed while they work (issue #752)"),
     ("QUALITYUP", "products in a higher quality from quality modules (issue #842)"),
+    ("PRESERVE", "ME Preservation Storage Cells for items that spoil (issue #854)"),
     ("FAIRSTEPS", "steps of a job share their machines (issue #769)"),
     ("HELDFLUID", "the pipette key for fluids (issue #754)"),
     ("PATTERNSCALE", "scaling a processing pattern's amounts (issue #753)"),

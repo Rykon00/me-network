@@ -1134,6 +1134,29 @@ function M.interface_step(rec, dt, u)
 					if tt < time then time = tt end
 				end
 				rows[i] = after
+			elseif have > c.amount and N.spoil_ticks(key) > 0 then
+				--- issue #854: the surplus of an item that spoils goes in stack by stack with its freshness (N.insert_partial: a
+				--- preservation cell), from the last slot on; by count it would come out fresh
+				local left = have - c.amount
+				for j = #inv, 1, -1 do
+					if left <= 0 then break end
+					local st = inv[j]
+					if st.valid_for_read and st.name == c.name and st.quality.name == c.quality then
+						local n = N.insert_partial(net, st, left)
+						if not n then break end
+						left = left - n
+					end
+				end
+				local stored = have - c.amount - left
+				final = have - stored
+				if stored > 0 then
+					moved = moved + stored
+					ops = ops + 1
+					local tt = stack_of(c.name) * ticks / (have - c.amount)
+					if tt < time then time = tt end
+				else
+					N.wait_for(net, key, "io", unit, false)
+				end
 			elseif have > c.amount then
 				local can = N.can_insert(net, c.name, c.quality, have - c.amount)
 				local taken = 0
