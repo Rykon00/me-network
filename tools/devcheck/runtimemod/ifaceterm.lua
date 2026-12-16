@@ -5,7 +5,9 @@
 --- a translated name), the interfaces' config rows and the providers' names, the pages, one entry's data and a page built into a
 --- stand-in of the window; a pattern taken out and put back by the window's click, shift + click into the first free slot, a
 --- provider of another network refused; renaming (trimmed, cleared, kept by a blueprint's tag and a clone, not by a settings
---- paste); the neighbour names follow a removed chest; the terminal's screen and its power through the controller.
+--- paste); issue #858: the item filter (by name in every quality and temperature, exact, an interface's row, with the search
+--- and the other filters, the picker's choice, its slot, shift + click) and the highlight of the matching slots in the colour
+--- of their status; the neighbour names follow a removed chest; the terminal's screen and its power through the controller.
 --- Loaded by control.lua: require("ifaceterm")(H) returns { setup, tick, running }.
 
 local NET, AC, IT, GUI = "gregtorio-me-network", "gregtorio-me-autocraft", "gregtorio-me-interface-terminal", "gregtorio-me-gui"
@@ -224,6 +226,94 @@ return function(H)
 		expect(remote.call(IT, "shift_in", it, stack, {}) == nil and back.get_item_count("me-encoded-pattern") == 0
 			and list().entries[1].filled == 1, "into the first provider listed: " .. serpent.line(list().entries[1]))
 
+		--- issue #858: the item filter. Now p1 makes iron-gear-wheel (slot 1), p3 ("Smelter row", no machine) copper-cable
+		--- (slot 1, by the shift + click above), i1 has the row iron-plate. More patterns: p1 pipe-to-ground (a name that
+		--- begins with p2's pipe), p3 an iron gear wheel of another quality (where the game has qualities) and steam.
+		local q = (script.feature_flags.quality and prototypes.quality["uncommon"]) and "@uncommon" or ""
+		expect(pattern(p1, "pipe-to-ground") and pattern(p3, "iron-gear-wheel" .. q) and pattern(p3, "fluid/steam"),
+			"the patterns of the item filter")
+		expect(remote.call(IT, "item_key", "iron-gear-wheel@rare") == "iron-gear-wheel"
+			and remote.call(IT, "item_key", "fluid/steam@500") == "fluid/steam" and remote.call(IT, "item_key", nil) == nil
+			and remote.call(IT, "item_key", "") == nil, "the item filter's key: every quality and temperature")
+		--- by the item's name, every quality; exact (pipe is not pipe-to-ground); a fluid at any temperature; an interface's row
+		expect(units(list{ item = "iron-gear-wheel" }) == u(p3, p1), "item filter gear: " .. units(list{ item = "iron-gear-wheel" }))
+		expect(units(list{ item = "iron-gear-wheel@rare" }) == u(p3, p1), "item filter of another quality")
+		expect(units(list{ item = "pipe" }) == u(p2), "item filter pipe is exact: " .. units(list{ item = "pipe" }))
+		expect(units(list{ search = "pipe" }) == u(p2, p1), "the search pipe is not: " .. units(list{ search = "pipe" }))
+		expect(units(list{ item = "fluid/steam" }) == u(p3) and units(list{ item = "fluid/steam@500" }) == u(p3),
+			"item filter steam: " .. units(list{ item = "fluid/steam" }))
+		expect(units(list{ item = "iron-plate" }) == u(i1), "item filter of an interface's row: " .. units(list{ item = "iron-plate" }))
+		expect(#list{ item = "stone" }.entries == 0, "an item no pattern makes (an input is not an output)")
+		--- with the other filters and the search
+		expect(units(list{ item = "iron-gear-wheel", filter = "me-molecular-assembler" }) == u(p1), "item filter and the machine")
+		expect(#list{ item = "iron-gear-wheel", filter = "@interfaces" }.entries == 0, "item filter and the interfaces alone")
+		expect(units(list{ item = "iron-plate", filter = "@interfaces" }) == u(i1), "an interface's row and the interfaces alone")
+		expect(units(list{ item = "iron-gear-wheel", search = "smelter" }) == u(p3), "item filter and the search by a name")
+		expect(units(list{ item = "iron-gear-wheel", search = "cable" }) == u(p3), "item filter and the search by a product")
+		expect(units(list{ item = "iron-gear-wheel", free = true }) == u(p3, p1), "item filter and free slots")
+		expect(#list{ item = "pipe", free = true }.entries == 0, "item filter and free slots: the pipe's provider is full")
+		expect(#list{ search = "", filter = "", free = false, page = 1 }.entries == 7, "the settings of a save from before: no item filter")
+		--- the setting of a player: the picker's choice (any quality, a fluid's temperature left out), cleared
+		local ui_index = 9858
+		expect(remote.call(IT, "pick_item", ui_index, { kind = "item", name = "iron-gear-wheel", quality = "rare" }) == "iron-gear-wheel"
+			and remote.call(IT, "ui_of", ui_index).item == "iron-gear-wheel" and remote.call(IT, "ui_of", ui_index).page == 1,
+			"the picker's choice: " .. serpent.line(remote.call(IT, "ui_of", ui_index)))
+		expect(units(list(remote.call(IT, "ui_of", ui_index))) == u(p3, p1), "the player's list by the item filter")
+		expect(remote.call(IT, "pick_item", ui_index, { kind = "fluid", name = "steam", temperature = 500 }) == "fluid/steam",
+			"a fluid's choice")
+		expect(remote.call(IT, "pick_item", ui_index, { kind = "item", name = "no-such-item" }) == nil
+			and remote.call(IT, "set_item", ui_index, nil) == nil and remote.call(IT, "ui_of", ui_index).item == nil, "cleared")
+		--- the slot of the filter row: empty, or the item and the clear button
+		local slot0, slot1, slotf = remote.call(IT, "item_slot", nil), remote.call(IT, "item_slot", "iron-gear-wheel"),
+			remote.call(IT, "item_slot", "fluid/steam")
+		expect(#slot0 == 1 and slot0[1].act == "it_item" and slot0[1].key == "" and slot0[1].sprite == nil, "the empty slot: " .. serpent.line(slot0))
+		expect(#slot1 == 2 and slot1[1].sprite == "item/iron-gear-wheel" and slot1[1].key == "iron-gear-wheel"
+			and slot1[2].act == "it_item_clear", "the item's slot: " .. serpent.line(slot1))
+		expect(slotf[1] and slotf[1].sprite == "fluid/steam", "the fluid's slot: " .. serpent.line(slotf))
+		--- the highlight: the matching slots lit, in the colour of their status; none without a filter or a search
+		local function lit(built)
+			local out = {}
+			for i, e in ipairs(built) do
+				local l = {}
+				for slot, b in ipairs(e.slots or {}) do if b.highlight then l[#l + 1] = slot end end
+				out[i] = table.concat(l, "+")
+			end
+			return table.concat(out, ",")
+		end
+		local plain_page = remote.call(IT, "build_page", it, {}, 1) or {}
+		expect(lit(plain_page) == ",,,,,", "nothing lit without a filter: " .. lit(plain_page))
+		local gear = remote.call(IT, "build_page", it, { item = "iron-gear-wheel" }, 1) or {}
+		expect(lit(gear) == "2,1", "the gear wheels lit: " .. lit(gear))
+		local lit_style = { slot_button = "slot_button", red_slot_button = "red_slot", yellow_slot_button = "yellow_slot" }
+		local plain3 = plain_page[1] and plain_page[1].slots or {}
+		local g2 = gear[1] and gear[1].slots and gear[1].slots[2]
+		expect(g2 and plain3[2] and g2.style == lit_style[plain3[2].style] and gear[1].slots[1].style == plain3[1].style,
+			"a lit slot keeps its status: " .. serpent.line(g2) .. " was " .. serpent.line(plain3[2]))
+		local piped = remote.call(IT, "build_page", it, { search = "pipe" }, 1) or {}
+		expect(lit(piped) == "1,2", "the search lights its products (pipe and pipe-to-ground): " .. lit(piped))
+		local exact = remote.call(IT, "build_page", it, { item = "pipe", search = "pipe" }, 1) or {}
+		expect(lit(exact) == "1", "the item filter and the search together: " .. lit(exact))
+		local translated = remote.call(IT, "build_page", it, { search = "Zahnrad" }, 1, nil, { ["item/iron-gear-wheel"] = "zahnrad" }) or {}
+		expect(lit(translated) == "2,1", "lit by a translated name: " .. lit(translated))
+		local row = remote.call(IT, "build_page", it, { item = "iron-plate" }, 1) or {}
+		expect(row[1] and row[1].slots and row[1].slots[1] and row[1].slots[1].highlight == true, "an interface's row lit: " .. serpent.line(row[1]))
+		local rows = remote.call(IT, "build_page", it, { filter = "@interfaces" }, 1) or {}
+		expect(rows[1] and rows[1].slots and rows[1].slots[1].highlight == false, "an interface's row without a filter")
+		local view = remote.call(IT, "entry_view", it, { item = "iron-gear-wheel" }, 1)
+		expect(view and view.slots[2] and view.slots[2].match == true and view.slots[1].match == nil and view.slots[3].match == nil,
+			"the entry's data marks the slot: " .. serpent.line(view and view.slots))
+		local view0 = remote.call(IT, "entry_view", it, {}, 1)
+		expect(view0 and view0.slots[2] and view0.slots[2].match == nil, "and none without a filter")
+		--- shift + click follows the item filter: the pipe's provider is full
+		local spare = game.create_inventory(2)
+		spare.insert{ name = "me-blank-pattern", count = 1 }
+		remote.call(PT, "encode_def", spare, nil, { kind = "processing", inputs = { { key = "stone", amount = 1 } },
+			outputs = { { key = "pipe", amount = 1 } } })
+		local spare_stack = spare.find_item_stack("me-encoded-pattern")
+		expect(spare_stack and remote.call(IT, "shift_in", it, spare_stack, { item = "pipe" }) == "no-free-slot",
+			"shift + click by the item filter")
+		spare.destroy()
+
 		--- the names next to a provider follow the world (its rescan)
 		chest.destroy{ raise_destroy = true }
 		remote.call(AC, "provider_info", p2)
@@ -244,7 +334,7 @@ return function(H)
 		inv.destroy()
 		back.destroy()
 		me_report("IFACETERM", "ME Interface Terminal", problems,
-			"7 blocks in order, machine filter, free slots, search by product, translated name, interface row and name, pages, a page built, take and put, shift in, rename, tag, clone, paste, neighbours, screen, power")
+			"7 blocks in order, machine filter, free slots, search by product, translated name, interface row and name, item filter (quality, fluid, exact, interface row, with the other filters, picker choice, slot), highlight, pages, a page built, take and put, shift in, rename, tag, clone, paste, neighbours, screen, power")
 	end
 
 	function T.running(check) check(storage.ifaceterm336 and storage.ifaceterm336.done, "ME Interface Terminal") end
