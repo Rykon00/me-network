@@ -12,18 +12,24 @@
 ---   * a search over the products of the patterns, the config rows of the interfaces and the providers' names (by the prototype
 ---     name and the translated name, as the ME Terminal's search: scripts/fork-me-names.lua), a filter by the machine or chest
 ---     next to a provider (or the interfaces alone) and "only with free slots";
+---   * issue #858: an item or fluid filter (a slot chosen with the mod's picker, scripts/fork-me-picker.lua, or the item in the
+---     hand; right click clears it): only the providers with a pattern that makes it and the interfaces with a config row of
+---     it, by its name (every quality, every temperature), with the search and the other filters; the pattern slots (and the
+---     interfaces' rows) that match the item filter and the search are highlighted (`toggled`, in a style that keeps the red
+---     and yellow of a pattern's status);
 ---   * per block: **Locate** (a highlight box around it for the player and a map marker in their chat), **Open** (the block's
 ---     own window, opened through this terminal: its reach counts and Back returns here, the `via` of scripts/fork-me-gui.lua),
 ---     and for a provider **Rename**;
 ---   * shift + click an encoded pattern in the inventory pane: into the first free slot of the first provider of the list as
----     it is filtered.
+---     it is filtered (the item filter counts too: a pattern goes to a provider that already makes that item).
 --- Cost: nothing runs for it unless a window is open; then the refresh of open windows (once a second, scripts/fork-me-gui.lua)
 --- reads the records of the network's providers and interfaces (table reads, no engine call but `valid`; the interfaces'
---- config rows only while a search is typed), and builds GUI elements only for the visible page and only when what it shows
---- changed (a signature in the page's tags, as the windows of scripts/fork-me-windows.lua do; issue #50, lever 8).
---- State: storage.fork_me_iterm_ui[player_index] = { search, filter, free, page, edit } (the window's settings of a player,
---- kept while it is closed). Every function the window uses is called by the runtime test through the remote interface
---- `gregtorio-me-interface-terminal`.
+--- config rows only while a search is typed or an item filter set), and builds GUI elements only for the visible page and
+--- only when what it shows changed (a signature in the page's tags, as the windows of scripts/fork-me-windows.lua do; issue #50, lever 8).
+--- State: storage.fork_me_iterm_ui[player_index] = { search, filter, free, page, edit, item } (the window's settings of a
+--- player, kept while it is closed; `item`, issue #858: the item filter, an item name or "fluid/<name>", nil for none; a save
+--- from before it has none, which is no filter). Every function the window uses is called by the runtime test through the
+--- remote interface `gregtorio-me-interface-terminal`.
 --------------------------------------------------------------------------------
 
 local N = require("scripts.fork-me-network")
@@ -32,6 +38,7 @@ local autocraft = require("scripts.fork-me-autocraft")
 local io = require("scripts.fork-me-io")
 local Names = require("scripts.fork-me-names")
 local W = require("scripts.fork-me-windows")
+local picker = require("scripts.fork-me-picker")
 
 local M = {}
 
@@ -90,7 +97,39 @@ local function key_matches(key, dashed, lower, names)
 	return name ~= nil and Names.matches(names, kind, name, dashed, lower)
 end
 
---- The blocks of the window for network `net` and the settings `opts` = { search, filter, free } (a player's ui) and the
+--- Issue #858: the base of an item or fluid key, "item/<name>" or "fluid/<name>" (its quality, temperature and tags left
+--- out: the item filter takes every quality and temperature); nil for no key
+local function key_base(key)
+	if type(key) ~= "string" or key == "" then return nil end
+	local kind, name = key_parts(key)
+	return name and (kind .. "/" .. name) or nil
+end
+M.key_base = key_base
+
+--- Issue #858: the key the item filter keeps for a key (an item's name, or "fluid/<name>"), nil for none
+function M.item_key(key)
+	local base = key_base(key)
+	if not base then return nil end
+	if base:sub(1, 6) == "fluid/" then return base end
+	return base:sub(6)
+end
+
+--- Issue #858: the test of one product key against the item filter and the search of `opts` (a player's ui) with the
+--- translated names `names`: the slots it is true for are highlighted. Nil when neither is set (nothing is highlighted).
+function M.matcher(opts, names)
+	opts = opts or {}
+	local want = key_base(opts.item)
+	local dashed, lower = Names.search(opts.search)
+	local searching = dashed ~= ""
+	if not (want or searching) then return nil end
+	return function(key)
+		if type(key) ~= "string" then return false end
+		if want and key_base(key) ~= want then return false end
+		return not searching or key_matches(key, dashed, lower, names)
+	end
+end
+
+--- The blocks of the window for network `net` and the settings `opts` = { search, filter, free, item } (a player's ui) and the
 --- player's translated names `names` (nil: the prototype names only). Returns { entries = { { kind = "provider" | "interface",
 --- unit, entity, label, near, size, filled, record } } in the order shown, machines = the entity names next to the network's
 --- providers (sorted: the filter's choices), providers, interfaces = how many of each are in the network }.
@@ -102,6 +141,17 @@ function M.list(net, opts, names)
 	local entries, seen, machines = {}, {}, {}
 	local nprov, nif = 0, 0
 	local function match_key(key) return key_matches(key, dashed, lower, names) end
+	--- issue #858: the item filter, by the base of a key (each key's base worked out once per list)
+	local want = key_base(opts.item)
+	local bases = {}
+	local function match_item(key)
+		local b = bases[key]
+		if b == nil then
+			b = key_base(key) or false
+			bases[key] = b
+		end
+		return b == want
+	end
 	for _, p in ipairs(autocraft.provider_records(net)) do
 		nprov = nprov + 1
 		local near = p.near or {}
@@ -117,6 +167,7 @@ function M.list(net, opts, names)
 		if ok and searching then
 			ok = (p.label ~= nil and p.label:lower():find(lower, 1, true) ~= nil) or autocraft.any_output(p, match_key)
 		end
+		if ok and want then ok = autocraft.any_output(p, match_item) end
 		if ok then
 			entries[#entries + 1] = { kind = "provider", unit = p.unit, entity = p.entity, label = p.label, near = near,
 				size = size, filled = filled, record = p }
@@ -133,10 +184,19 @@ function M.list(net, opts, names)
 		nif = nif + 1
 		local entity = nodes[unit].entity
 		local ok = (filter == "" or filter == INTERFACES) and not free
-		if ok and searching then
-			ok = false
-			for _, c in pairs(io.get_interface_config(entity) or {}) do
-				if match_key(io.row_key(c)) then ok = true break end
+		if ok and (searching or want) then
+			local config = io.get_interface_config(entity) or {}
+			if searching then
+				ok = false
+				for _, c in pairs(config) do
+					if match_key(io.row_key(c)) then ok = true break end
+				end
+			end
+			if ok and want then
+				ok = false
+				for _, c in pairs(config) do
+					if match_item(io.row_key(c)) then ok = true break end
+				end
 			end
 		end
 		if ok then entries[#entries + 1] = { kind = "interface", unit = unit, entity = entity } end
@@ -169,8 +229,9 @@ function M.page_of(list, page)
 end
 
 --- the data of one entry as its part of the window shows it: { kind, unit, title (a LocalisedString), label, position,
---- near, slots = { [slot] = record_slot or false } (a provider: size slots) or rows = { { key, amount } } (an interface) }
-function M.entry_view(e, home)
+--- near, slots = { [slot] = record_slot or false } (a provider: size slots) or rows = { { key, amount } } (an interface) };
+--- issue #858: with `match` (M.matcher) a slot with an output it is true for, and such a row, has `match = true`
+function M.entry_view(e, home, match)
 	local pos = e.entity.position
 	local v = { kind = e.kind, unit = e.unit, label = e.label, near = e.near or {},
 		position = { x = math.floor(pos.x), y = math.floor(pos.y) } }
@@ -187,7 +248,15 @@ function M.entry_view(e, home)
 	if e.kind == "provider" then
 		v.title = e.label or { "entity-name." .. PROVIDER }
 		v.slots = {}
-		for slot = 1, e.size do v.slots[slot] = autocraft.record_slot(e.record, slot) or false end
+		for slot = 1, e.size do
+			local d = autocraft.record_slot(e.record, slot) or false
+			if d and match and type(d.outputs) == "table" then
+				for _, o in ipairs(d.outputs) do
+					if type(o) == "table" and match(o.key) then d.match = true break end
+				end
+			end
+			v.slots[slot] = d
+		end
 	else
 		v.title = e.entity.localised_name
 		v.rows = {}
@@ -195,7 +264,10 @@ function M.entry_view(e, home)
 		local idx = {}
 		for i in pairs(config) do idx[#idx + 1] = i end
 		table.sort(idx)
-		for _, i in ipairs(idx) do v.rows[#v.rows + 1] = { key = io.row_key(config[i]), amount = config[i].amount } end
+		for _, i in ipairs(idx) do
+			local key = io.row_key(config[i])
+			v.rows[#v.rows + 1] = { key = key, amount = config[i].amount, match = match ~= nil and match(key) or nil }
+		end
 	end
 	return v
 end
@@ -207,10 +279,10 @@ local function entry_sig(v, editing)
 	if v.slots then
 		for slot, d in ipairs(v.slots) do
 			sig[#sig + 1] = d and (tostring(d.id or d.recipe) .. ":" .. tostring(d.ok) .. ":" .. tostring(d.reason) .. ":"
-				.. tostring(d.pending)) or ("-" .. slot)
+				.. tostring(d.pending) .. ":" .. tostring(d.match)) or ("-" .. slot)
 		end
 	else
-		for _, r in ipairs(v.rows) do sig[#sig + 1] = r.key .. "=" .. tostring(r.amount) end
+		for _, r in ipairs(v.rows) do sig[#sig + 1] = r.key .. "=" .. tostring(r.amount) .. ":" .. tostring(r.match) end
 	end
 	return table.concat(sig, ",")
 end
@@ -298,6 +370,15 @@ local function machine_line(g)
 	return name
 end
 
+--- The style of a pattern slot: green (slot_button), yellow (waiting for a blank) or red (cannot be used). Issue #858: a slot
+--- that matches the item filter or the search is toggled; red_slot_button and yellow_slot_button have no selected look of
+--- their own (it is slot_button's grey: the status would be gone), so a matching one takes red_slot or yellow_slot of the
+--- core styles, whose selected look is their own colour, lit.
+function M.slot_style(d)
+	if d.match then return d.pending and "yellow_slot" or d.ok and "slot_button" or "red_slot" end
+	return d.pending and "yellow_slot_button" or d.ok and "slot_button" or "red_slot_button"
+end
+
 --- one entry's part of the page (into `box`, a vertical flow)
 function M.build_entry(box, v, editing)
 	local head = G.row(box)
@@ -353,18 +434,21 @@ function M.build_entry(box, v, editing)
 			local tags = G.act("it_slot", { unit = v.unit, slot = slot })
 			if d then
 				t.add{ type = "sprite-button", sprite = W.pattern_sprite(d), tooltip = W.slot_tooltip(d), tags = tags, number = W.pattern_number(d),
-					style = d.pending and "yellow_slot_button" or d.ok and "slot_button" or "red_slot_button" }
+					style = M.slot_style(d), toggled = d.match == true }
 			else
 				t.add{ type = "sprite-button", style = "slot_button", tooltip = { "fork-me-gui.provider-empty-tooltip" }, tags = tags }
 			end
 		end
 	else
-		for _, r in ipairs(v.rows) do G.slot(t, r.key, r.amount) end
+		for _, r in ipairs(v.rows) do
+			local b = G.slot(t, r.key, r.amount)
+			if r.match then b.toggled = true end              -- (issue #858: slot_button's selected look)
+		end
 	end
 end
 
 --- the page of a list into `box` (cleared first): the parts of entries `first` .. `last`
-function M.build_page(box, list, first, last, editing, home)
+function M.build_page(box, list, first, last, editing, home, match)
 	box.clear()
 	if #list.entries == 0 then
 		G.label(box, { "fork-me-iface-terminal.none" }, WIDTH)
@@ -372,7 +456,7 @@ function M.build_page(box, list, first, last, editing, home)
 	end
 	for i = first, last do
 		if i > first then box.add{ type = "line" } end
-		local v = M.entry_view(list.entries[i], home)
+		local v = M.entry_view(list.entries[i], home, match)
 		M.build_entry(box, v, editing == v.unit)
 	end
 end
@@ -393,6 +477,17 @@ local function filter_choices(machines, filter)
 	return values, items, selected
 end
 
+--- Issue #858: the item filter's slot and its clear button into `flow` (cleared first): the slot shows the item or fluid
+--- (empty without one); left click opens the picker or takes the item in the hand, right click clears it
+local function item_slot(flow, key)
+	flow.clear()
+	G.key_button(flow, key, G.act("it_item", { key = key or "" }), { "fork-me-iface-terminal.item-tooltip" })
+	if key then
+		tool_button(flow, "utility/close", { "fork-me-iface-terminal.item-clear" }, G.act("it_item_clear"))
+	end
+end
+M.item_slot = item_slot
+
 local function open(player, entity)
 	if not (entity and entity.valid and entity.name == NAME) then return end
 	local u = ui_of(player.index)
@@ -406,6 +501,9 @@ local function open(player, entity)
 	local search = row.add{ type = "textfield", name = "fork_me_it_search", text = u.search or "", tags = G.act("it_search"),
 		tooltip = { "fork-me-iface-terminal.search-tooltip" } }
 	search.style.width = 160
+	local item = row.add{ type = "flow", name = "fork_me_it_item", direction = "horizontal" }
+	item.style.vertical_align = "center"
+	item_slot(item, u.item)
 	row.add{ type = "drop-down", name = "fork_me_it_filter", tags = G.act("it_filter", { values = { "" } }),
 		tooltip = { "fork-me-iface-terminal.filter-tooltip" } }
 	row.add{ type = "checkbox", state = u.free == true, caption = { "fork-me-iface-terminal.free" },
@@ -434,8 +532,14 @@ function M.refresh(player, frame)
 	local u = ui_of(player.index)
 	local net, why = network(entity)
 	net_line.caption = net and { "fork-me-net.status-ok" } or { "fork-me-net.status-" .. why }
-	local list = net and M.list(net, u, u.search ~= "" and Names.names_of(player.index) or nil)
-		or { entries = {}, machines = {}, providers = 0, interfaces = 0 }
+	local names = u.search ~= "" and Names.names_of(player.index) or nil
+	local list = net and M.list(net, u, names) or { entries = {}, machines = {}, providers = 0, interfaces = 0 }
+	local item = G.find(frame, "fork_me_it_item")
+	if item then
+		local first_child = item.children[1]
+		if not (first_child and first_child.tags.key == (u.item or "")) then item_slot(item, u.item) end
+	end
+	local match = M.matcher(u, names)
 	local first, last, page, pages = M.page_of(list, u.page)
 	u.page = page
 	local dd = G.find(frame, "fork_me_it_filter")
@@ -456,10 +560,10 @@ function M.refresh(player, frame)
 		page, pages }
 	local sig = { tostring(first), tostring(last), tostring(#list.entries) }
 	local home = entity.surface.index                       -- (issue #772: a block on another surface names it)
-	for i = first, last do sig[#sig + 1] = entry_sig(M.entry_view(list.entries[i], home), u.edit) end
+	for i = first, last do sig[#sig + 1] = entry_sig(M.entry_view(list.entries[i], home, match), u.edit) end
 	sig = table.concat(sig, "|")
 	if box.tags.sig ~= sig then
-		M.build_page(box, list, first, last, u.edit, home)
+		M.build_page(box, list, first, last, u.edit, home, match)
 		box.tags = { sig = sig }
 	end
 	return true
@@ -495,6 +599,41 @@ G.on("it_search", function(event, player, el)
 	if event.name ~= defines.events.on_gui_text_changed then return end
 	local u = ui_of(player.index)
 	u.search, u.page = el.text, 1
+	M.refresh(player)
+end)
+
+--- issue #858: the item filter (an item's name or "fluid/<name>", nil: none); the list starts at its first page again
+function M.set_item(index, key)
+	local u = ui_of(index)
+	u.item, u.page = M.item_key(key), 1
+	return u.item
+end
+
+G.on("it_item", function(event, player, el)
+	if event.name ~= defines.events.on_gui_click then return end
+	local terminal = window_entity(player)
+	if not terminal then return end
+	if event.button == defines.mouse_button_type.right then
+		M.set_item(player.index, nil)
+		M.refresh(player)
+		return
+	end
+	picker.pick(player, { callback = "it_item", data = { unit = terminal.unit_number }, kinds = { item = true, fluid = true },
+		quality = false, preset = picker.preset_of(ui_of(player.index).item) })
+end)
+
+G.on("it_item_clear", function(event, player, el)
+	if event.name ~= defines.events.on_gui_click then return end
+	M.set_item(player.index, nil)
+	M.refresh(player)
+end)
+
+picker.on_confirm("it_item", function(player, data, choice)
+	local terminal = window_entity(player)
+	if not (terminal and terminal.unit_number == data.unit) then return end
+	local key = picker.key_of(choice, false)
+	if key then M.set_item(player.index, key)
+	else player.create_local_flying_text{ text = { "fork-me-gui.choice-refused" }, create_at_cursor = true } end
 	M.refresh(player)
 end)
 
@@ -589,7 +728,7 @@ local function plain(list)
 end
 
 remote.add_interface("gregtorio-me-interface-terminal", {
-	--- the list of the terminal's network for `opts` = { search, filter ("" all, "@interfaces", an entity name), free } and
+	--- the list of the terminal's network for `opts` = { search, filter ("" all, "@interfaces", an entity name), free, item } and
 	--- translated names `names` (as Names.names_of gives them)
 	list = function(entity, opts, names)
 		local net = network(entity)
@@ -605,19 +744,20 @@ remote.add_interface("gregtorio-me-interface-terminal", {
 		local net = network(entity)
 		local e = net and M.list(net, opts).entries[index]
 		if not e then return nil end
-		local v = M.entry_view(e, entity.surface.index)
+		local v = M.entry_view(e, entity.surface.index, M.matcher(opts))
 		v.entity = nil
 		return v
 	end,
 	--- page `page` of the list built into a stand-in of the window's page box (the harness has no player): per entry the
-	--- caption (or the label field's text), the sprites of its slot buttons and their styles
-	build_page = function(entity, opts, page, editing)
+	--- caption (or the label field's text), the sprites of its slot buttons, their styles and (issue #858) whether they are
+	--- highlighted (`toggled`)
+	build_page = function(entity, opts, page, editing, names)
 		local net = network(entity)
 		if not net then return nil end
-		local list = M.list(net, opts)
+		local list = M.list(net, opts, names)
 		local first, last = M.page_of(list, page)
 		local box = W.stand_in_element{ type = "flow" }
-		M.build_page(box, list, first, last, editing)
+		M.build_page(box, list, first, last, editing, nil, M.matcher(opts, names))
 		local out = {}
 		for _, c in ipairs(box.children) do
 			if c.type == "flow" then
@@ -626,7 +766,9 @@ remote.add_interface("gregtorio-me-interface-terminal", {
 			elseif c.type == "table" then
 				local e = out[#out] or {}
 				e.slots = {}
-				for _, b in ipairs(c.children) do e.slots[#e.slots + 1] = { sprite = b.sprite, style = b.style_name, number = b.number } end
+				for _, b in ipairs(c.children) do
+					e.slots[#e.slots + 1] = { sprite = b.sprite, style = b.style_name, number = b.number, highlight = b.toggled == true }
+				end
 			elseif c.type == "label" and #out > 0 then
 				out[#out].note = c.caption                   -- (an interface without config rows)
 			elseif c.type == "label" then
@@ -670,6 +812,19 @@ remote.add_interface("gregtorio-me-interface-terminal", {
 		return autocraft.set_label(provider, text)
 	end,
 	problem = function(entity) local _, why = network(entity) return why end,
+	--- issue #858 (tests): the item filter of a player as the picker's choice sets it, and its slot built into a stand-in
+	set_item = function(index, key) return M.set_item(index, key) end,
+	item_key = function(key) return M.item_key(key) end,
+	pick_item = function(index, choice) return M.set_item(index, picker.key_of(choice, false)) end,
+	item_slot = function(key)
+		local flow = W.stand_in_element{ type = "flow" }
+		item_slot(flow, key)
+		local out = {}
+		for _, c in ipairs(flow.children) do
+			out[#out + 1] = { type = c.type, sprite = c.sprite, act = c.tags.fork_me_act, key = c.tags.key }
+		end
+		return out
+	end,
 	ui_of = function(index) return ui_of(index) end,
 })
 
