@@ -11,7 +11,10 @@
 ---     save and load of control.lua's schedule digest;
 ---   * issue #860, the window (a stand-in player): a long text typed into the field is stored whole and the refresh leaves it,
 ---     the count says its length; a text of spaces only is not written over by the refresh; a text over the limit is cut in
----     the field at once, with a flying text, and the count is at the limit.
+---     the field at once, with a flying text, and the count is at the limit;
+---   * issue #867: GF.fit_edit cuts only what an edit put in (a character typed into a text at the limit is refused, a paste
+---     into the middle keeps what fits and the text after it), never inside a UTF-8 character, and gives the caret behind the
+---     kept part; in the window a character typed into the middle of a full text leaves the text as it was.
 --- Loaded by control.lua: require("groupbus")(H) returns { setup, tick, running }.
 
 local NET, IO, GUI = "gregtorio-me-network", "gregtorio-me-io", "gregtorio-me-gui"
@@ -19,6 +22,7 @@ local BX, BY = -150, -70              -- (inside the cleared test area, TEST_RAD
 local START = 140
 local CARD = "me-group-filter-card"
 local MAX_LENGTH = 1000               -- (scripts/fork-me-groupfilter.lua, GF.MAX_LENGTH; issue #860)
+local GF = require("__me-network__/scripts/fork-me-groupfilter")   -- (issue #867: fit_edit; the module needs no other)
 
 --- issue #860: n terms that match nothing, negated and joined by &: true for every key, about 17 characters a term
 local function pad(n)
@@ -115,6 +119,26 @@ return function(H)
 		expect(got == string.rep("a", MAX_LENGTH - 1), "the cut does not split a UTF-8 character: " .. tostring(got and #got))
 		remote.call(IO, "set_bus_gtext", E, "")
 		remote.call(IO, "set_bus_gtext", E2, "")
+		--- issue #867: an edit over the limit keeps the text around it
+		local full, A = string.rep("a", MAX_LENGTH), string.rep("a", 500)
+		local t, caret, cut = GF.fit_edit(full, A .. "Y" .. A)
+		expect(cut and t == full and caret == 500, "a character typed into a text at the limit is refused, the caret stays: "
+			.. serpent.line({ cut, t == full, caret }))
+		local some = string.rep("a", MAX_LENGTH - 2)
+		t, caret, cut = GF.fit_edit(some, some:sub(1, 10) .. "XYZ" .. some:sub(11))
+		expect(cut and t == some:sub(1, 10) .. "XY" .. some:sub(11) and caret == 12, "a paste into the middle keeps what fits "
+			.. "and the text after it: " .. serpent.line({ cut, t and t:sub(1, 14), caret }))
+		t, caret, cut = GF.fit_edit("abc", string.rep("b", MAX_LENGTH + 100))
+		expect(cut and t == string.rep("b", MAX_LENGTH) and caret == MAX_LENGTH, "a paste over the whole text keeps its start: "
+			.. serpent.line({ cut, t and #t, caret }))
+		local nine = string.rep("a", MAX_LENGTH - 1)
+		t, caret, cut = GF.fit_edit(nine, nine .. "\195\164")
+		expect(cut and t == nine and caret == MAX_LENGTH - 1, "a 2-byte character with room for 1 byte is refused whole: "
+			.. serpent.line({ cut, t and #t, caret }))
+		t, caret, cut = GF.fit_edit(nil, full .. "b")
+		expect(cut and t == full and caret == MAX_LENGTH, "without the text before, the end is cut: " .. serpent.line({ cut, caret }))
+		t, caret, cut = GF.fit_edit(full, "short")
+		expect(not cut and t == "short" and caret == nil, "a text within the limit stays: " .. serpent.line({ cut, t, caret }))
 		--- the import bus
 		b.insert{ name = "stone", count = 30 }
 		b.insert{ name = "iron-ore", count = 30 }
@@ -161,6 +185,11 @@ return function(H)
 			and count(v) == MAX_LENGTH, "a text over the limit is cut in the field: " .. serpent.line({ v.typed and #v.typed, v.count }))
 		expect(type(last) == "table" and last[1] == "fork-me-gui.gfilter-cut" and tonumber(last[2]) == MAX_LENGTH,
 			"a flying text says that the text was cut: " .. serpent.line(last))
+		typed(string.rep("a", MAX_LENGTH))                                    -- (issue #867)
+		v = typed(string.rep("a", 500) .. "Y" .. string.rep("a", MAX_LENGTH - 500))
+		expect(v.typed == string.rep("a", MAX_LENGTH) and (remote.call(IO, "get_bus", E) or {}).gtext == v.typed,
+			"a character typed into the middle of a full text leaves it as it was: " .. serpent.line({ v.typed and #v.typed,
+			v.typed and v.typed:find("Y") }))
 		remote.call(GUI, "stand_in_close_window", "groupbus860")
 		remote.call(GUI, "stand_in_forget", "groupbus860")
 		inv.destroy()

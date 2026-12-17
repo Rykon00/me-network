@@ -1480,7 +1480,8 @@ and one of each other card, `StorageBusPart` and `InitUpgrades`; an item cell ha
     matched literally;
   * **an empty text is no filter**: everything goes in (AE2-U: an empty ore filter is an empty partition list);
   * a text holds **at most 1000 characters** (issue #860; it was 200 before 0.7.11). The count next to the field shows how
-    many are used; what goes past the limit is cut off at once, and a flying text says so. A `*` keeps a long exclusion
+    many are used; what goes past the limit is refused at once, and a flying text says so: only the part just typed or
+    pasted is cut (issue #867), the text around it stays and the text cursor stays behind what was taken. A `*` keeps a long exclusion
     list short: `!crushed-*` leaves out every item whose name begins with `crushed-`, where `!crushed-iron-ore&...` needs
     a term (about 20 characters) for each.
   An Inverter Card (or the bus's Blacklist mode) makes the text a blacklist. On the bus the text filters what goes in and,

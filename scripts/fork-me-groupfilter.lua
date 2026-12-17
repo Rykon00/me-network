@@ -109,6 +109,35 @@ function M.cut(text)
 	return text:sub(1, n), true
 end
 
+local function cont(text, i)                    -- true when byte i of `text` is the second or a later byte of a UTF-8 character
+	local b = text:byte(i) or 0
+	return b >= 0x80 and b < 0xC0
+end
+
+--- issue #867: `new`, an edit of `old` (the text before it), fitted to M.MAX_LENGTH bytes. Only the part the edit put in is
+--- cut, at its end (and never inside a UTF-8 character); the text before and after it stays. So a character typed into a text
+--- at the limit is refused instead of pushing the last character out. Returns the text, the number of bytes before the caret
+--- (after the kept part of the edit; nil when nothing was cut) and true when something was cut. Without a usable `old` (nil or
+--- itself over the limit) the text is cut at its end, with the caret there.
+function M.fit_edit(old, new)
+	if #new <= M.MAX_LENGTH then return new, nil, false end
+	if type(old) ~= "string" or #old > M.MAX_LENGTH then
+		local text = M.cut(new)
+		return text, #text, true
+	end
+	local n = math.min(#old, #new)
+	local p = 0                                  -- bytes the two texts share at the start
+	while p < n and old:byte(p + 1) == new:byte(p + 1) do p = p + 1 end
+	local s = 0                                  -- and at the end, not overlapping the start
+	while s < n - p and old:byte(#old - s) == new:byte(#new - s) do s = s + 1 end
+	while p > 0 and cont(new, p + 1) do p = p - 1 end
+	while s > 0 and cont(new, #new - s + 1) do s = s - 1 end
+	local put = new:sub(p + 1, #new - s)         -- what the edit put in (p + s <= #old <= M.MAX_LENGTH)
+	local k = M.MAX_LENGTH - p - s
+	while k > 0 and cont(put, k + 1) do k = k - 1 end
+	return new:sub(1, p) .. put:sub(1, k) .. new:sub(#new - s + 1), p + k, true
+end
+
 --- a filter text for storage: as typed (a window's text field shows it back unchanged), at most M.MAX_LENGTH bytes; nil
 --- when it is empty or only spaces
 function M.clean(text)
