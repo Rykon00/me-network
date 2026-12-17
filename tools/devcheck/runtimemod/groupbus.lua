@@ -4,13 +4,28 @@
 ---     ("steel-plate") too; with no text it exports nothing;
 ---   * the import bus with the text "stone|iron-ore" takes the stone and the iron ore from B and leaves the wood; with no text
 ---     it takes everything;
----   * the text goes with a blueprint tag and a settings paste.
+---   * the text goes with a blueprint tag and a settings paste;
+---   * issue #860: a text of more than 200 characters (the old limit) whose deciding term is past character 200 is kept whole
+---     and decides (the export bus leaves the iron plates out), and goes with a paste and a blueprint tag; a text over the
+---     limit (1000, GF.MAX_LENGTH) is cut to it, never inside a UTF-8 character; the last bus keeps a long text for the
+---     save and load of control.lua's schedule digest;
+---   * issue #860, the window (a stand-in player): a long text typed into the field is stored whole and the refresh leaves it,
+---     the count says its length; a text of spaces only is not written over by the refresh; a text over the limit is cut in
+---     the field at once, with a flying text, and the count is at the limit.
 --- Loaded by control.lua: require("groupbus")(H) returns { setup, tick, running }.
 
-local NET, IO = "gregtorio-me-network", "gregtorio-me-io"
+local NET, IO, GUI = "gregtorio-me-network", "gregtorio-me-io", "gregtorio-me-gui"
 local BX, BY = -150, -70              -- (inside the cleared test area, TEST_RADIUS of control.lua; clear of the other tests)
 local START = 140
 local CARD = "me-group-filter-card"
+local MAX_LENGTH = 1000               -- (scripts/fork-me-groupfilter.lua, GF.MAX_LENGTH; issue #860)
+
+--- issue #860: n terms that match nothing, negated and joined by &: true for every key, about 17 characters a term
+local function pad(n)
+	local t = {}
+	for i = 1, n do t[i] = string.format("!no-such-item-%02d", i) end
+	return table.concat(t, "&")
+end
 
 return function(H)
 	local me_place, me_report, power = H.me_place, H.me_report, H.power
@@ -46,7 +61,8 @@ return function(H)
 		local function find(name, x, y) return s.find_entity(name, { BX + x, BY + y }) end
 		local function report()
 			me_report("GROUPBUS", "Group Filter Card on the import and export bus", problems, "export by a text, a new key too, no "
-				.. "text exports nothing; import by a text, no text imports everything; blueprint tag and paste")
+				.. "text exports nothing; import by a text, no text imports everything; blueprint tag and paste; a text over 200 "
+				.. "characters, the limit, the window's field")
 		end
 		local ctrl, E, I, E2 = find("me-network-controller", 7, 0), find("me-export-bus", 10.5, 0.5), find("me-import-bus", 12.5, 0.5),
 			find("me-export-bus", 14.5, 0.5)
@@ -74,6 +90,31 @@ return function(H)
 		remote.call(IO, "set_bus_gtext", E, "")
 		step(E, 2)
 		expect(a.is_empty(), "with no text the export bus exports nothing")
+		--- issue #860: a long text whose "!iron-plate" is past character 200
+		local long = pad(30) .. "&!iron-plate&*-plate"
+		remote.call(NET, "insert", ctrl, "iron-plate", 20)
+		remote.call(NET, "insert", ctrl, "copper-plate", 20)
+		remote.call(IO, "set_bus_gtext", E, long)
+		local got = (remote.call(IO, "get_bus", E) or {}).gtext
+		expect(#long > 200 and got == long, "the bus keeps the whole text of " .. #long .. " characters: " .. tostring(got and #got))
+		step(E, 6)
+		expect(a.get_item_count("copper-plate") > 0 and a.get_item_count("iron-plate") == 0 and a.get_item_count("iron-gear-wheel") == 0,
+			"the long text exports copper plates, no iron plates (its term past character 200) nor gears: "
+			.. a.get_item_count("copper-plate") .. ", " .. a.get_item_count("iron-plate") .. ", " .. a.get_item_count("iron-gear-wheel"))
+		a.clear()
+		remote.call(IO, "paste", E, E2)
+		expect((remote.call(IO, "get_bus", E2) or {}).gtext == long, "a settings paste carries the long text")
+		remote.call(IO, "built", E2, { fork_me_bus = { filters = {}, gtext = long .. "&*" } })
+		expect((remote.call(IO, "get_bus", E2) or {}).gtext == long .. "&*", "a blueprint tag carries the long text")
+		local over = string.rep("a", MAX_LENGTH + 200)
+		remote.call(IO, "set_bus_gtext", E2, over)
+		got = (remote.call(IO, "get_bus", E2) or {}).gtext
+		expect(got == over:sub(1, MAX_LENGTH), "a text over the limit is cut to " .. MAX_LENGTH .. ": " .. tostring(got and #got))
+		remote.call(IO, "set_bus_gtext", E2, string.rep("a", MAX_LENGTH - 1) .. "\195\164")   -- (an a-umlaut: 2 bytes)
+		got = (remote.call(IO, "get_bus", E2) or {}).gtext
+		expect(got == string.rep("a", MAX_LENGTH - 1), "the cut does not split a UTF-8 character: " .. tostring(got and #got))
+		remote.call(IO, "set_bus_gtext", E, "")
+		remote.call(IO, "set_bus_gtext", E2, "")
 		--- the import bus
 		b.insert{ name = "stone", count = 30 }
 		b.insert{ name = "iron-ore", count = 30 }
@@ -94,6 +135,34 @@ return function(H)
 			.. serpent.line((remote.call(IO, "get_bus", E2) or {}).gtext))
 		remote.call(IO, "built", E2, { fork_me_bus = { filters = {}, gtext = "copper-*" } })
 		expect((remote.call(IO, "get_bus", E2) or {}).gtext == "copper-*", "a blueprint tag carries the text")
+		remote.call(IO, "set_bus_gtext", E2, pad(40) .. "&copper-*")           -- (issue #860: kept for the save and load)
+		--- issue #860: the window
+		local FIELD = "fork_me_bus_gtext"
+		remote.call(GUI, "stand_in", "groupbus860", { main = inv, index = 9860, gui = true })
+		remote.call(GUI, "stand_in_open_entity", "groupbus860", E)
+		local function typed(text)
+			local v = remote.call(GUI, "stand_in_type", "groupbus860", "bus_gtext", text, false, nil, nil, true) or {}
+			v.typed = v.text
+			v.count = ((remote.call(GUI, "stand_in_named", "groupbus860", FIELD .. "_len") or {})[FIELD .. "_len"] or {}).caption
+			return v
+		end
+		local function count(v) return type(v.count) == "table" and v.count[1] == "fork-me-gui.gfilter-length" and tonumber(v.count[2]) end
+		local v = typed(long)
+		expect(v.typed == long and v.refreshed == long and (remote.call(IO, "get_bus", E) or {}).gtext == long and count(v) == #long
+			and tonumber(v.count[3]) == MAX_LENGTH, "a long text typed into the window is stored and kept by the refresh: "
+			.. serpent.line({ v.refreshed and #v.refreshed, v.count }))
+		v = typed("   ")
+		expect(v.refreshed == "   " and (remote.call(IO, "get_bus", E) or {}).gtext == nil, "a text of spaces only is no filter "
+			.. "and the refresh leaves it in the field: " .. serpent.line(v.refreshed))
+		v = typed(long .. string.rep("&*", MAX_LENGTH))
+		local texts = v.texts or {}
+		local last = texts[#texts]
+		expect(v.typed and #v.typed == MAX_LENGTH and v.refreshed == v.typed and (remote.call(IO, "get_bus", E) or {}).gtext == v.typed
+			and count(v) == MAX_LENGTH, "a text over the limit is cut in the field: " .. serpent.line({ v.typed and #v.typed, v.count }))
+		expect(type(last) == "table" and last[1] == "fork-me-gui.gfilter-cut" and tonumber(last[2]) == MAX_LENGTH,
+			"a flying text says that the text was cut: " .. serpent.line(last))
+		remote.call(GUI, "stand_in_close_window", "groupbus860")
+		remote.call(GUI, "stand_in_forget", "groupbus860")
 		inv.destroy()
 		return report()
 	end

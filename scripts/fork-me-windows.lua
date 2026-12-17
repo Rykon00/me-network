@@ -1126,30 +1126,56 @@ G.on("wb_contents", function(event, player)
 end)
 
 --- issue #354: the Group Filter Card's text field (a row of the workbench and the storage bus window): written as typed,
---- enabled while the card is in
+--- enabled while the card is in. Issue #860: a label next to it counts the characters against N.GF.MAX_LENGTH (Factorio's
+--- textfield has no length limit of its own), the tooltip says the limit.
 function M.gfilter_row(parent, name, act)
 	local row = G.row(parent)
-	row.add{ type = "label", caption = { "fork-me-gui.gfilter" }, tooltip = { "fork-me-gui.gfilter-tooltip" } }
-	local field = row.add{ type = "textfield", name = name, text = "", tags = G.act(act), tooltip = { "fork-me-gui.gfilter-tooltip" } }
-	field.style.width = 300
+	local tip = { "fork-me-gui.gfilter-tooltip", N.GF.MAX_LENGTH }
+	row.add{ type = "label", caption = { "fork-me-gui.gfilter" }, tooltip = tip }
+	local field = row.add{ type = "textfield", name = name, text = "", tags = G.act(act), tooltip = tip }
+	field.style.width = 240
+	row.add{ type = "label", name = name .. "_len", caption = "", tooltip = tip }
+	M.gfilter_count(field)
 	return field
 end
 
---- the field shows the stored text (only set when it differs: the player may be typing) and is enabled with the card
+--- issue #860: the field's character count, "n/limit" (red at the limit)
+function M.gfilter_count(field)
+	local label = field.parent and field.parent[field.name .. "_len"]
+	if not label then return end
+	local n, max = #field.text, N.GF.MAX_LENGTH
+	label.caption = { "fork-me-gui.gfilter-length", n, max }
+	label.style.font_color = n >= max and { 1, 0.3, 0.3 } or { 0.7, 0.7, 0.7 }
+end
+
+--- the field shows the stored text and is enabled with the card. It is set only when the stored text is not what the
+--- field holds once cleaned (issue #860): the player may be typing, and a text of spaces only or one cut to the limit
+--- is stored differently from what the field shows; the refresh never writes over it.
 function M.gfilter_refresh(frame, name, enabled, text)
 	local field = G.find(frame, name)
 	if not field then return end
 	text = text or ""
-	if field.text ~= text then field.text = text end
+	if (N.GF.clean(field.text) or "") ~= text then field.text = text end
 	field.enabled = enabled == true
+	M.gfilter_count(field)
 end
 
-G.on("wb_gtext", function(event, player, el)
+--- issue #860: a group filter field changed. A text longer than N.GF.MAX_LENGTH is cut in the field at once (so the input
+--- stops at the limit, as with a length limit of the field) and a flying text says why; `set(entity, text)` stores it.
+function M.gfilter_typed(event, player, el, set)
 	if event.name ~= defines.events.on_gui_text_changed and event.name ~= defines.events.on_gui_confirmed then return end
+	local text, cut = N.GF.cut(el.text)
+	if cut then
+		el.text = text
+		player.create_local_flying_text{ text = { "fork-me-gui.gfilter-cut", N.GF.MAX_LENGTH }, create_at_cursor = true }
+	end
 	local entity = window_entity(player)
-	if entity then bench.set_gtext(entity, el.text) end
+	if entity then set(entity, text) end
+	M.gfilter_count(el)
 	if event.name == defines.events.on_gui_confirmed then G.refresh_one(player) end
-end)
+end
+
+G.on("wb_gtext", function(event, player, el) M.gfilter_typed(event, player, el, bench.set_gtext) end)
 
 G.on("wb_keep", function(event, player, el)
 	if event.name ~= defines.events.on_gui_checked_state_changed then return end
@@ -2955,18 +2981,10 @@ picker.on_confirm("sbus_filter", function(player, data, choice)
 	G.refresh_one(player)
 end)
 
-G.on("bus_gtext", function(event, player, el)
-	if event.name ~= defines.events.on_gui_text_changed and event.name ~= defines.events.on_gui_confirmed then return end
-	local entity = window_entity(player)
-	if entity then io.set_bus_gtext(entity, el.text) end
-	if event.name == defines.events.on_gui_confirmed then G.refresh_one(player) end
-end)
+G.on("bus_gtext", function(event, player, el) M.gfilter_typed(event, player, el, io.set_bus_gtext) end)
 
 G.on("sbus_gtext", function(event, player, el)
-	if event.name ~= defines.events.on_gui_text_changed and event.name ~= defines.events.on_gui_confirmed then return end
-	local entity = window_entity(player)
-	if entity then sbus.set_settings(entity, { gtext = el.text }) end
-	if event.name == defines.events.on_gui_confirmed then G.refresh_one(player) end
+	M.gfilter_typed(event, player, el, function(entity, text) sbus.set_settings(entity, { gtext = text }) end)
 end)
 
 G.on("sbus_extract", function(event, player, el)
@@ -3531,8 +3549,9 @@ remote.add_interface("gregtorio-me-gui", {
 	--- Issue #844 (tests): `text` typed into the text field of the stand-in's open window whose action is `act` (and whose
 	--- tags.<field> is `value`, when `field` is given), then its on_gui_text_changed, or with `confirm` its on_gui_confirmed,
 	--- through the action's handler. Returns { text = the field's text afterwards, texts = the stand-in's flying texts }, or
-	--- false when there is no such field.
-	stand_in_type = function(name, act, text, confirm, field, value)
+	--- false when there is no such field. Issue #860: with `refresh` the window is refreshed afterwards, as the second's
+	--- refresh does, and `refreshed` is the field's text after it.
+	stand_in_type = function(name, act, text, confirm, field, value, refresh)
 		local sp = stand_ins[name]
 		local frame = G.window_of(sp)
 		local queue, i, el = { frame }, 1, nil
@@ -3548,7 +3567,9 @@ remote.add_interface("gregtorio-me-gui", {
 		el.text = text
 		local e = confirm and defines.events.on_gui_confirmed or defines.events.on_gui_text_changed
 		G.run_action({ name = e, element = el }, sp, el)
-		return { text = el.text, texts = sp.texts }
+		local typed = el.text
+		if refresh then G.refresh_one(sp) end
+		return { text = typed, refreshed = refresh and el.text or nil, texts = sp.texts }
 	end,
 	--- Issue #844 (tests): the picker's temperature field in a stand-in of the picker's frame (tags `tags`, without a chosen
 	--- fluid, so Enter does not take it in) in the screen of the stand-in `name` (made with `gui`): `text` typed, then its
