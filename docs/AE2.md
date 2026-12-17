@@ -1478,7 +1478,11 @@ and one of each other card, `StorageBusPart` and `InitUpgrades`; an item cell ha
     `(a or b) and c`. Example: `*-plate|*-ore&!uranium-ore` takes plates and ores but no uranium ore;
   * case does not matter; AE2-U's regular expressions (a text with `\ ^ $ + ( ) [ ]`) are not supported, such a text is
     matched literally;
-  * **an empty text is no filter**: everything goes in (AE2-U: an empty ore filter is an empty partition list).
+  * **an empty text is no filter**: everything goes in (AE2-U: an empty ore filter is an empty partition list);
+  * a text holds **at most 1000 characters** (issue #860; it was 200 before 0.7.11). The count next to the field shows how
+    many are used; what goes past the limit is cut off at once, and a flying text says so. A `*` keeps a long exclusion
+    list short: `!crushed-*` leaves out every item whose name begins with `crushed-`, where `!crushed-iron-ore&...` needs
+    a term (about 20 characters) for each.
   An Inverter Card (or the bus's Blacklist mode) makes the text a blacklist. On the bus the text filters what goes in and,
   unless "filter on extract" is off, what the network sees; blueprints, settings paste and clones carry it. On an item cell
   the text is set in the ME Cell Workbench and kept in the cell's tags. Fluid cells take no Group Filter Card (AE2-U: no

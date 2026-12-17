@@ -3,6 +3,8 @@ Version: 0.7.11
   Features:
     - ME Interface Terminal: an item filter next to the search field (issue #858). Click the slot to choose an item or fluid in the item picker, or click it with an item in your hand to take that one; right click or the cross next to it clears it. The list then shows only the pattern providers with a pattern that makes it and the ME Interfaces with a config row of it. Every quality of the item and every temperature of the fluid count, and only that item: the filter iron-plate does not find another item whose name begins with iron-plate. It works together with the search, the machine filter and "Only with free slots", and is kept while the window is closed.
     - ME Interface Terminal: the pattern slots that match the item filter and the search are now highlighted, and so are the matching config rows of the ME Interfaces. A red or a yellow slot stays red or yellow, only lit.
+  Bugfixes:
+    - Group Filter Card: the text now holds up to 1000 characters, where it was cut at 200 without a word (issue #860, reported by Sunken). Typing past character 200 in the ME Import Bus, ME Export Bus, ME Storage Bus or ME Cell Workbench made the rest vanish again within a second, so an exclusion list such as !crushed-iron-ore&!crushed-copper-ore&... ended after about 8 entries. A count next to the field now shows how many characters are used; past the limit the text is cut off at once and a flying text says why. The field's tooltip names the limit and how * keeps a list short (!crushed-* leaves out every crushed ore).
 ---------------------------------------------------------------------------------------------------
 Version: 0.7.10
 Date: 2026-12-13

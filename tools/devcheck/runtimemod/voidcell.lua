@@ -16,12 +16,23 @@
 ---     term) and an item of another subgroup only by the blacklist mode, which in turn refuses the iron ore; the item's group
 ---     as the text takes a wooden chest; an empty text takes everything; the settings carry the text;
 ---   * issue #378: a settings paste to a second bus (of no network) and a real blueprint round trip of the bus keep the text.
+---   * issue #860: the cell's text and the bus's group text are longer than 200 characters (the old limit), each with the
+---     term that decides at its end; they are kept whole (the second bus keeps it for the save and load of control.lua's
+---     schedule digest).
 --- Loaded by control.lua: require("voidcell")(H) returns { setup, tick, running }.
 
 local NET = "gregtorio-me-network"
 local SB = "gregtorio-me-storagebus"
 local GUI = "gregtorio-me-gui"
 local VOIDCELL = "fork-me-gui.cell-mode-voidcell"
+
+--- issue #860: n terms that match nothing, negated and joined by &: true for every key, about 17 characters a term
+local function pad(n)
+	local t = {}
+	for i = 1, n do t[i] = string.format("!no-such-item-%02d", i) end
+	return table.concat(t, "&")
+end
+local CELL_TEXT = pad(30) .. "&iron-*|copper-plate"   -- ((nothing excluded) and iron-*) or copper-plate
 
 --- issue #376: whether a localised string holds `key` anywhere
 local function has_key(ls, key)
@@ -73,7 +84,7 @@ return function(H)
 		s.done = true
 		me_report("VOIDCELL", "Void ME Storage Cells", s.problems,
 			"partitioned void cell first, items and fluid destroyed, the other cell untouched, an unpartitioned one voids all;"
-		.. " group filter on a cell and a storage bus: names, subgroup, group, negation, blacklist, empty text, kept by paste and blueprint")
+		.. " group filter on a cell and a storage bus: names, subgroup, group, negation, blacklist, empty text, kept by paste and blueprint, texts over 200 characters")
 	end
 
 	--- part 2: the Group Filter Card on a cell and on a storage bus
@@ -83,15 +94,16 @@ return function(H)
 		if not (ctrl3 and drive3 and ctrl4 and bus) then return expect(false, "group filter entities missing") end
 		local inv = game.create_inventory(2)
 		inv[1].set_stack{ name = "me-16k-storage-cell", count = 1, tags = { fork_me_cell = { items = {},
-			partition = { stone = true }, cards = { "me-group-filter-card" }, gtext = "iron-*|copper-plate" } } }
+			partition = { stone = true }, cards = { "me-group-filter-card" }, gtext = CELL_TEXT } } }
 		expect(remote.call(NET, "insert_cell", drive3, inv[1], 1), "the carded cell goes into the drive")
 		local function ins(ctrl, name) return remote.call(NET, "insert", ctrl, name, 5) end
 		expect(ins(ctrl3, "stone") == 0 and ins(ctrl3, "copper-ore") == 0, "the cell refuses stone and copper ore")
 		expect(ins(ctrl3, "iron-plate") == 5 and ins(ctrl3, "iron-ore") == 5 and ins(ctrl3, "copper-plate") == 5,
 			"the cell takes iron plates, iron ore and copper plates")
 		local c = (remote.call(NET, "drive", drive3) or {})[1] or {}
-		expect(c.gfilter == true and c.gtext == "iron-*|copper-plate" and c.partition and c.partition[1] == "stone",
-			"the drive shows the card, the text and the kept partition: " .. serpent.line({ c.gfilter, c.gtext, c.partition }))
+		expect(#CELL_TEXT > 200 and c.gfilter == true and c.gtext == CELL_TEXT and c.partition and c.partition[1] == "stone",
+			"the drive shows the card, the whole text (" .. #CELL_TEXT .. " characters, issue #860) and the kept partition: "
+			.. serpent.line({ c.gfilter, c.gtext and #c.gtext, c.partition }))
 		--- the storage bus
 		inv[1].set_stack{ name = "me-group-filter-card", count = 1 }
 		expect(remote.call(SB, "card_click", bus, 1, inv[1], inv, false) == nil and not inv[1].valid_for_read, "the card goes into the bus")
@@ -103,10 +115,13 @@ return function(H)
 			"the bus takes iron ore, not stone nor " .. other .. " (" .. sub .. ")")
 		remote.call(SB, "set_settings", bus, { blacklist = true })
 		expect(ins(ctrl4, other) == 5 and ins(ctrl4, "iron-ore") == 0, "the blacklist takes " .. other .. ", not iron ore")
-		remote.call(SB, "set_settings", bus, { blacklist = false, gtext = prototypes.item["wooden-chest"].group.name })
+		--- (issue #860: the group is the last term of a text of more than 200 characters)
+		local long = pad(40) .. "&" .. prototypes.item["wooden-chest"].group.name
+		remote.call(SB, "set_settings", bus, { blacklist = false, gtext = long })
 		expect(ins(ctrl4, "wooden-chest") == 5 and ins(ctrl4, "iron-ore") == 0, "the group as the text takes a wooden chest only")
 		local st = remote.call(SB, "get_settings", bus) or {}
-		expect(st.gtext == prototypes.item["wooden-chest"].group.name, "the settings carry the text: " .. serpent.line(st.gtext))
+		expect(#long > 200 and st.gtext == long, "the settings carry the whole text (" .. #long .. " characters): "
+			.. serpent.line(st.gtext and #st.gtext))
 		--- issue #378: a settings paste to a second bus and a real blueprint round trip keep the text
 		local bus2 = find("me-storage-bus", 24.5, 4.5)
 		if bus2 then remote.call(SB, "paste", bus, bus2) end
