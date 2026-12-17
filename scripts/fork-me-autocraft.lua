@@ -2938,6 +2938,15 @@ local function fluid_batch_limit(map, batch)
 	return batch
 end
 
+--- Issue #870: the runs `wanted` of a hand-over that the machine's slots or fluid boxes cut to `batch`: as many hand-overs
+--- as at that cap, but of even size. 4 runs of Bio Diesel at an HV Large Chemical Reactor whose boxes hold 3 went out as 3
+--- and 1: the second machine idled after its one craft while the first made three, where 2 and 2 end a craft's time earlier.
+--- No more hand-overs than before, so no more machines (other jobs keep theirs).
+function M.even_batch(wanted, batch)
+	if batch <= 0 or batch >= wanted then return batch end
+	return math.ceil(wanted / math.ceil(wanted / batch))
+end
+
 --- job status text key for the GUI while the job is running
 local function set_wait(job, wait)
 	job.wait = wait
@@ -3448,9 +3457,11 @@ local function job_step(s, job, work)
 						end
 					else
 						local share, rate, recipe = M.machine_batch(machine, step)                             -- (issue #557)
-						batch = M.slot_runs(math.min(batch, share), ingredients, rate, recipe)                 -- (issue #815)
+						local wanted = math.min(batch, share)
+						batch = M.slot_runs(wanted, ingredients, rate, recipe)                                 -- (issue #815)
 						batch = M.out_runs(batch, products)             -- the products must fit into the output slots
 						batch = fluid_batch_limit(map, batch)
+						batch = M.even_batch(wanted, batch)                                                    -- (issue #870)
 						if batch <= 0 then waiting = waiting or "machine" break end
 					end
 					local ok
@@ -3476,7 +3487,7 @@ local function job_step(s, job, work)
 						--- is stepped early when its machine runs out before the next step)
 						if ok then job.leases[#job.leases].prov = chest and chest.prov or nil end
 						if ok then M.note_early(job, machine, step, batch) end                              -- (issue #557)
-						if not ok and step.kind == "processing" then reject(job, machine.unit_number, step.pid) end
+										if not ok and step.kind == "processing" then reject(job, machine.unit_number, step.pid) end
 						if ok then EXT.handed(s, chest) end              -- (issue #429: a pulse lock after a hand-over into a machine)
 					end
 					if not ok then waiting = waiting or "machine" break end
@@ -5419,6 +5430,8 @@ remote.add_interface("gregtorio-me-autocraft", {
 	set_cpu_mode = function(block, mode) return M.set_cpu_mode(block, mode) end,
 	--- issue #854 (tests): what autocrafting does before it gives a machine another recipe (the network of `member`)
 	switch_recipe = function(member, machine, recipe, quality) return switch_recipe(network_of(member), machine, recipe, quality) end,
+	--- (tests, issue #870) the even size of a hand-over that a cap cut
+	even_batch = function(wanted, batch) return M.even_batch(wanted, batch) end,
 	cancel = function(id) return M.cancel(id) end,
 	--- (tests, issue #704) the notes of what failed starts lacked: { [owner key] = the unit of the block that noted it }
 	missing_notes = function()
