@@ -461,24 +461,58 @@ local function fluid_map(machine, ingredients, products, outputs_optional)
 				flex = flex, lo = lo, hi = hi }
 		end
 	end
-	local outputs, n_out, max_out = {}, 0, 0
-	for _, p in pairs(products) do
-		if p.type == "fluid" then
-			n_out = n_out + 1
-			max_out = math.max(max_out, p.amount or p.amount_max or 0)
+	--- Issue #861: each fluid product is matched to the output box the recipe assigned to it (its filter, else the
+	--- unfiltered boxes in recipe order, as the inputs above), and only that box is compared with that product's amount
+	--- (`amount` of its entry). Until then every output box was compared with the largest fluid product, and a recipe of two
+	--- products of different amounts was refused: the engine sizes each box by its own product (issue #821), so the box of
+	--- the smaller one (Gregtorio's Bio Diesel with Ethanol: 900 glycerol next to 5400 bio diesel, a box of 2700) and the
+	--- boxes no product uses (their prototype's volume) were too small. The other output boxes stay in the list without an
+	--- amount: they are emptied with the rest and never limit a batch. A processing pattern's outputs may come back
+	--- elsewhere: no box is assigned or compared, every unconnected one is emptied.
+	local amount_of = {}
+	if not outputs_optional then
+		local taken = {}
+		for _, p in pairs(products) do
+			if p.type == "fluid" then
+				local index
+				for _, i in pairs(out_boxes) do       -- the box the recipe assigned to this fluid
+					if not taken[i] then
+						local f = fb.get_filter(i)
+						if f and f.name == p.name then index = i break end
+					end
+				end
+				if not index then
+					for _, i in pairs(out_boxes) do   -- no filter: the boxes are used in recipe order
+						if not taken[i] and not fb.get_filter(i) then index = i break end
+					end
+				end
+				if not index then return nil, "fluid-box" end
+				taken[index] = true
+				local amount = p.amount or p.amount_max or 0
+				if fb.get_capacity(index) < amount then return nil, "fluid-box" end
+				amount_of[index] = amount
+			end
 		end
 	end
-	if n_out > #out_boxes and not outputs_optional then return nil, "fluid-box" end
+	local outputs = {}
 	for _, i in pairs(out_boxes) do
 		if connected(fb, i) then
 			if not outputs_optional then return nil, "fluid-pipes" end
 		else
-			local capacity = fb.get_capacity(i)
-			if n_out > 0 and capacity < max_out and not outputs_optional then return nil, "fluid-box" end
-			outputs[#outputs + 1] = { index = i, capacity = capacity }
+			local amount = amount_of[i]
+			outputs[#outputs + 1] = { index = i, capacity = fb.get_capacity(i), amount = amount and amount > 0 and amount or nil }
 		end
 	end
-	return { inputs = inputs, outputs = outputs, max_out = outputs_optional and 0 or max_out }
+	return { inputs = inputs, outputs = outputs }
+end
+
+--- Issue #861: the crafts whose fluid products fit an output box of `map` (`o`, an entry of map.outputs): its capacity
+--- over the amount of its own product; nil for a box no product uses. A lease of a save from before the issue holds a
+--- map with `max_out` (the largest product, compared with every box) and no amounts: that rule holds for it.
+function M.box_runs(map, o)
+	local per = o.amount or map.max_out
+	if not per or per <= 0 then return nil end
+	return math.floor(o.capacity / per + 1e-9)
 end
 
 --- What a crafting pattern needs from a machine whose recipe is not set yet: enough unconnected fluid boxes
@@ -2897,10 +2931,9 @@ local function fluid_batch_limit(map, batch)
 	for _, i in pairs(map.inputs) do
 		batch = math.min(batch, math.floor(i.capacity / i.amount + 1e-9))
 	end
-	if map.max_out and map.max_out > 0 then
-		for _, o in pairs(map.outputs) do
-			batch = math.min(batch, math.floor(o.capacity / map.max_out + 1e-9))
-		end
+	for _, o in pairs(map.outputs) do
+		local runs = M.box_runs(map, o)
+		if runs then batch = math.min(batch, runs) end
 	end
 	return batch
 end
@@ -3146,9 +3179,10 @@ function M.top_up(job, net, lease, step, s)
 	local held = math.max(0, left)
 	if processing and add > 0 and m.crafting_progress > 0 then held = held + 1 end
 	add = math.min(add, M.out_runs(math.huge, step_products(step)) - held)
-	if map and map.max_out and map.max_out > 0 then          -- (the fluid products of what it holds then must fit their boxes)
+	if map then                                            -- (the fluid products of what it holds then must fit their boxes)
 		for _, o in pairs(map.outputs) do
-			add = math.min(add, math.floor(o.capacity / map.max_out + 1e-9) - held)
+			local runs = M.box_runs(map, o)
+			if runs then add = math.min(add, runs - held) end
 		end
 	end
 	if add <= 0 then return false end

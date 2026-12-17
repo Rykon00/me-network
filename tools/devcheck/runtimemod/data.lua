@@ -52,6 +52,26 @@ do
 	data:extend({ { type = "recipe-category", name = "zz-devcheck-paste" }, m })
 end
 
+--- me-network issue #861 (fluidpair.lua): a 3x3 machine with four fluid inputs and four fluid outputs of 1000 each and no
+--- filters, like Gregtorio's HV Large Chemical Reactor, in a category of its own (its recipe is in data-final-fixes.lua).
+--- Made here, so me-network's data-final-fixes.lua adds the ME blocks to its pastable entities like for every other machine.
+do
+	local m = table.deepcopy(data.raw["assembling-machine"]["assembling-machine-2"])
+	m.name = "zz-devcheck-861-reactor"
+	m.crafting_categories = { "zz-devcheck-861" }
+	m.minable = nil
+	m.next_upgrade = nil
+	m.fast_replaceable_group = nil
+	m.fluid_boxes = {}
+	local N, S, W, E = defines.direction.north, defines.direction.south, defines.direction.west, defines.direction.east
+	for _, row in ipairs({ { "input", N, { -1, -1 } }, { "input", N, { 0, -1 } }, { "input", N, { 1, -1 } }, { "input", W, { -1, 0 } },
+		{ "output", S, { -1, 1 } }, { "output", S, { 0, 1 } }, { "output", S, { 1, 1 } }, { "output", E, { 1, 0 } } }) do
+		m.fluid_boxes[#m.fluid_boxes + 1] = { production_type = row[1], volume = 1000, pipe_connections = { {
+			flow_direction = row[1], direction = row[2], position = row[3] } } }
+	end
+	data:extend({ { type = "recipe-category", name = "zz-devcheck-861" }, m })
+end
+
 --- issue #159 (temperature.lua): fluid temperatures in recipes, which neither the base game nor Gregtorio has: a machine
 --- (an assembling machine 2 of its own category, so it works with Gregtorio too) with a recipe that takes steam between
 --- 200 and 600 °C, one that takes water between 50 and 100 °C, and one that makes steam at 300 °C
