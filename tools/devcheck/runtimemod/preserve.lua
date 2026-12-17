@@ -25,6 +25,7 @@ local BX, BY = 1060, -100
 local START, TIMEOUT = 160, 1400
 local CELL = "me-preservation-storage-cell"
 local RECIPE = "zz-devcheck-spoil-gear"
+local SWITCH = "zz-devcheck-spoil-switch"    -- (issue #866: the recipe of the switch; Gregtorio removes the vanilla gear recipe)
 local EGG, PEGG, NUTRIENTS = "biter-egg", "pentapod-egg", "nutrients"
 local SMALL = 200                       -- the inserts of one nutrient each
 local JOB = 5                           -- gears of the autocrafting job
@@ -36,7 +37,7 @@ return function(H)
 
 	local function usable()
 		return prototypes.item[CELL] and prototypes.item[EGG] and prototypes.item[PEGG] and prototypes.item[NUTRIENTS]
-			and prototypes.item[OUT] and prototypes.recipe[RECIPE] and prototypes.quality["uncommon"] and prototypes.entity["assembling-machine-3"] and true
+			and prototypes.item[OUT] and prototypes.recipe[RECIPE] and prototypes.recipe[SWITCH] and prototypes.quality["uncommon"] and prototypes.entity["assembling-machine-3"] and true
 	end
 
 	--- a drive with the cells `names` in its slots
@@ -68,7 +69,10 @@ return function(H)
 		local cpu = place_cpu(s, fails, what, BX + 11, BY)
 		local pa = me_place(s, fails, what, "me-pattern-provider", BX + 14.5, BY + 5.5)
 		local ma = me_place(s, fails, what, "assembling-machine-3", BX + 14.5, BY + 7.5)
-		if ma then ma.force.recipes[RECIPE].enabled = true end
+		if ma then
+			ma.force.recipes[RECIPE].enabled = true
+			ma.force.recipes[SWITCH].enabled = true
+		end
 		if pa then give_patterns(pa, { { kind = "crafting", recipe = RECIPE } }, fails) end
 		local pc = me_place(s, fails, what, "me-pattern-provider", BX + 18.5, BY + 5.5)
 		local chest = me_place(s, fails, what, "iron-chest", BX + 18.5, BY + 6.5)
@@ -205,13 +209,13 @@ return function(H)
 				return mi, left(mi[1])
 			end
 			local mib = machine(scene.sb)
-			local okb = remote.call(AC, "switch_recipe", b, scene.sb, "iron-gear-wheel")
+			local okb = remote.call(AC, "switch_recipe", b, scene.sb, SWITCH)
 			expect(not okb and count(b, NUTRIENTS) == 0 and mib.get_item_count(NUTRIENTS) == 10 and scene.sb.get_recipe().name == RECIPE,
 				"the switch in network B stored the machine's nutrients by count: " .. line({ okb, count(b, NUTRIENTS),
 				mib.get_item_count(NUTRIENTS) }))
 			local before, r0 = count(a, NUTRIENTS), fresh(NUTRIENTS)
 			local mia, la = machine(scene.sa)
-			local oka = remote.call(AC, "switch_recipe", a, scene.sa, "iron-gear-wheel")
+			local oka = remote.call(AC, "switch_recipe", a, scene.sa, SWITCH)
 			local wa = math.floor((10 * la + r0) / sn)
 			expect(oka and mia.get_item_count(NUTRIENTS) == 0 and count(a, NUTRIENTS) - before == wa
 				and fresh(NUTRIENTS) == 10 * la + r0 - wa * sn,

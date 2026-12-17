@@ -3096,12 +3096,14 @@ end
 --- output. Such a machine is never idle, so its lease never closed, and M.top_up collects only when it adds runs: with
 --- every run handed out the job waited forever. Collected as M.top_up does (a processing lease's products are credited to
 --- its step); the runs are counted when the lease closes. Called by the job's step for a lease that M.top_up left alone:
---- one status read per such lease and step. Returns true when it collected.
+--- one status read per such lease and step. Returns true when it collected; `job.unblocked` counts it (issue #866: the
+--- runtime test reads it, since the state it ends lasts until this very step and a test may never see it).
 function M.unblock(job, net, lease)
 	local m = lease.machine
 	if m.status ~= defines.entity_status.full_output then return false end
 	local crafting = lease.kind == "crafting"
 	collect_output(job, net, m, lease.fluid, not crafting and lease.step or nil, crafting and job.steps[lease.step] or nil)
+	job.unblocked = (job.unblocked or 0) + 1
 	return true
 end
 
@@ -4234,6 +4236,7 @@ function M.job(id)
 		leases = #job.leases, owner = job.owner, ops = job_ops(s, job), group = job.group, bytes = job_bytes(job),
 		steps = steps, reason = job.reason, problem = job.problem, topups = job.topups or 0, fed = job.fed or 0,
 		upgraded = job.upgraded or 0,                       -- (issue #842: products that came in a higher quality)
+		unblocked = job.unblocked or 0,                     -- (issue #866: the collections of M.unblock)
 		stepped = job.stepped }                             -- (the tick of its last step: the tests count them, issue #815)
 end
 

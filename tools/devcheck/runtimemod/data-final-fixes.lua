@@ -314,6 +314,11 @@ if data.raw.item["nutrients"] and data.raw["assembling-machine"]["assembling-mac
 		enabled = false, ingredients = { { type = "item", name = "nutrients", amount = 1 } },
 		results = { { type = "item", name = "iron-gear-wheel", amount = 1 } },
 		icon = "__base__/graphics/icons/iron-gear-wheel.png", subgroup = "intermediate-product" } })
+	--- issue #866: the recipe the test switches the machine to (Gregtorio Continued removes the vanilla gear recipe)
+	data:extend({ { type = "recipe", name = "zz-devcheck-spoil-switch", categories = { "crafting" }, energy_required = 0.1,
+		enabled = false, ingredients = { { type = "item", name = "iron-plate", amount = 1 } },
+		results = { { type = "item", name = "iron-gear-wheel", amount = 1 } },
+		icon = "__base__/graphics/icons/iron-gear-wheel.png", subgroup = "intermediate-product" } })
 end
 
 --- Issue #591: Krastorio 2 lets a logistic robot carry 7 items and a construction robot 2 (vanilla: 1 each). The tests of the
