@@ -3,6 +3,8 @@ Version: 0.7.11
   Features:
     - ME Interface Terminal: an item filter next to the search field (issue #858). Click the slot to choose an item or fluid in the item picker, or click it with an item in your hand to take that one; right click or the cross next to it clears it. The list then shows only the pattern providers with a pattern that makes it and the ME Interfaces with a config row of it. Every quality of the item and every temperature of the fluid count, and only that item: the filter iron-plate does not find another item whose name begins with iron-plate. It works together with the search, the machine filter and "Only with free slots", and is kept while the window is closed.
     - ME Interface Terminal: the pattern slots that match the item filter and the search are now highlighted, and so are the matching config rows of the ME Interfaces. A red or a yellow slot stays red or yellow, only lit.
+  Bugfixes:
+    - Autocrafting: a crafting pattern of a recipe with two or more fluid products of different amounts is no longer refused with "No usable fluid box" (issue #861, reported by Sunken). Gregtorio's Bio Diesel with Ethanol (5400 bio diesel and 900 glycerol) in an HV Large Chemical Reactor was refused: every output box of the machine was compared with the largest fluid product, so the glycerol box and the output boxes the recipe does not use were too small. Each fluid product is now compared only with the box it goes into, unused output boxes are not checked, and the crafts a machine gets at once are counted per box the same way.
 ---------------------------------------------------------------------------------------------------
 Version: 0.7.10
 Date: 2026-12-13

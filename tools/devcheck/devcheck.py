@@ -1356,6 +1356,7 @@ RUNTIME_TESTS = (
     ("OVERSTACK", "Recipes above a stack (issue #815)"),
     ("SHARE", "ME export buses sharing a scarce item (issue #836)"),
     ("BIGFLUID", "Fluid above the prototype's box (issue #821)"),
+    ("FLUIDPAIR", "Two fluid products of different amounts (issue #861)"),
     ("FLUIDOUT", "A job on a machine with a full fluid output (issue #827)"),
     ("ASMNET", "ME Molecular Assembler carries the network (issue #560)"),
     ("CELLLIGHT", "Cell light with all types used (issue #468)"),

@@ -1336,6 +1336,8 @@ share836 = require("sharebus")({ me_place = me_place, power = power, me_report =
 	me_drive = function(...) return me_drive(...) end, me_connect = function(...) return me_connect(...) end })
 --- me-network issue #821: a crafting pattern with more fluid than the machine's box holds by its prototype (bigfluid.lua)
 bigfluid821 = require("bigfluid")({ me_place = me_place, power = power, me_report = me_report })
+--- me-network issue #861: a crafting pattern of two fluid products of different amounts (fluidpair.lua)
+fluidpair861 = require("fluidpair")({ me_place = me_place, power = power, me_report = me_report })
 --- me-network issue #827: a job on a machine whose fluid output fills (fluidout.lua)
 fluidout827 = require("fluidout")({ me_place = me_place, power = power, me_report = me_report })
 --- me-network issue #556: the ME Controller's buffer follows a draw above 6 MW (bigpower.lua)
@@ -1512,6 +1514,7 @@ local function tests_running()
 	overstack815.running(check)
 	share836.running(check)
 	bigfluid821.running(check)
+	fluidpair861.running(check)
 	fluidout827.running(check)
 	asmnet560.running(check)
 	singfluid562.running(check)
@@ -2553,6 +2556,7 @@ script.on_nth_tick(10, function()
 	overstack815.tick()
 	share836.tick()
 	bigfluid821.tick()
+	fluidpair861.tick()
 	fluidout827.tick()
 	asmnet560.tick()
 	singfluid562.tick()
@@ -5603,6 +5607,7 @@ script.on_init(function()
 	for _, f in pairs(overstack815.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(share836.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(bigfluid821.setup(s)) do fails[#fails + 1] = f end
+	for _, f in pairs(fluidpair861.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(fluidout827.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(asmnet560.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(singfluid562.setup(s)) do fails[#fails + 1] = f end

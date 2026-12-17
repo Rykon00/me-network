@@ -26,7 +26,7 @@
   the network's slow step (`N.slow_hooks`): a queue and a few ports in turn, each with a budget per step, never a walk
   over the factories. Test:
   `devcheck.py runtime --with-mod factorissimo-2-notnotmelon --mods-from DIR` (`runtimemod/factorissimo.lua`, skipped
-  without the mod; `runtimemod/flink.lua` tests the link without it). `scripts/fork-me-network.lua` is at Lua's limit of
+  without the mod; `runtimemod/flink.lua` tests the link without it). `scripts/fork-me-network.lua` (and `scripts/fork-me-autocraft.lua`) is at Lua's limit of
   200 local variables in its main chunk: add a function to `M`, not a new `local`.
 - Settings paste: the game raises `on_entity_settings_pasted` only for a pair its prototypes allow, so a block with a
   paste handler in `scripts/` has its row in `prototypes/paste.lua` (targets, `allow_copy_paste`; issue #519), and
