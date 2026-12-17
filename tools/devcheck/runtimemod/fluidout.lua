@@ -5,8 +5,10 @@
 --- plan with; the bonus products of the productivity come on top, so near the end of the job the plant stands at a full
 --- output with a craft it cannot finish while every run has been handed out. Nothing collected its output then and the
 --- job waited forever; a machine at a full output is now emptied at the job's next step (M.unblock).
---- Checked: the plant stood at a full output in at least one tick (else the test shows nothing; looked at every tick, issue
---- #852: the state lasts until the job's next step, with Gregtorio Continued a single tick), the job ends, the water and the
+--- Checked: the job's step found the plant at a full output and emptied it at least once (M.unblock, the job's `unblocked`;
+--- else the test shows nothing). Issue #866: the state lasts until that step, and when the step falls on the first tick of
+--- it (me-network's on_tick runs before this mod's) no tick shows it here, as with Gregtorio Continued; issue #852 counted
+--- the ticks at a full output, which are only reported now. The job ends, the water and the
 --- plates used are exact, the oil is the runs' and the bonus (a multiple of 50 above RUNS x 50), nothing is left in the
 --- plant.
 --- Without the recipe (another mod took the vanilla machine, module, items, fluids or category): nothing to check.
@@ -108,7 +110,9 @@ return function(H)
 			return
 		end
 		local oil = fluid("crude-oil")
-		expect(st.full_ticks > 0, "the plant never stood at a full output: the test shows nothing (at most " .. st.max_out .. " in its box)")
+		st.unblocked = j.unblocked or 0
+		expect(st.unblocked > 0, "the job never emptied the plant at a full output: the test shows nothing (at most " .. st.max_out
+			.. " in its box, " .. st.full_ticks .. " ticks at a full output seen)")
 		expect(oil > RUNS * OUT and math.abs(oil / OUT - math.floor(oil / OUT + 0.5)) < 0.001 and oil <= RUNS * OUT * 1.3 + 0.01,
 			"after the job: " .. oil .. " crude oil, expected a multiple of " .. OUT .. " above " .. RUNS * OUT .. " (the bonus) and at most "
 			.. RUNS * OUT * 1.3)
@@ -117,11 +121,12 @@ return function(H)
 			.. (WATER - RUNS * WATER_PER))
 		expect(held() == "", "fluid left in the machine: " .. held())
 		return finish(string.format("%d runs with productivity ended after %d ticks with %d crude oil (%d and the bonus); the plant "
-			.. "stood at a full output (%d in its box) in %d ticks and was emptied", RUNS, tick - st.at, oil, RUNS * OUT, st.max_out, st.full_ticks))
+			.. "stood at a full output (%d in its box) and was emptied %d time(s) by the job (%d ticks of it seen)", RUNS, tick - st.at, oil,
+			RUNS * OUT, st.max_out, st.unblocked, st.full_ticks))
 	end
 
 	--- every tick while the job runs (issue #852): the full output lasts until the job's next step (M.unblock), often less than
-	--- the ten ticks between two calls of T.tick, so a sample there missed it with Gregtorio Continued's timing (one tick)
+	--- the ten ticks between two calls of T.tick; only reported (issue #866: the step may end it before this handler runs)
 	function T.on_tick()
 		local st = storage.fluidout827
 		if not (st and st.phase == "run" and not st.done) then return end

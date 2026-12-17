@@ -3002,9 +3002,14 @@ function fluid_test()
 		local states = {}
 		for _, id in pairs(st.jobs) do
 			local j = job_of(id)
-			states[#states + 1] = id .. "=" .. tostring(j and j.status) .. " " .. serpent.line(j and j.pool or {})
+			states[#states + 1] = id .. "=" .. tostring(j and j.status) .. " " .. serpent.line(j and j.pool or {}) .. " "
+				.. serpent.line(j and { j.wait, j.done, j.total, j.problem, j.leases } or {}, { comment = false })
 		end
-		timeout_after(600, "fluid jobs (" .. table.concat(states, "; ") .. ")")
+		--- issue #866: the reactor's crafting time of job 1's two runs comes on top. Gregtorio Continued gives silicon tetrachloride
+		--- its GT New Horizons time (20 s, 5 s in the HV reactor: 600 ticks for the two runs, as long as the whole margin was)
+		local reactor = ent(FL.reactor_a)
+		local craft = reactor and reactor.valid and math.ceil(2 * 60 * prototypes.recipe["silicon-tetrachloride"].energy / reactor.crafting_speed) or 0
+		timeout_after(600 + craft, "fluid jobs (" .. table.concat(states, "; ") .. ")")
 	elseif phase == "mine-lease" then
 		local j = job_of(st.job)
 		if j.leases > 0 then
