@@ -4,7 +4,7 @@
 --- rectangle (C) and one without storage (D). Checked: their status, bytes, speed and pictures, the bytes of a plan
 --- (5 per gear + 24), a job too big for every CPU (refused, a level maintainer waits), two jobs at once on A and B, a
 --- third one refused, a block removed during a job (it pauses, goes on on the rest of its CPU, cancelled: nothing
---- lost), a clone and a blueprint of a CPU (issue #145: the legacy CPU's case is gone with it). Loaded by control.lua: require("cpus")(H)
+--- lost), a clone and a blueprint of a CPU (issue #145: the legacy CPU's case is gone with it), the even size of a hand-over a cap cut (issue #870). Loaded by control.lua: require("cpus")(H)
 --- returns { setup, tick, running } like cards.lua.
 
 local NET, AC, C = "gregtorio-me-network", "gregtorio-me-autocraft", "gregtorio-me-circuit"
@@ -114,6 +114,14 @@ return function(H)
 			expect(ia.status == "ok" and ia.bytes == 1024 and ia.blocks == 1 and ia.speed == 1 and ia.network and ia.working,
 				"the smallest CPU: " .. line(ia))
 			check_pictures("start")
+			--- issue #870: a hand-over that a machine's slots or fluid boxes cut is evened out over as many hand-overs (4 runs
+			--- at a cap of 3: 2 and 2, not 3 and 1; 10 at 3: 3, then 7 at 3: 3, then 4: 2 and 2); uncut ones stay as they are
+			local ev = {}
+			for _, c in ipairs({ { 4, 3, 2 }, { 10, 3, 3 }, { 7, 3, 3 }, { 4, 2, 2 }, { 5, 4, 3 }, { 4, 4, 4 }, { 1, 1, 1 }, { 6, 0, 0 } }) do
+				local got = remote.call(AC, "even_batch", c[1], c[2])
+				if got ~= c[3] then ev[#ev + 1] = c[1] .. " at " .. c[2] .. ": " .. tostring(got) .. ", not " .. c[3] end
+			end
+			expect(#ev == 0, "the even hand-over (issue #870): " .. table.concat(ev, "; "))
 			expect(a.graphics_variation == 17, "a lone CPU block shows the lit picture with all four frames: " .. a.graphics_variation)
 			expect(ib.status == "ok" and ib.bytes == 5120 and ib.blocks == 6 and ib.width == 3 and ib.height == 2
 				and ib.coprocessors == 2 and ib.speed == 3 and ib.monitors == 1, "the rectangle of every block kind: " .. line(ib))
