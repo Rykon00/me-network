@@ -96,11 +96,24 @@ function M.match(text, key)
 	return v
 end
 
---- a filter text for storage: as typed (a window's text field shows it back unchanged), at most 200 characters; nil when
---- it is empty or only spaces
+--- issue #860: the longest filter text that is kept, in bytes (one per character of a name: names are ASCII). It was 200,
+--- which held about 8 terms of a list like !crushed-iron-ore&!crushed-copper-ore&... A text is kept in the cells' tags,
+--- the buses' records and their blueprint tags as it is; the match cache above holds at most MAX_TEXTS of them.
+M.MAX_LENGTH = 1000
+
+--- `text` cut to M.MAX_LENGTH bytes, never inside a UTF-8 character; the second result is true when something was cut
+function M.cut(text)
+	if #text <= M.MAX_LENGTH then return text, false end
+	local n = M.MAX_LENGTH
+	while n > 0 and (text:byte(n + 1) or 0) >= 0x80 and text:byte(n + 1) < 0xC0 do n = n - 1 end
+	return text:sub(1, n), true
+end
+
+--- a filter text for storage: as typed (a window's text field shows it back unchanged), at most M.MAX_LENGTH bytes; nil
+--- when it is empty or only spaces
 function M.clean(text)
 	if type(text) ~= "string" or not text:find("%S") then return nil end
-	return text:sub(1, 200)
+	return (M.cut(text))
 end
 
 return M
