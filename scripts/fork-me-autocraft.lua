@@ -461,24 +461,58 @@ local function fluid_map(machine, ingredients, products, outputs_optional)
 				flex = flex, lo = lo, hi = hi }
 		end
 	end
-	local outputs, n_out, max_out = {}, 0, 0
-	for _, p in pairs(products) do
-		if p.type == "fluid" then
-			n_out = n_out + 1
-			max_out = math.max(max_out, p.amount or p.amount_max or 0)
+	--- Issue #861: each fluid product is matched to the output box the recipe assigned to it (its filter, else the
+	--- unfiltered boxes in recipe order, as the inputs above), and only that box is compared with that product's amount
+	--- (`amount` of its entry). Until then every output box was compared with the largest fluid product, and a recipe of two
+	--- products of different amounts was refused: the engine sizes each box by its own product (issue #821), so the box of
+	--- the smaller one (Gregtorio's Bio Diesel with Ethanol: 900 glycerol next to 5400 bio diesel, a box of 2700) and the
+	--- boxes no product uses (their prototype's volume) were too small. The other output boxes stay in the list without an
+	--- amount: they are emptied with the rest and never limit a batch. A processing pattern's outputs may come back
+	--- elsewhere: no box is assigned or compared, every unconnected one is emptied.
+	local amount_of = {}
+	if not outputs_optional then
+		local taken = {}
+		for _, p in pairs(products) do
+			if p.type == "fluid" then
+				local index
+				for _, i in pairs(out_boxes) do       -- the box the recipe assigned to this fluid
+					if not taken[i] then
+						local f = fb.get_filter(i)
+						if f and f.name == p.name then index = i break end
+					end
+				end
+				if not index then
+					for _, i in pairs(out_boxes) do   -- no filter: the boxes are used in recipe order
+						if not taken[i] and not fb.get_filter(i) then index = i break end
+					end
+				end
+				if not index then return nil, "fluid-box" end
+				taken[index] = true
+				local amount = p.amount or p.amount_max or 0
+				if fb.get_capacity(index) < amount then return nil, "fluid-box" end
+				amount_of[index] = amount
+			end
 		end
 	end
-	if n_out > #out_boxes and not outputs_optional then return nil, "fluid-box" end
+	local outputs = {}
 	for _, i in pairs(out_boxes) do
 		if connected(fb, i) then
 			if not outputs_optional then return nil, "fluid-pipes" end
 		else
-			local capacity = fb.get_capacity(i)
-			if n_out > 0 and capacity < max_out and not outputs_optional then return nil, "fluid-box" end
-			outputs[#outputs + 1] = { index = i, capacity = capacity }
+			local amount = amount_of[i]
+			outputs[#outputs + 1] = { index = i, capacity = fb.get_capacity(i), amount = amount and amount > 0 and amount or nil }
 		end
 	end
-	return { inputs = inputs, outputs = outputs, max_out = outputs_optional and 0 or max_out }
+	return { inputs = inputs, outputs = outputs }
+end
+
+--- Issue #861: the crafts whose fluid products fit an output box of `map` (`o`, an entry of map.outputs): its capacity
+--- over the amount of its own product; nil for a box no product uses. A lease of a save from before the issue holds a
+--- map with `max_out` (the largest product, compared with every box) and no amounts: that rule holds for it.
+function M.box_runs(map, o)
+	local per = o.amount or map.max_out
+	if not per or per <= 0 then return nil end
+	return math.floor(o.capacity / per + 1e-9)
 end
 
 --- What a crafting pattern needs from a machine whose recipe is not set yet: enough unconnected fluid boxes
@@ -2897,12 +2931,20 @@ local function fluid_batch_limit(map, batch)
 	for _, i in pairs(map.inputs) do
 		batch = math.min(batch, math.floor(i.capacity / i.amount + 1e-9))
 	end
-	if map.max_out and map.max_out > 0 then
-		for _, o in pairs(map.outputs) do
-			batch = math.min(batch, math.floor(o.capacity / map.max_out + 1e-9))
-		end
+	for _, o in pairs(map.outputs) do
+		local runs = M.box_runs(map, o)
+		if runs then batch = math.min(batch, runs) end
 	end
 	return batch
+end
+
+--- Issue #870: the runs `wanted` of a hand-over that the machine's slots or fluid boxes cut to `batch`: as many hand-overs
+--- as at that cap, but of even size. 4 runs of Bio Diesel at an HV Large Chemical Reactor whose boxes hold 3 went out as 3
+--- and 1: the second machine idled after its one craft while the first made three, where 2 and 2 end a craft's time earlier.
+--- No more hand-overs than before, so no more machines (other jobs keep theirs).
+function M.even_batch(wanted, batch)
+	if batch <= 0 or batch >= wanted then return batch end
+	return math.ceil(wanted / math.ceil(wanted / batch))
 end
 
 --- job status text key for the GUI while the job is running
@@ -3063,12 +3105,14 @@ end
 --- output. Such a machine is never idle, so its lease never closed, and M.top_up collects only when it adds runs: with
 --- every run handed out the job waited forever. Collected as M.top_up does (a processing lease's products are credited to
 --- its step); the runs are counted when the lease closes. Called by the job's step for a lease that M.top_up left alone:
---- one status read per such lease and step. Returns true when it collected.
+--- one status read per such lease and step. Returns true when it collected; `job.unblocked` counts it (issue #866: the
+--- runtime test reads it, since the state it ends lasts until this very step and a test may never see it).
 function M.unblock(job, net, lease)
 	local m = lease.machine
 	if m.status ~= defines.entity_status.full_output then return false end
 	local crafting = lease.kind == "crafting"
 	collect_output(job, net, m, lease.fluid, not crafting and lease.step or nil, crafting and job.steps[lease.step] or nil)
+	job.unblocked = (job.unblocked or 0) + 1
 	return true
 end
 
@@ -3146,9 +3190,10 @@ function M.top_up(job, net, lease, step, s)
 	local held = math.max(0, left)
 	if processing and add > 0 and m.crafting_progress > 0 then held = held + 1 end
 	add = math.min(add, M.out_runs(math.huge, step_products(step)) - held)
-	if map and map.max_out and map.max_out > 0 then          -- (the fluid products of what it holds then must fit their boxes)
+	if map then                                            -- (the fluid products of what it holds then must fit their boxes)
 		for _, o in pairs(map.outputs) do
-			add = math.min(add, math.floor(o.capacity / map.max_out + 1e-9) - held)
+			local runs = M.box_runs(map, o)
+			if runs then add = math.min(add, runs - held) end
 		end
 	end
 	if add <= 0 then return false end
@@ -3412,9 +3457,11 @@ local function job_step(s, job, work)
 						end
 					else
 						local share, rate, recipe = M.machine_batch(machine, step)                             -- (issue #557)
-						batch = M.slot_runs(math.min(batch, share), ingredients, rate, recipe)                 -- (issue #815)
+						local wanted = math.min(batch, share)
+						batch = M.slot_runs(wanted, ingredients, rate, recipe)                                 -- (issue #815)
 						batch = M.out_runs(batch, products)             -- the products must fit into the output slots
 						batch = fluid_batch_limit(map, batch)
+						batch = M.even_batch(wanted, batch)                                                    -- (issue #870)
 						if batch <= 0 then waiting = waiting or "machine" break end
 					end
 					local ok
@@ -3440,7 +3487,7 @@ local function job_step(s, job, work)
 						--- is stepped early when its machine runs out before the next step)
 						if ok then job.leases[#job.leases].prov = chest and chest.prov or nil end
 						if ok then M.note_early(job, machine, step, batch) end                              -- (issue #557)
-						if not ok and step.kind == "processing" then reject(job, machine.unit_number, step.pid) end
+										if not ok and step.kind == "processing" then reject(job, machine.unit_number, step.pid) end
 						if ok then EXT.handed(s, chest) end              -- (issue #429: a pulse lock after a hand-over into a machine)
 					end
 					if not ok then waiting = waiting or "machine" break end
@@ -4200,6 +4247,7 @@ function M.job(id)
 		leases = #job.leases, owner = job.owner, ops = job_ops(s, job), group = job.group, bytes = job_bytes(job),
 		steps = steps, reason = job.reason, problem = job.problem, topups = job.topups or 0, fed = job.fed or 0,
 		upgraded = job.upgraded or 0,                       -- (issue #842: products that came in a higher quality)
+		unblocked = job.unblocked or 0,                     -- (issue #866: the collections of M.unblock)
 		stepped = job.stepped }                             -- (the tick of its last step: the tests count them, issue #815)
 end
 
@@ -5382,6 +5430,8 @@ remote.add_interface("gregtorio-me-autocraft", {
 	set_cpu_mode = function(block, mode) return M.set_cpu_mode(block, mode) end,
 	--- issue #854 (tests): what autocrafting does before it gives a machine another recipe (the network of `member`)
 	switch_recipe = function(member, machine, recipe, quality) return switch_recipe(network_of(member), machine, recipe, quality) end,
+	--- (tests, issue #870) the even size of a hand-over that a cap cut
+	even_batch = function(wanted, batch) return M.even_batch(wanted, batch) end,
 	cancel = function(id) return M.cancel(id) end,
 	--- (tests, issue #704) the notes of what failed starts lacked: { [owner key] = the unit of the block that noted it }
 	missing_notes = function()

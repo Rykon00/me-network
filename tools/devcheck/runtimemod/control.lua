@@ -1336,6 +1336,8 @@ share836 = require("sharebus")({ me_place = me_place, power = power, me_report =
 	me_drive = function(...) return me_drive(...) end, me_connect = function(...) return me_connect(...) end })
 --- me-network issue #821: a crafting pattern with more fluid than the machine's box holds by its prototype (bigfluid.lua)
 bigfluid821 = require("bigfluid")({ me_place = me_place, power = power, me_report = me_report })
+--- me-network issue #861: a crafting pattern of two fluid products of different amounts (fluidpair.lua)
+fluidpair861 = require("fluidpair")({ me_place = me_place, power = power, me_report = me_report })
 --- me-network issue #827: a job on a machine whose fluid output fills (fluidout.lua)
 fluidout827 = require("fluidout")({ me_place = me_place, power = power, me_report = me_report })
 --- me-network issue #556: the ME Controller's buffer follows a draw above 6 MW (bigpower.lua)
@@ -1512,6 +1514,7 @@ local function tests_running()
 	overstack815.running(check)
 	share836.running(check)
 	bigfluid821.running(check)
+	fluidpair861.running(check)
 	fluidout827.running(check)
 	asmnet560.running(check)
 	singfluid562.running(check)
@@ -2386,8 +2389,8 @@ function pattern_line_test()
 	end
 end
 
---- issue #38: the schedule of every scheduled block of the map and the queues' counts, as one line; the harness
---- compares it between the unbroken run and a run that was saved at tick 500 and loaded again (ticks 1000, 1400)
+--- issue #38: the schedule of every scheduled block of the map and the queues' counts, as one line (issue #860: and the
+--- buses' group filter texts, by length and hash); the harness compares it between the unbroken run and a run that was saved at tick 500 and loaded again (ticks 1000, 1400)
 local SB_REMOTE, CIRC_REMOTE = "gregtorio-me-storagebus", "gregtorio-me-circuit"
 local function schedule_digest()
 	local s = game.surfaces[1]
@@ -2398,11 +2401,20 @@ local function schedule_digest()
 				tostring(sch.last), tostring(sch.probing), tostring(sch.parked), tostring(sch.front), tostring(sch.backlog))
 		end
 	end
+	--- issue #860: a bus's Group Filter Card text (groupbus.lua and voidcell.lua leave texts of more than 200 characters)
+	local function text(prefix, e, t)
+		if not t then return end
+		local h = 0
+		for i = 1, #t do h = (h * 31 + t:byte(i)) % 2147483647 end
+		parts[#parts + 1] = string.format("%s%d:%d:%d", prefix, e.unit_number, #t, h)
+	end
 	for _, e in pairs(s.find_entities_filtered{ name = { "me-network-interface", "me-import-bus", "me-export-bus" } }) do
 		put("io", e, remote.call(IO, "schedule", e))
+		if e.name ~= "me-network-interface" then text("gt", e, (remote.call(IO, "get_bus", e) or {}).gtext) end
 	end
 	for _, e in pairs(s.find_entities_filtered{ name = { "me-storage-bus", "me-logistic-storage-bus" } }) do   -- (issue #506)
 		put("sb", e, remote.call(SB_REMOTE, "schedule", e))
+		if e.name == "me-storage-bus" then text("sgt", e, (remote.call(SB_REMOTE, "get_settings", e) or {}).gtext) end
 	end
 	for _, e in pairs(s.find_entities_filtered{ name = { "me-level-maintainer", "me-circuit-interface" } }) do
 		put("m", e, remote.call(CIRC_REMOTE, "schedule", e))
@@ -2553,6 +2565,7 @@ script.on_nth_tick(10, function()
 	overstack815.tick()
 	share836.tick()
 	bigfluid821.tick()
+	fluidpair861.tick()
 	fluidout827.tick()
 	asmnet560.tick()
 	singfluid562.tick()
@@ -2989,9 +3002,14 @@ function fluid_test()
 		local states = {}
 		for _, id in pairs(st.jobs) do
 			local j = job_of(id)
-			states[#states + 1] = id .. "=" .. tostring(j and j.status) .. " " .. serpent.line(j and j.pool or {})
+			states[#states + 1] = id .. "=" .. tostring(j and j.status) .. " " .. serpent.line(j and j.pool or {}) .. " "
+				.. serpent.line(j and { j.wait, j.done, j.total, j.problem, j.leases } or {}, { comment = false })
 		end
-		timeout_after(600, "fluid jobs (" .. table.concat(states, "; ") .. ")")
+		--- issue #866: the reactor's crafting time of job 1's two runs comes on top. Gregtorio Continued gives silicon tetrachloride
+		--- its GT New Horizons time (20 s, 5 s in the HV reactor: 600 ticks for the two runs, as long as the whole margin was)
+		local reactor = ent(FL.reactor_a)
+		local craft = reactor and reactor.valid and math.ceil(2 * 60 * prototypes.recipe["silicon-tetrachloride"].energy / reactor.crafting_speed) or 0
+		timeout_after(600 + craft, "fluid jobs (" .. table.concat(states, "; ") .. ")")
 	elseif phase == "mine-lease" then
 		local j = job_of(st.job)
 		if j.leases > 0 then
@@ -5603,6 +5621,7 @@ script.on_init(function()
 	for _, f in pairs(overstack815.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(share836.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(bigfluid821.setup(s)) do fails[#fails + 1] = f end
+	for _, f in pairs(fluidpair861.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(fluidout827.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(asmnet560.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(singfluid562.setup(s)) do fails[#fails + 1] = f end

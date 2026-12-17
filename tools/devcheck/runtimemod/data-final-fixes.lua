@@ -242,6 +242,21 @@ if data.raw["recipe-category"]["crafting-with-fluid"] and data.raw.fluid.water a
 	})
 end
 
+--- me-network issue #861: a recipe with two fluid products of different amounts, shaped like Gregtorio's Bio Diesel with
+--- Ethanol (5400 bio diesel and 900 glycerol): 900 water and an iron plate into 5400 crude oil and 900 heavy oil, half a second,
+--- for the machine of data.lua with four output boxes (fluidpair.lua). Only where the vanilla items and fluids are there.
+if data.raw["assembling-machine"]["zz-devcheck-861-reactor"] and data.raw.fluid.water and data.raw.fluid["crude-oil"]
+	and data.raw.fluid["heavy-oil"] and data.raw.item["iron-plate"] then
+	data:extend({
+		{ type = "recipe", name = "zz-devcheck-861-pair", categories = { "zz-devcheck-861" }, energy_required = 0.5,
+			enabled = true, ingredients = { { type = "fluid", name = "water", amount = 900 },
+				{ type = "item", name = "iron-plate", amount = 1 } },
+			results = { { type = "fluid", name = "crude-oil", amount = 5400 }, { type = "fluid", name = "heavy-oil", amount = 900 } },
+			main_product = "crude-oil",
+			icon = "__base__/graphics/icons/fluid/crude-oil.png", subgroup = "intermediate-product" },
+	})
+end
+
 --- me-network issue #827: a recipe shaped like sulfuric acid (100 water and an iron plate into 50 crude oil) of a quarter
 --- of a second for a chemical plant, with productivity allowed (fluidout.lua). Only where the vanilla category, machine,
 --- module, item and fluids are there.
@@ -297,6 +312,11 @@ end
 if data.raw.item["nutrients"] and data.raw["assembling-machine"]["assembling-machine-3"] then
 	data:extend({ { type = "recipe", name = "zz-devcheck-spoil-gear", categories = { "crafting" }, energy_required = 0.1,
 		enabled = false, ingredients = { { type = "item", name = "nutrients", amount = 1 } },
+		results = { { type = "item", name = "iron-gear-wheel", amount = 1 } },
+		icon = "__base__/graphics/icons/iron-gear-wheel.png", subgroup = "intermediate-product" } })
+	--- issue #866: the recipe the test switches the machine to (Gregtorio Continued removes the vanilla gear recipe)
+	data:extend({ { type = "recipe", name = "zz-devcheck-spoil-switch", categories = { "crafting" }, energy_required = 0.1,
+		enabled = false, ingredients = { { type = "item", name = "iron-plate", amount = 1 } },
 		results = { { type = "item", name = "iron-gear-wheel", amount = 1 } },
 		icon = "__base__/graphics/icons/iron-gear-wheel.png", subgroup = "intermediate-product" } })
 end

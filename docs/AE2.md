@@ -347,7 +347,7 @@ click uses the tool and opens no window, as on a chest.
 |---|---|
 | ME Terminal | the hub above; shift + click in your inventory stores (a View Cell: into its view cell slots, issue #440) |
 | ME Pattern Terminal | the pattern editor, the blank pattern slot, **Encode**, the output slot, **Load pattern**, **Clear pattern**; **Clear patterns in inventory** (every encoded pattern in your inventory becomes a blank) and **Clear unused network patterns** (every encoded pattern in the network that no provider of it holds or waits for, broken ones always, becomes a blank in the network), each after a question that names the count (issue #585); shift + click in your inventory: blank patterns into the blank slot, an encoded pattern into the output slot |
-| ME Interface Terminal | the network's providers and interfaces, six to a page: search, machine filter, "only with free slots"; per block its name, position, the machines next to it, its pattern slots (a click works as in the provider's window) or config rows, **Rename** (providers), **Locate**, **Open**; shift + click an encoded pattern in your inventory: into the first free slot of the first provider listed |
+| ME Interface Terminal | the network's providers and interfaces, six to a page: search, item filter (the matching patterns lit), machine filter, "only with free slots"; per block its name, position, the machines next to it, its pattern slots (a click works as in the provider's window) or config rows, **Rename** (providers), **Locate**, **Open**; shift + click an encoded pattern in your inventory: into the first free slot of the first provider listed |
 | ME Drive | 10 slots with cell, fill bar, bytes and types; priority; click: cell in/out, right click: cell window; shift + click a cell in your inventory: into a free slot |
 | Storage cell | contents, fill, partition buttons, **Clear**, **From contents**; shift + click a cell: into a free slot of its drive |
 | ME Controller | status, members, drives, cells, bytes and types of item and fluid cells, the power in W, kW or MW and where it goes (issue #149: a line per kind of block with the number of blocks, the power in all and of one, biggest first, the controller's base draw as the first line; the lines add up to the total), and a line when the controller's power buffer is not full (its electric network delivers less than the network asks for) |
@@ -1478,7 +1478,12 @@ and one of each other card, `StorageBusPart` and `InitUpgrades`; an item cell ha
     `(a or b) and c`. Example: `*-plate|*-ore&!uranium-ore` takes plates and ores but no uranium ore;
   * case does not matter; AE2-U's regular expressions (a text with `\ ^ $ + ( ) [ ]`) are not supported, such a text is
     matched literally;
-  * **an empty text is no filter**: everything goes in (AE2-U: an empty ore filter is an empty partition list).
+  * **an empty text is no filter**: everything goes in (AE2-U: an empty ore filter is an empty partition list);
+  * a text holds **at most 1000 characters** (issue #860; it was 200 before 0.7.11). The count next to the field shows how
+    many are used; what goes past the limit is refused at once, and a flying text says so: only the part just typed or
+    pasted is cut (issue #867), the text around it stays and the text cursor stays behind what was taken. A `*` keeps a long exclusion
+    list short: `!crushed-*` leaves out every item whose name begins with `crushed-`, where `!crushed-iron-ore&...` needs
+    a term (about 20 characters) for each.
   An Inverter Card (or the bus's Blacklist mode) makes the text a blacklist. On the bus the text filters what goes in and,
   unless "filter on extract" is off, what the network sees; blueprints, settings paste and clones carry it. On an item cell
   the text is set in the ME Cell Workbench and kept in the cell's tags. Fluid cells take no Group Filter Card (AE2-U: no
@@ -1900,6 +1905,15 @@ to a page (the arrows beside the count turn the pages; on the left your inventor
   name the game shows you (as the ME Terminal's search). **Filter:** all blocks, only the ME Interfaces, or only the
   providers next to one kind of machine or chest (the list offers the ones next to the network's providers). **Only with
   free slots:** the providers that can take another pattern.
+* **Item filter** (issue #858): the slot next to the search field. Click it to choose an item or fluid in the mod's picker
+  (or click it with an item in your hand to take that one); right click or the cross next to it clears it. Only the
+  providers with a pattern that makes it and the ME Interfaces with a config row of it are listed, by the item's name: every
+  quality of the item and every temperature of the fluid match, but "iron-plate" does not match another item whose name
+  starts with it. It works together with the search, the machine filter and "only with free slots", and is kept with them
+  while the window is closed.
+* **Highlight:** while the item filter or the search is set, the pattern slots whose products match both (and the matching
+  config rows of the interfaces) are lit; a red or yellow slot stays red or yellow, only brighter. A provider found by its
+  name alone has no slot lit.
 * **Shift + click an encoded pattern in your inventory:** it goes into the first free slot of the first provider of the
   list as it is filtered and searched (so filter by the machine first).
 * **Per block:** **Locate** draws a highlight around it for ten seconds (only you see it) and puts a map marker into your
