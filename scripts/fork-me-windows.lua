@@ -1132,7 +1132,7 @@ function M.gfilter_row(parent, name, act)
 	local row = G.row(parent)
 	local tip = { "fork-me-gui.gfilter-tooltip", N.GF.MAX_LENGTH }
 	row.add{ type = "label", caption = { "fork-me-gui.gfilter" }, tooltip = tip }
-	local field = row.add{ type = "textfield", name = name, text = "", tags = G.act(act), tooltip = tip }
+	local field = row.add{ type = "textfield", name = name, text = "", tags = G.act(act, { gtext_seen = "" }), tooltip = tip }
 	field.style.width = 240
 	row.add{ type = "label", name = name .. "_len", caption = "", tooltip = tip }
 	M.gfilter_count(field)
@@ -1155,20 +1155,35 @@ function M.gfilter_refresh(frame, name, enabled, text)
 	local field = G.find(frame, name)
 	if not field then return end
 	text = text or ""
-	if (N.GF.clean(field.text) or "") ~= text then field.text = text end
+	if (N.GF.clean(field.text) or "") ~= text then
+		field.text = text
+		M.gfilter_seen(field)
+	end
 	field.enabled = enabled == true
 	M.gfilter_count(field)
 end
 
---- issue #860: a group filter field changed. A text longer than N.GF.MAX_LENGTH is cut in the field at once (so the input
+--- issue #867: the field's text as last seen, in its tags (game state, so every client fits an edit the same way)
+function M.gfilter_seen(field)
+	local tags = field.tags
+	if tags.gtext_seen == field.text then return end
+	tags.gtext_seen = field.text
+	field.tags = tags
+end
+
+--- issue #860: a group filter field changed. A text longer than N.GF.MAX_LENGTH is fitted in the field at once (so the input
 --- stops at the limit, as with a length limit of the field) and a flying text says why; `set(entity, text)` stores it.
+--- Issue #867: only what the edit put in is cut (N.GF.fit_edit against the text seen before), and the caret goes back behind
+--- the kept part; setting the field's text alone put it at the end, so typing on went to the end and was cut off.
 function M.gfilter_typed(event, player, el, set)
 	if event.name ~= defines.events.on_gui_text_changed and event.name ~= defines.events.on_gui_confirmed then return end
-	local text, cut = N.GF.cut(el.text)
+	local text, caret, cut = N.GF.fit_edit(el.tags.gtext_seen, el.text)
 	if cut then
 		el.text = text
+		pcall(el.select, caret + 1, caret)        -- an empty range: the caret after `caret` characters
 		player.create_local_flying_text{ text = { "fork-me-gui.gfilter-cut", N.GF.MAX_LENGTH }, create_at_cursor = true }
 	end
+	M.gfilter_seen(el)
 	local entity = window_entity(player)
 	if entity then set(entity, text) end
 	M.gfilter_count(el)
