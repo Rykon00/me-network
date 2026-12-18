@@ -421,7 +421,7 @@ function M.open(player, spec)
 
 	local top = G.row(content)
 	top.add{ type = "label", caption = { "fork-me-picker.search" } }
-	local search = top.add{ type = "textfield", name = "fork_me_pk_search", tags = G.act("pk_search") }
+	local search = top.add{ type = "textfield", name = "fork_me_pk_search", tags = G.search_act("pk_search") }
 	search.style.width = 200
 	local tabs = content.add{ type = "table", name = "fork_me_pk_groups", column_count = 6 }
 	tabs.style.horizontal_spacing = 0
@@ -778,16 +778,39 @@ for name, delta in pairs({ ["fork-me-picker-quality-up"] = 1, ["fork-me-picker-q
 	end)
 end
 
---- Focus the search field of the player's open ME picker, else of the open ME window (the Terminal's), and select its
---- text so that typing replaces the old search (issue #148). Returns true when a field was focused. The picker sits on
---- top of its window, so it comes first; a hidden picker (Escape) does not count.
-function M.focus_search(player)
+--- Issue #873: whether the search key is the mod's to take. The key is linked to the game's "focus-search" without
+--- consuming it, so the game's own search (the Factoriopedia's, the technology screen's) reacts as well, and the mod must
+--- only take it while its window is the GUI in front. Factorio 2.1 tells a script neither that the Factoriopedia is
+--- open nor which element has the text focus: the Factoriopedia has no defines.gui_type and leaves `player.opened` (our
+--- window) as it is. So the rule is the safest one the API allows, rather a missed focus than a stolen one:
+---   * `ours`: the ME window is the player's opened GUI (`player.opened`; the picker is not opened itself, it sits next
+---     to its window and counts through it).
+---   * `in_gui`, `over_ours` (CustomInputEvent.in_gui and .element): a cursor over a GUI that is not the mod's window or
+---     picker (the Factoriopedia, any other GUI on top) means that GUI is the one the player works in; the key is left
+---     to it. A cursor over the world or over the mod's window takes the key.
+function M.takes_search_key(ours, in_gui, over_ours)
+	if not ours then return false end
+	if in_gui and not over_ours then return false end
+	return true
+end
+
+--- Focus the search field of the player's open ME picker, else of the open ME window, and select its text so that
+--- typing replaces the old search (issue #148). Returns true when a field was focused. The picker sits on top of its
+--- window, so it comes first; a hidden picker (Escape) does not count. Issue #874: the field is the one tagged with
+--- G.SEARCH_TAG (G.search_field), so every ME window with a search field has it (the ME Terminal, the wireless terminal,
+--- the ME Chest, the ME Interface Terminal). `event` (the key's CustomInputEvent, optional) decides with
+--- M.takes_search_key whether the key is the mod's (issue #873).
+function M.focus_search(player, event)
+	local window = G.window_of(player)
+	if not (window and player.opened == window) then return false end
 	local frame = picker_of(player)
-	local field = frame and frame.visible and G.find(frame, "fork_me_pk_search")
-	if not field then
-		local window = G.window_of(player)
-		field = window and window.valid and G.find(window, "fork_me_search")
+	if frame and not frame.visible then frame = nil end
+	if event then
+		local el = event.element
+		local over_ours = G.is_below(el, window) or (frame ~= nil and G.is_below(el, frame))
+		if not M.takes_search_key(true, event.in_gui, over_ours) then return false end
 	end
+	local field = frame and G.search_field(frame) or G.search_field(window)
 	if not (field and field.valid) then return false end
 	field.focus()
 	field.select_all()
@@ -796,7 +819,7 @@ end
 
 script.on_event("fork-me-focus-search", function(event)
 	local player = game.get_player(event.player_index)
-	if player then M.focus_search(player) end
+	if player then M.focus_search(player, event) end
 end)
 
 return M

@@ -1182,6 +1182,9 @@ orderlimit750 = require("orderlimit")({ me_place = me_place, power = power, me_r
 --- me-network issue #543: the block slots of the ME windows as inventory elements (blockinv.lua)
 blockinv543 = require("blockinv")({ me_place = me_place, me_report = me_report, power = power })
 --- me-network issues #176 and #177: ME windows in remote view (remoteview.lua)
+--- me-network issues #873 and #874: the search key in the ME windows (searchkey.lua)
+searchkey873 = require("searchkey")({ me_place = me_place, cable_row = cable_row, power = power, me_report = me_report,
+	me_drive = function(...) return me_drive(...) end, me_connect = function(...) return me_connect(...) end })
 remoteview176 = require("remoteview")({ me_place = me_place, power = power, me_report = me_report,
 	me_drive = function(...) return me_drive(...) end, me_connect = function(...) return me_connect(...) end })
 --- me-network issue #155: the storage bus's filter mode (sbusmode.lua)
@@ -1547,6 +1550,7 @@ local function tests_running()
 	bpbridge831.running(check)
 	dragundo830.running(check)
 	remoteview176.running(check)
+	searchkey873.running(check)
 	graph43.running(check)
 	flink.running(check)
 	factorissimo_port.running(check)
@@ -2598,6 +2602,7 @@ script.on_nth_tick(10, function()
 	bpbridge831.tick()
 	dragundo830.tick()
 	remoteview176.tick()
+	searchkey873.tick()
 	graph43.tick()
 	flink.tick()
 	factorissimo_port.tick()
@@ -5655,6 +5660,7 @@ script.on_init(function()
 	for _, f in pairs(bpbridge831.setup()) do fails[#fails + 1] = f end
 	for _, f in pairs(dragundo830.setup()) do fails[#fails + 1] = f end
 	for _, f in pairs(remoteview176.setup(s)) do fails[#fails + 1] = f end
+	for _, f in pairs(searchkey873.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(graph43.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(flink.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(factorissimo_port.setup(s)) do fails[#fails + 1] = f end

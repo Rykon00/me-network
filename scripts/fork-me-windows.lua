@@ -3051,6 +3051,8 @@ local function stand_in_element(def)
 		end
 	end
 	el.add_tab = function() end                         -- (issue #531: a tabbed pane's; its children are what was added)
+	el.focus = function() el.focused = true end         -- (issue #873/#874: the search key, recorded)
+	el.select_all = function() el.all_selected = true end
 	return setmetatable(el, { __index = function(t, k)
 		for _, c in ipairs(rawget(t, "children")) do
 			if c.name == k then return c end
@@ -3250,6 +3252,38 @@ remote.add_interface("gregtorio-me-gui", {
 			cursor_transfer = el and el.handle_cursor_transfer, slots_per_row = el and el.slots_per_row }
 	end,
 	stand_in_close_window = function(name, sound) G.close_window(stand_ins[name], sound) end,
+	--- Issues #873/#874: the search key (Ctrl + F) pressed with the stand-in's window open. `spec` = { in_gui = the cursor over
+	--- a GUI, over = "window" (an element of the ME window under the cursor), "other" (an element of another GUI) or nil,
+	--- opened_other = true: the player's opened GUI is not the ME window }. Returns { taken = picker.focus_search's answer,
+	--- field = the name of the element it focused, all = its text was selected }; the record is cleared afterwards.
+	takes_search_key = function(ours, in_gui, over_ours) return picker.takes_search_key(ours, in_gui, over_ours) end,
+	stand_in_search_key = function(name, spec)
+		local sp = stand_ins[name]
+		local frame = G.window_of(sp)
+		local element
+		if spec.over == "window" then
+			element = frame and (G.find(frame, "fork_me_side") or frame)
+		elseif spec.over == "other" then
+			element = stand_in_element{ type = "frame", name = "devcheck_other" }
+		end
+		local opened = sp.opened
+		if spec.opened_other then sp.opened = nil end
+		local taken = picker.focus_search(sp, { in_gui = spec.in_gui == true, element = element })
+		sp.opened = opened
+		local out = { taken = taken }
+		local queue, i = { frame }, 1
+		while frame and queue[i] do
+			for _, c in pairs(queue[i].children) do
+				if c.focused then
+					out.field, out.all = c.name, c.all_selected == true
+					c.focused, c.all_selected = nil, nil
+				end
+				queue[#queue + 1] = c
+			end
+			i = i + 1
+		end
+		return out
+	end,
 	--- Issue #543: `entity`'s window opened for a stand-in with `gui` (the open key's path, G.open_entity) and refreshed once;
 	--- its block inventory elements: { { box = the flow's name, inventory, offset, size, cursor_transfer } }, and its slot
 	--- buttons (block_slot) by flow name

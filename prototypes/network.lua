@@ -968,8 +968,10 @@ data:extend({ {
 	consuming = "none",
 } })
 
---- The search key (linked to the game's "focus-search", Ctrl + F by default): focuses the search field of the ME Terminal
---- and of the mod's item picker (scripts/fork-me-picker.lua, issue #148); the game's own search fields keep it
+--- The search key (linked to the game's "focus-search", Ctrl + F by default): focuses the search field of the ME window in
+--- front (the ME Terminal, the ME Interface Terminal: the field tagged by G.search_act, issue #874) and of the mod's item
+--- picker (scripts/fork-me-picker.lua, issue #148); the game's own search fields keep it (issue #873: a GUI on top of the
+--- ME window, such as the Factoriopedia, keeps the key; picker.takes_search_key)
 data:extend({ {
 	type = "custom-input",
 	name = "fork-me-focus-search",

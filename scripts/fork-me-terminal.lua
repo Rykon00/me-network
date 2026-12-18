@@ -741,7 +741,7 @@ end
 function M.build_top(content, st)
 	local top = G.row(content)
 	top.add{ type = "label", caption = { "fork-me-terminal.search" } }
-	local search = top.add{ type = "textfield", name = "fork_me_search", text = st.filter or "", tags = G.act("term_search") }
+	local search = top.add{ type = "textfield", name = "fork_me_search", text = st.filter or "", tags = G.search_act("term_search") }
 	search.style.width = 200
 	if add_quality_filter(top, st) then search.style.width = 150 end
 	return top

@@ -1,4 +1,9 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.7.12
+  Bugfixes:
+    - The search key (Ctrl + F) no longer takes the text focus from the Factoriopedia or another game window opened on top of an ME window (issue #873, reported by Sunken). With an ME window open behind it, Ctrl + F in the Factoriopedia put the cursor into the ME window's search field instead of the Factoriopedia's. The ME window now takes the key only while it is the window you have open and the mouse is over it or over the game world; with the mouse over another window, that window keeps the key. Factorio does not tell a mod that the Factoriopedia is open, so the mouse decides: with the mouse over the world beside the Factoriopedia, the ME window still takes the key.
+    - ME Interface Terminal: Ctrl + F now puts the cursor into its search field and selects the text, as in the ME Terminal (issue #874, reported by Sunken). It did nothing there before.
+---------------------------------------------------------------------------------------------------
 Version: 0.7.11
 Date: 2026-12-17
   Features:
