@@ -788,6 +788,12 @@ end
 ---   * `in_gui`, `over_ours` (CustomInputEvent.in_gui and .element): a cursor over a GUI that is not the mod's window or
 ---     picker (the Factoriopedia, any other GUI on top) means that GUI is the one the player works in; the key is left
 ---     to it. A cursor over the world or over the mod's window takes the key.
+--- Seen in the game (2.1.25, issue #876): `element` is reported over the mod's labels, buttons and fields, but nil over
+--- the empty parts of a frame or flow, over a scroll pane's empty area and over the `inventory` element of the pane
+--- (raise_hover_events does not change that); a GUI of the game on top hides the elements below it (nil). While the
+--- Factoriopedia is open `in_gui` is true even with the cursor over the world. So over an empty part of an ME window
+--- or its inventory pane the key does nothing: that cursor looks like one over the Factoriopedia, and LuaGuiElement has
+--- no size to test the cursor against the window's frame.
 function M.takes_search_key(ours, in_gui, over_ours)
 	if not ours then return false end
 	if in_gui and not over_ours then return false end
