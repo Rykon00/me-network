@@ -498,7 +498,7 @@ local function open(player, entity)
 	G.label(content, { "fork-me-iface-terminal.help" }, WIDTH)
 	local row = G.row(content)
 	row.add{ type = "label", caption = { "fork-me-iface-terminal.search" }, tooltip = { "fork-me-iface-terminal.search-tooltip" } }
-	local search = row.add{ type = "textfield", name = "fork_me_it_search", text = u.search or "", tags = G.act("it_search"),
+	local search = row.add{ type = "textfield", name = "fork_me_it_search", text = u.search or "", tags = G.search_act("it_search"),
 		tooltip = { "fork-me-iface-terminal.search-tooltip" } }
 	search.style.width = 160
 	local item = row.add{ type = "flow", name = "fork_me_it_item", direction = "horizontal" }

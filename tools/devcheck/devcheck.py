@@ -1385,6 +1385,7 @@ RUNTIME_TESTS = (
     ("BPBRIDGE", "Super-forced blueprint over an ME cable line (issue #831)"),
     ("DRAGUNDO", "Undo of a cable drag with underground cables (issue #830)"),
     ("REMOTEVIEW", "ME windows in remote view (issues #176, #177)"),
+    ("SEARCHKEY", "The search key in the ME windows (issues #873, #874)"),
     ("GRIDFLUID", "ME pattern fluid amounts on the engine's grid (issue #261)"),
     ("IFACEWAKE", "ME interface wake (issue #313)"),
     ("IFACEFLUIDS", "ME interface window fluids (issue #311)"),
