@@ -201,8 +201,21 @@ return function(H)
 		end
 
 		if st.phase == "changed" then
-			if game.tick < st.tick + 40 then return end
-			expect(same(bus(E).cfilters, { "iron-gear-wheel" }), "the filters follow the signals, red and green added: " .. line(bus(E).cfilters))
+			--- the plates the bus moved before the connector's check saw the new signals do not count (a visit may come first: how
+			--- soon depends on the bus's interval, which follows the number of buses on the map, issue #880), only what comes after
+			if not st.followed then
+				if same(bus(E).cfilters, { "iron-gear-wheel" }) then
+					st.followed = game.tick
+					local early = a.get_item_count("iron-plate")
+					if early > 0 then a.remove{ name = "iron-plate", count = early } end
+					return
+				end
+				if game.tick < st.tick + 40 then return end
+				expect(false, "the filters follow the signals, red and green added: " .. line(bus(E).cfilters))
+				st.followed = game.tick
+			end
+			if game.tick < st.followed + 40 then return end
+			st.followed = nil
 			expect(a.get_item_count("iron-gear-wheel") > 0 and a.get_item_count("iron-plate") == 0, "gears and no plates: "
 				.. a.get_item_count("iron-gear-wheel") .. ", " .. a.get_item_count("iron-plate"))
 			--- more signals than filters; a vanilla inserter on the same wire

@@ -272,6 +272,26 @@ if data.raw["recipe-category"]["chemistry"] and data.raw.fluid.water and data.ra
 	})
 end
 
+--- me-network issue #880: coal liquefaction under a name of its own (outbox.lua takes it where the game's recipe is gone, as
+--- with Gregtorio Continued): heavy oil an ingredient and a product, for the oil refinery's first category. Only where the
+--- refinery, the item and the fluids are there.
+do
+	local refinery = data.raw["assembling-machine"]["oil-refinery"]
+	local cat = refinery and refinery.crafting_categories and refinery.crafting_categories[1]
+	local f = data.raw.fluid
+	if cat and data.raw["recipe-category"][cat] and data.raw.item.coal and f["heavy-oil"] and f["light-oil"] and f["petroleum-gas"]
+		and f.steam then
+		data:extend({
+			{ type = "recipe", name = "zz-devcheck-880-liquefaction", categories = { cat }, energy_required = 5, enabled = false,
+				ingredients = { { type = "item", name = "coal", amount = 10 }, { type = "fluid", name = "heavy-oil", amount = 25 },
+					{ type = "fluid", name = "steam", amount = 50 } },
+				results = { { type = "fluid", name = "heavy-oil", amount = 90 }, { type = "fluid", name = "light-oil", amount = 20 },
+					{ type = "fluid", name = "petroleum-gas", amount = 10 } },
+				icon = "__base__/graphics/icons/fluid/coal-liquefaction.png", subgroup = "intermediate-product" },
+		})
+	end
+end
+
 --- me-network issue #752: two recipes of a tenth of a second for an assembling machine 3: a plate from water (a crafting
 --- pattern with a fluid) and a stick from a plate (a processing pattern), so a machine works off a hand-over in about a
 --- second (feeding.lua). Only where the vanilla categories and items are there.

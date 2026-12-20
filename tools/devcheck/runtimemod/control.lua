@@ -1343,6 +1343,9 @@ bigfluid821 = require("bigfluid")({ me_place = me_place, power = power, me_repor
 fluidpair861 = require("fluidpair")({ me_place = me_place, power = power, me_report = me_report })
 --- me-network issue #827: a job on a machine whose fluid output fills (fluidout.lua)
 fluidout827 = require("fluidout")({ me_place = me_place, power = power, me_report = me_report })
+--- me-network issue #880: no bus fills a machine's fluid output box (outbox.lua)
+outbox880 = require("outbox")({ me_place = me_place, power = power, me_report = me_report,
+	me_drive = function(...) return me_drive(...) end, me_connect = function(...) return me_connect(...) end })
 --- me-network issue #556: the ME Controller's buffer follows a draw above 6 MW (bigpower.lua)
 bigpower556 = require("bigpower")({ me_place = me_place, power = power, me_report = me_report,
 	me_drive = function(...) return me_drive(...) end, me_connect = function(...) return me_connect(...) end })
@@ -1519,6 +1522,7 @@ local function tests_running()
 	bigfluid821.running(check)
 	fluidpair861.running(check)
 	fluidout827.running(check)
+	outbox880.running(check)
 	asmnet560.running(check)
 	singfluid562.running(check)
 	wgroup559.running(check)
@@ -2444,7 +2448,7 @@ local function schedule_digest()
 end
 
 --- the checks of a single tick (margin.lua: the cap of each visit's tick); after the mod's own on_tick (this mod loads later)
-script.on_event(defines.events.on_tick, function() margin51.on_tick() fluidout827.on_tick() end)
+script.on_event(defines.events.on_tick, function() margin51.on_tick() fluidout827.on_tick() outbox880.on_tick() end)
 
 script.on_nth_tick(10, function()
 	if game.tick == 1000 or game.tick == 1400 then log("DEVCHECK-RUNTIME-SCHEDULE " .. game.tick .. " " .. schedule_digest()) end
@@ -2571,6 +2575,7 @@ script.on_nth_tick(10, function()
 	bigfluid821.tick()
 	fluidpair861.tick()
 	fluidout827.tick()
+	outbox880.tick()
 	asmnet560.tick()
 	singfluid562.tick()
 	wgroup559.tick()
@@ -5628,6 +5633,7 @@ script.on_init(function()
 	for _, f in pairs(bigfluid821.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(fluidpair861.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(fluidout827.setup(s)) do fails[#fails + 1] = f end
+	for _, f in pairs(outbox880.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(asmnet560.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(singfluid562.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(wgroup559.setup(s)) do fails[#fails + 1] = f end
