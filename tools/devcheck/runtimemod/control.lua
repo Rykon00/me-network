@@ -1182,6 +1182,9 @@ orderlimit750 = require("orderlimit")({ me_place = me_place, power = power, me_r
 --- me-network issue #543: the block slots of the ME windows as inventory elements (blockinv.lua)
 blockinv543 = require("blockinv")({ me_place = me_place, me_report = me_report, power = power })
 --- me-network issues #176 and #177: ME windows in remote view (remoteview.lua)
+--- me-network issues #873 and #874: the search key in the ME windows (searchkey.lua)
+searchkey873 = require("searchkey")({ me_place = me_place, cable_row = cable_row, power = power, me_report = me_report,
+	me_drive = function(...) return me_drive(...) end, me_connect = function(...) return me_connect(...) end })
 remoteview176 = require("remoteview")({ me_place = me_place, power = power, me_report = me_report,
 	me_drive = function(...) return me_drive(...) end, me_connect = function(...) return me_connect(...) end })
 --- me-network issue #155: the storage bus's filter mode (sbusmode.lua)
@@ -1340,6 +1343,9 @@ bigfluid821 = require("bigfluid")({ me_place = me_place, power = power, me_repor
 fluidpair861 = require("fluidpair")({ me_place = me_place, power = power, me_report = me_report })
 --- me-network issue #827: a job on a machine whose fluid output fills (fluidout.lua)
 fluidout827 = require("fluidout")({ me_place = me_place, power = power, me_report = me_report })
+--- me-network issue #880: no bus fills a machine's fluid output box (outbox.lua)
+outbox880 = require("outbox")({ me_place = me_place, power = power, me_report = me_report,
+	me_drive = function(...) return me_drive(...) end, me_connect = function(...) return me_connect(...) end })
 --- me-network issue #556: the ME Controller's buffer follows a draw above 6 MW (bigpower.lua)
 bigpower556 = require("bigpower")({ me_place = me_place, power = power, me_report = me_report,
 	me_drive = function(...) return me_drive(...) end, me_connect = function(...) return me_connect(...) end })
@@ -1516,6 +1522,7 @@ local function tests_running()
 	bigfluid821.running(check)
 	fluidpair861.running(check)
 	fluidout827.running(check)
+	outbox880.running(check)
 	asmnet560.running(check)
 	singfluid562.running(check)
 	wgroup559.running(check)
@@ -1547,6 +1554,7 @@ local function tests_running()
 	bpbridge831.running(check)
 	dragundo830.running(check)
 	remoteview176.running(check)
+	searchkey873.running(check)
 	graph43.running(check)
 	flink.running(check)
 	factorissimo_port.running(check)
@@ -2440,7 +2448,7 @@ local function schedule_digest()
 end
 
 --- the checks of a single tick (margin.lua: the cap of each visit's tick); after the mod's own on_tick (this mod loads later)
-script.on_event(defines.events.on_tick, function() margin51.on_tick() fluidout827.on_tick() end)
+script.on_event(defines.events.on_tick, function() margin51.on_tick() fluidout827.on_tick() outbox880.on_tick() end)
 
 script.on_nth_tick(10, function()
 	if game.tick == 1000 or game.tick == 1400 then log("DEVCHECK-RUNTIME-SCHEDULE " .. game.tick .. " " .. schedule_digest()) end
@@ -2567,6 +2575,7 @@ script.on_nth_tick(10, function()
 	bigfluid821.tick()
 	fluidpair861.tick()
 	fluidout827.tick()
+	outbox880.tick()
 	asmnet560.tick()
 	singfluid562.tick()
 	wgroup559.tick()
@@ -2598,6 +2607,7 @@ script.on_nth_tick(10, function()
 	bpbridge831.tick()
 	dragundo830.tick()
 	remoteview176.tick()
+	searchkey873.tick()
 	graph43.tick()
 	flink.tick()
 	factorissimo_port.tick()
@@ -5623,6 +5633,7 @@ script.on_init(function()
 	for _, f in pairs(bigfluid821.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(fluidpair861.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(fluidout827.setup(s)) do fails[#fails + 1] = f end
+	for _, f in pairs(outbox880.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(asmnet560.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(singfluid562.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(wgroup559.setup(s)) do fails[#fails + 1] = f end
@@ -5655,6 +5666,7 @@ script.on_init(function()
 	for _, f in pairs(bpbridge831.setup()) do fails[#fails + 1] = f end
 	for _, f in pairs(dragundo830.setup()) do fails[#fails + 1] = f end
 	for _, f in pairs(remoteview176.setup(s)) do fails[#fails + 1] = f end
+	for _, f in pairs(searchkey873.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(graph43.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(flink.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(factorissimo_port.setup(s)) do fails[#fails + 1] = f end

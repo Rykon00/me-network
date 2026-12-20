@@ -394,7 +394,7 @@ local function carry_fluid(part, targets, cap)
 		local share = left / #open
 		local next_open = {}
 		for _, t in ipairs(open) do
-			local got = t.insert_fluid{ name = f.name, amount = share, temperature = f.temperature }
+			local got = T.insert_fluid(t, f.name, share, f.temperature)   -- (issue #880: never a machine's output boxes)
 			if got > 0 then
 				moved, left = moved + got, left - got
 				if got >= share - 1e-9 then next_open[#next_open + 1] = t end

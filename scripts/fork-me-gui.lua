@@ -182,6 +182,43 @@ function M.act(act, data)
 	return t
 end
 
+--- Issue #874: the search field that the search key (Ctrl + F, scripts/fork-me-picker.lua M.focus_search) focuses carries
+--- this tag, so no window's field name is written down there: a new window with a search field takes `M.search_act`.
+M.SEARCH_TAG = "fork_me_search_field"
+
+--- tags for a search field: M.act plus the search tag
+function M.search_act(act, data)
+	local t = M.act(act, data)
+	t[M.SEARCH_TAG] = true
+	return t
+end
+
+--- issue #874: the first shown search field below `root` (breadth first; a hidden element hides its children), or nil
+function M.search_field(root)
+	if not (root and root.valid and root.visible ~= false) then return nil end
+	local queue, i = { root }, 1
+	while queue[i] do
+		for _, child in pairs(queue[i].children) do
+			if child.visible ~= false then                   -- (`~= false`: the tests' stand-in elements may leave it out)
+				if child.type == "textfield" and child.enabled ~= false and child.tags[M.SEARCH_TAG] then return child end
+				queue[#queue + 1] = child
+			end
+		end
+		i = i + 1
+	end
+	return nil
+end
+
+--- issue #873: true when `el` is one of the mod's elements below the screen frame `root` (or `root` itself)
+function M.is_below(el, root)
+	if not (el and el.valid and root and root.valid) then return false end
+	while el do
+		if el == root then return true end
+		el = el.parent
+	end
+	return false
+end
+
 --------------------------------------------------------------------------------
 --- windows: one screen frame; issue #28: with the player's inventory on the left (the pane; issue #542: the game's
 --- own `inventory` element)

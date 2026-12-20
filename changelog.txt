@@ -1,4 +1,11 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.7.12
+Date: 2026-12-20
+  Bugfixes:
+    - The search key (Ctrl + F) no longer takes the text focus from the Factoriopedia or another game window opened on top of an ME window (issue #873, reported by Sunken). With an ME window open behind it, Ctrl + F in the Factoriopedia put the cursor into the ME window's search field instead of the Factoriopedia's. The ME window now takes the key only while it is the window you have open and the mouse is over its text, buttons, slots or fields, or over the game world. While the Factoriopedia is open it keeps the key wherever the mouse is, and so does the technology screen. Factorio does not tell a mod that the Factoriopedia is open, so the mouse decides, and over an empty part of an ME window or over its inventory on the left Ctrl + F does nothing: move the mouse over the search field's row, a label or the game world.
+    - ME Interface Terminal: Ctrl + F now puts the cursor into its search field and selects the text, as in the ME Terminal (issue #874, reported by Sunken). It did nothing there before.
+    - ME Export Bus: fluid no longer goes into a machine's output boxes (issue #880, reported by Dion). An oil refinery on Coal liquefaction stopped with "Output full": heavy oil is an ingredient and a product of that recipe, and once the heavy oil input box was full the export bus went on filling the heavy oil output box, above what the refinery had made. With an import bus that takes only light oil and petroleum gas nothing emptied it again, and with one that takes everything the heavy oil went round between the two buses. Fluid now goes only into a machine's input boxes, each up to its capacity. The same holds for what a Crafting Card job hands to an export bus's machine and for what an ME P2P Tunnel carries into a machine.
+---------------------------------------------------------------------------------------------------
 Version: 0.7.11
 Date: 2026-12-17
   Features:
