@@ -2561,7 +2561,10 @@ cell (8 000 units per "1k"). An item cell takes no fluid and a fluid cell no ite
 * **Fluid cell partition:** a fluid cell can be partitioned for fluids like an item cell for items (see
   **Partitions and priorities**).
 * **Buses:** the import bus empties the output boxes of the machine it faces (a tank: all of it), the export bus
-  fills its filtered fluids into the machine's input boxes or the tank. Up to 4000 units per second (setting "Bus
+  fills its filtered fluids into the machine's input boxes or the tank. A machine's output boxes never get fluid from
+  a bus (issue #880: on Coal liquefaction heavy oil is an ingredient and a product, and the export bus used to go on into
+  the heavy oil output box once the input box was full, so the refinery stopped at "Output full"); each input box is
+  filled up to its capacity. Up to 4000 units per second (setting "Bus
   speed: fluid per second"), fluid filters next to the item filters
   (import: none means everything), kept in blueprints, settings paste and clones.
 * **Blueprints:** a drive from a blueprint is empty (cells are items; priority and partitions are kept). The rows and

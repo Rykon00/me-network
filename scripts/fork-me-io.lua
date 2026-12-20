@@ -1651,7 +1651,8 @@ N.deliverers.io = function(unit, key, count)
 		local t = target_of(rec)
 		if not t then return 0 end
 		if fluid then
-			if rec.t_fluid then taken = t.insert_fluid{ name = fluid, amount = count, temperature = N.fluid_temperature(key) } end
+			--- issue #880: never into a machine's output boxes
+			if rec.t_fluid then taken = T.insert_fluid(t, fluid, count, N.fluid_temperature(key)) end
 		else
 			local name, q = N.parse_key(key)
 			local inv = rec.t_inv and T.inventory(t, rec.t_inv)
@@ -1947,7 +1948,7 @@ end
 
 --- The fluid part of a visit: the import bus empties the output boxes of a machine (any box of a tank) into the
 --- network, at the temperature they have (issue #159), the export bus fills its filtered fluids into the entity
---- (insert_fluid: the machine's input boxes, a tank), at the temperature of the key it takes (export_keys). Up to `cap` units (by default what one visit moved before issue #5).
+--- (T.insert_fluid: the machine's boxes that are not outputs, issue #880; a tank), at the temperature of the key it takes (export_keys). Up to `cap` units (by default what one visit moved before issue #5).
 --- Returns the units moved. `info` (issue #38, see export_items): the import side learns the rate a box fills and
 --- its capacity (`rec.fleft`: what was left in each box), the export side the capacity of what it fills
 --- (`rec.fcap`, the most it ever inserted) and the rate that drains it.
@@ -1986,7 +1987,9 @@ function M.fluid_bus_step(rec, net, t, cap, info)
 							local stored = N.insert_fluid(net, f.name, take, f.temperature)
 							if stored > EPS then mix_check(rec, net, f.name) end
 							if stored < take - EPS then                 -- cannot happen (room was checked), but never lose fluid
-								t.insert_fluid{ name = f.name, amount = take - stored, temperature = f.temperature }
+								--- issue #880: back into box i (insert_fluid might pick another box of the machine)
+								left = left + take - stored
+								T.set_fluid(t, i, { name = f.name, amount = left, temperature = f.temperature })
 							end
 							moved = moved + stored
 						else
@@ -2051,11 +2054,12 @@ function M.fluid_bus_step(rec, net, t, cap, info)
 				end
 			elseif key then
 				local want = math.min(total, cap - moved)
-				local inserted = N.bound(t).insert_fluid{ name = name, amount = want, temperature = N.fluid_temperature(key) }
+				--- issue #880: box by box into a machine, never into its output boxes (T.insert_fluid)
+				local inserted = T.insert_fluid(t, name, want, N.fluid_temperature(key))
 				if inserted > 0 then
 					local got = N.extract_fluid_key(net, key, inserted)
 					--- a storage bus's segment had less than its snapshot: never duplicate
-					if got < inserted - EPS then t.extract_fluid{ name = name, amount = inserted - got } end
+					if got < inserted - EPS then T.extract_fluid(t, name, inserted - got) end
 					moved = moved + got
 					--- it had run dry when the target's room ended the insert and it took about the most it ever took that way
 					--- (`rec.froom`); an insert the bus's speed ended says nothing of the target (issue #51: it counted as a dry

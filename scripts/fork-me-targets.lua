@@ -134,6 +134,87 @@ function M.set_fluid(entity, i, fluid)
 	if fluid then N.bound(entity).set_fluid(i, fluid) else N.bound(entity).clear_fluid(i) end
 end
 
+--- Issue #880: the production type of box `i` of `entity` ("input", "output", "input-output"; false without one), by
+--- prototype, cached per entity name (merged prototypes: the first one, as everywhere in this mod)
+local box_kinds = {}
+function M.box_kind(entity, i)
+	local name = entity.name
+	local kinds = box_kinds[name]
+	if not kinds then
+		kinds = {}
+		box_kinds[name] = kinds
+	end
+	local k = kinds[i]
+	if k == nil then
+		local p = N.bound(entity).get_fluid_box_prototype(i)
+		if p and p.production_type == nil and p[1] then p = p[1] end
+		k = p and p.production_type or false
+		kinds[i] = k
+	end
+	return k
+end
+
+local FLUID_EPS = 1e-6
+
+--- Issue #880: put up to `amount` of fluid `name` at `temperature` into `entity`; returns the amount put in.
+--- LuaEntity.insert_fluid picks the box itself, and once a crafting machine's input box of the fluid is full it goes on into an
+--- output box that holds the same fluid (an oil refinery on coal liquefaction: heavy oil is an ingredient and a product), above
+--- what the machine made, and the machine stops at "Output full". So a crafting machine (M.CRAFTER) gets the fluid box by box:
+--- only boxes that are not outputs, that are empty or hold the fluid and whose filter (if any) is the fluid, each up to its
+--- capacity. A box that holds the fluid already gets the mix of both temperatures, weighted by amount (as insert_fluid mixes).
+--- The amount is read back after each set_fluid (the engine may set less). Anything else (a tank, a pipe, a boiler: its boxes
+--- are part of a fluid segment) keeps insert_fluid.
+function M.insert_fluid(entity, name, amount, temperature)
+	if not (amount > FLUID_EPS) then return 0 end
+	local B = N.bound(entity)
+	if not M.CRAFTER[entity.type] then return B.insert_fluid{ name = name, amount = amount, temperature = temperature } end
+	local put = 0
+	for i = 1, entity.fluids_count do
+		if amount - put <= FLUID_EPS then break end
+		if M.box_kind(entity, i) ~= "output" then
+			local f = B.get_fluid(i)
+			if not f or f.name == name then
+				local flt = B.get_fluid_filter(i)
+				if not flt or flt.name == name then
+					local have = f and f.amount or 0
+					local n = math.min(amount - put, M.capacity(entity, i) - have)
+					if n > FLUID_EPS then
+						local t = temperature
+						if have > 0 and f.temperature and t then t = (f.temperature * have + t * n) / (have + n)
+						elseif have > 0 then t = f.temperature end
+						B.set_fluid(i, { name = name, amount = have + n, temperature = t })
+						local now = B.get_fluid(i)
+						put = put + math.max(0, (now and now.name == name and now.amount or 0) - have)
+					end
+				end
+			end
+		end
+	end
+	return put
+end
+
+--- Issue #880: take up to `amount` of fluid `name` out of `entity` again (what M.insert_fluid put in and the network could not
+--- cover); returns the amount taken. A crafting machine gives it from its boxes that are not outputs only, the last box first
+--- (M.insert_fluid fills from the first); anything else through extract_fluid.
+function M.extract_fluid(entity, name, amount)
+	if not (amount > FLUID_EPS) then return 0 end
+	local B = N.bound(entity)
+	if not M.CRAFTER[entity.type] then return B.extract_fluid{ name = name, amount = amount } end
+	local taken = 0
+	for i = entity.fluids_count, 1, -1 do
+		if amount - taken <= FLUID_EPS then break end
+		if M.box_kind(entity, i) ~= "output" then
+			local f = B.get_fluid(i)
+			if f and f.name == name and f.amount > 0 then
+				local n = math.min(amount - taken, f.amount)
+				M.set_fluid(entity, i, f.amount - n > FLUID_EPS and { name = name, amount = f.amount - n, temperature = f.temperature } or nil)
+				taken = taken + n
+			end
+		end
+	end
+	return taken
+end
+
 --- A stand-in of 2.0's LuaFluidBox of a machine for the code that works on its boxes as a whole (autocrafting): `fb[i]`
 --- reads and writes box i, `#fb` is the number of boxes, and the methods this mod called (get_prototype, get_filter,
 --- get_capacity, get_connections, get_pipe_connections, get_fluid_segment_id, get_fluid_segment_contents) keep their
