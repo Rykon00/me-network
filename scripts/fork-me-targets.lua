@@ -163,11 +163,13 @@ local FLUID_EPS = 1e-6
 --- only boxes that are not outputs, that are empty or hold the fluid and whose filter (if any) is the fluid, each up to its
 --- capacity. A box that holds the fluid already gets the mix of both temperatures, weighted by amount (as insert_fluid mixes).
 --- The amount is read back after each set_fluid (the engine may set less). Anything else (a tank, a pipe, a boiler: its boxes
---- are part of a fluid segment) keeps insert_fluid.
-function M.insert_fluid(entity, name, amount, temperature)
+--- are part of a fluid segment) keeps insert_fluid. `crafter`: whether the entity is a crafting machine, when the caller knows
+--- (nil: by its type).
+function M.insert_fluid(entity, name, amount, temperature, crafter)
 	if not (amount > FLUID_EPS) then return 0 end
 	local B = N.bound(entity)
-	if not M.CRAFTER[entity.type] then return B.insert_fluid{ name = name, amount = amount, temperature = temperature } end
+	if crafter == nil then crafter = M.CRAFTER[entity.type] end
+	if not crafter then return B.insert_fluid{ name = name, amount = amount, temperature = temperature } end
 	local put = 0
 	for i = 1, entity.fluids_count do
 		if amount - put <= FLUID_EPS then break end
@@ -195,11 +197,12 @@ end
 
 --- Issue #880: take up to `amount` of fluid `name` out of `entity` again (what M.insert_fluid put in and the network could not
 --- cover); returns the amount taken. A crafting machine gives it from its boxes that are not outputs only, the last box first
---- (M.insert_fluid fills from the first); anything else through extract_fluid.
-function M.extract_fluid(entity, name, amount)
+--- (M.insert_fluid fills from the first); anything else through extract_fluid. `crafter` as there.
+function M.extract_fluid(entity, name, amount, crafter)
 	if not (amount > FLUID_EPS) then return 0 end
 	local B = N.bound(entity)
-	if not M.CRAFTER[entity.type] then return B.extract_fluid{ name = name, amount = amount } end
+	if crafter == nil then crafter = M.CRAFTER[entity.type] end
+	if not crafter then return B.extract_fluid{ name = name, amount = amount } end
 	local taken = 0
 	for i = entity.fluids_count, 1, -1 do
 		if amount - taken <= FLUID_EPS then break end

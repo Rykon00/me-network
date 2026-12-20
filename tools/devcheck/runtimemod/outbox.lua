@@ -11,13 +11,16 @@
 ---     made (90 each) and never more than its capacity, the refinery is never at a full output, the light oil and petroleum gas
 ---     reach the network; at the end heavy oil, steam, light oil and petroleum gas add up (network and boxes) to what the
 ---     crafts used and made: nothing duplicated or lost.
---- Without the refinery or the recipe (another mod took them): nothing to check.
+--- Where the game's recipe is gone (Gregtorio Continued) the same recipe under a name of its own (runtimemod's
+--- data-final-fixes); without the refinery: nothing to check.
 --- Loaded by control.lua: require("outbox")(H) returns { setup, tick, running, on_tick }.
 
 local NET, IO = "gregtorio-me-network", "gregtorio-me-io"
 local BX, BY = 1120, -100
 local START, TIMEOUT = 150, 1000
-local RECIPE, REFINERY = "coal-liquefaction", "oil-refinery"
+--- the game's coal liquefaction, else the same recipe under a name of its own (runtimemod's data-final-fixes: Gregtorio Continued
+--- removes the game's)
+local RECIPES, REFINERY = { "coal-liquefaction", "zz-devcheck-880-liquefaction" }, "oil-refinery"
 local CRAFTS = 2
 local HEAVY, STEAM, COAL = 2000, 2000, 50
 local HEAVY_IN, HEAVY_OUT, LIGHT_OUT, GAS_OUT, STEAM_IN = 25, 90, 20, 10, 50
@@ -27,12 +30,21 @@ return function(H)
 	local me_place, me_report, power = H.me_place, H.me_report, H.power
 	local T = {}
 
+	--- the recipe to use (nil: nothing to check)
 	local function usable()
-		local r = prototypes.recipe[RECIPE]
-		if not (r and prototypes.entity[REFINERY] and prototypes.item.coal) then return false end
-		local need = { ["heavy-oil"] = true, steam = true }
-		for _, i in pairs(r.ingredients) do if i.type == "fluid" then need[i.name] = nil end end
-		return next(need) == nil
+		local refinery = prototypes.entity[REFINERY]
+		if not (refinery and prototypes.item.coal) then return nil end
+		for _, name in ipairs(RECIPES) do
+			local r = prototypes.recipe[name]
+			local made = false
+			for _, cat in pairs(r and r.categories or {}) do if refinery.crafting_categories[cat] then made = true end end
+			if made then
+				local need = { ["heavy-oil"] = true, steam = true }
+				for _, i in pairs(r.ingredients) do if i.type == "fluid" then need[i.name] = nil end end
+				if next(need) == nil then return name end
+			end
+		end
+		return nil
 	end
 
 	--- the box of machine `m` of production type `kind` whose filter is `name`
@@ -53,7 +65,8 @@ return function(H)
 	function T.setup(s)
 		local fails = {}
 		local what = "outbox"
-		if not usable() then return fails end
+		local recipe = usable()
+		if not recipe then return fails end
 		local tiles = {}
 		for x = BX - 4, BX + 24 do
 			for y = BY - 8, BY + 14 do tiles[#tiles + 1] = { name = "grass-1", position = { x, y } } end
@@ -74,12 +87,13 @@ return function(H)
 		local eb = me_place(s, fails, what, "me-export-bus", BX + 16.5, BY + 7.5, NORTH)
 		local ib = me_place(s, fails, what, "me-import-bus", BX + 16.5, BY + 1.5, SOUTH)
 		if m then
-			m.force.recipes[RECIPE].enabled = true
-			m.set_recipe(RECIPE)
+			m.force.recipes[recipe].enabled = true
+			m.set_recipe(recipe)
 		end
 		H.me_connect(fails, what, { ctrl, drive, tank, eb, ib })
 		if ib then remote.call(IO, "set_bus_filters", ib, { "fluid/light-oil", "fluid/petroleum-gas" }) end
 		storage.outbox880_scene = { ctrl = ctrl, m = m, eb = eb, ib = ib }
+		storage.outbox880_recipe = recipe
 		return fails
 	end
 
@@ -99,15 +113,11 @@ return function(H)
 		end
 		if not usable() then return finish("nothing to check: no oil refinery with coal liquefaction") end
 		local sc = storage.outbox880_scene
-		for k, e in pairs(sc or {}) do
-			if not e.valid then
+		for _, k in ipairs({ "ctrl", "m", "eb", "ib" }) do
+			if not (sc and sc[k] and sc[k].valid) then
 				expect(false, "the entities were not built (" .. k .. ")")
 				return finish()
 			end
-		end
-		if not sc then
-			expect(false, "the entities were not built")
-			return finish()
 		end
 		local m = sc.m
 		local function fluid(name) return remote.call(NET, "fluid_count", sc.ctrl, name) end
@@ -188,8 +198,8 @@ return function(H)
 			.. "gas %.2f after %d crafts, expected %d and %d", light, gas, n, LIGHT_OUT * n, GAS_OUT * n))
 		expect(fluid("light-oil") - st.light0 > 0.001, "no light oil reached the network")
 		expect(st.full_ticks == 0, "the refinery was at a full output for " .. st.full_ticks .. " ticks")
-		return finish(string.format("phase 1: %s; %d crafts after %d ticks, the heavy oil output box held at most %.1f (%s)", st.phase1, n,
-			tick - st.at, st.max_out, held()))
+		return finish(string.format("%s; phase 1: %s; %d crafts after %d ticks, the heavy oil output box held at most %.1f (%s)",
+			storage.outbox880_recipe, st.phase1, n, tick - st.at, st.max_out, held()))
 	end
 
 	--- every tick of phase 2: the refinery at a full output (the buses run in me-network's on_tick)

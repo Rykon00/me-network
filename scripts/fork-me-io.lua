@@ -2055,11 +2055,11 @@ function M.fluid_bus_step(rec, net, t, cap, info)
 			elseif key then
 				local want = math.min(total, cap - moved)
 				--- issue #880: box by box into a machine, never into its output boxes (T.insert_fluid)
-				local inserted = T.insert_fluid(t, name, want, N.fluid_temperature(key))
+				local inserted = T.insert_fluid(t, name, want, N.fluid_temperature(key), machine or false)
 				if inserted > 0 then
 					local got = N.extract_fluid_key(net, key, inserted)
 					--- a storage bus's segment had less than its snapshot: never duplicate
-					if got < inserted - EPS then T.extract_fluid(t, name, inserted - got) end
+					if got < inserted - EPS then T.extract_fluid(t, name, inserted - got, machine or false) end
 					moved = moved + got
 					--- it had run dry when the target's room ended the insert and it took about the most it ever took that way
 					--- (`rec.froom`); an insert the bus's speed ended says nothing of the target (issue #51: it counted as a dry
