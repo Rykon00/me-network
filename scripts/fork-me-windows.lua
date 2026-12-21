@@ -3034,7 +3034,8 @@ local stand_in_frames = {}      -- name -> a table standing for a window's frame
 local function stand_in_element(def)
 	local el = {}
 	for k, v in pairs(def) do el[k] = v end
-	el.tags, el.style, el.style_name, el.children, el.valid = def.tags or {}, {}, def.style, {}, true
+	--- (Task-Ingame #885: a table's style has its column alignments, as the Crafting CPU window sets them)
+	el.tags, el.style, el.style_name, el.children, el.valid = def.tags or {}, { column_alignments = {} }, def.style, {}, true
 	el.add = function(d)
 		local c = stand_in_element(d)
 		--- (issue #602: at its index, as the game puts it)
@@ -3469,6 +3470,35 @@ remote.add_interface("gregtorio-me-gui", {
 				if mark then rawset(row, "devcheck_mark", true) end
 			end
 			out.groups[#out.groups + 1] = g
+		end
+		return out
+	end,
+	--- Task-Ingame #885 (tests): the window `window` (a registered name) opened for the stand-in on `entity` as the game's own
+	--- paths open it (G.open: a Wireless ME Terminal opens "terminal" on its access point) and refreshed once; whether it is open
+	stand_in_open_named = function(name, window, entity)
+		local sp = stand_ins[name]
+		G.open(window, sp, entity)
+		if not G.window_of(sp) then return false end
+		G.refresh_one(sp)
+		return G.window_of(sp) ~= nil
+	end,
+	--- Task-Ingame #885 (tests): the job rows (terminal.job_row) in the element `element` of the stand-in's open window, after a
+	--- refresh: { { id, status, value, cancel (shown), cancel_id, marked } }; `mark` as in stand_in_jobs
+	stand_in_job_rows = function(name, element, mark)
+		local sp = stand_ins[name]
+		if not G.window_of(sp) then return nil end
+		G.refresh_one(sp)
+		local frame = G.window_of(sp)
+		local flow = frame and G.find(frame, element)
+		if not flow then return nil end
+		local out = {}
+		for _, row in ipairs(flow.children) do
+			if row.tags and row.tags.job then
+				local c = row.children
+				out[#out + 1] = { id = row.tags.job, status = c[4].caption, value = c[3].value, cancel = c[5].visible ~= false,
+					cancel_id = c[5].tags.id, marked = rawget(row, "devcheck_mark") == true }
+				if mark then rawset(row, "devcheck_mark", true) end
+			end
 		end
 		return out
 	end,

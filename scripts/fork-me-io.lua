@@ -3163,6 +3163,8 @@ remote.add_interface("gregtorio-me-io", {
 	set_bus_pulse = function(entity, on) return M.set_bus_pulse(entity, on) end,
 	--- issue #426: the export bus's craft only
 	set_bus_craft_only = function(entity, on) return M.set_bus_craft_only(entity, on) end,
+	--- Task-Ingame #882 (tests): a Crafting Card job's products handed to the block `entity` (N.deliverers.io); what it took
+	deliver = function(entity, key, count) return N.deliverers.io(entity.unit_number, key, count) end,
 	--- issue #780: the filters of an export or import bus from the circuit
 	set_bus_circuit = function(entity, on) return M.set_bus_circuit(entity, on) end,
 	--- tests: the filter keys that apply to a bus now (the items, then the fluids)
