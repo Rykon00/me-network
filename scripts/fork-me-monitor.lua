@@ -320,7 +320,7 @@ local function shift(entity, stack)
 	if not rec then return "no-target" end
 	local net = N.active_of(entity)
 	if not net then return "no-network" end
-	local n, why = N.insert_stack(net, stack)
+	local n, why = N.insert_stack_by_hand(net, stack)
 	if not n then return why end
 	visit(rec)
 	return nil

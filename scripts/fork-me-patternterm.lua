@@ -355,10 +355,10 @@ function M.encode_wireless(entity, force, ed, back)
 	local where, ewhy = P.encode_slots(tmp[BLANK_SLOT], tmp[OUTPUT_SLOT], net, def)
 	if where and tmp[OUTPUT_SLOT].valid_for_read then
 		if back.insert(tmp[OUTPUT_SLOT]) >= 1 then tmp[OUTPUT_SLOT].clear() end
-		if tmp[OUTPUT_SLOT].valid_for_read then N.insert_stack(net, tmp[OUTPUT_SLOT]) end   -- (no room after all: into the network)
+		if tmp[OUTPUT_SLOT].valid_for_read then N.insert_stack_by_hand(net, tmp[OUTPUT_SLOT]) end   -- (no room after all: into the network)
 	end
 	for i = 1, 2 do
-		if tmp[i].valid_for_read then N.insert_stack(net, tmp[i]) end
+		if tmp[i].valid_for_read then N.insert_stack_by_hand(net, tmp[i]) end
 	end
 	tmp.destroy()
 	if not where then return nil, ewhy end

@@ -479,7 +479,7 @@ function M.store_stack(terminal, stack)
 	local net, why = network(terminal)
 	if not net then return nil, why end
 	if not (stack and stack.valid_for_read) then return 0 end
-	return N.insert_stack(net, stack)
+	return N.insert_stack_by_hand(net, stack)
 end
 
 --- A click on an item of the grid, for a player's `cursor` (LuaItemStack) and main inventory `inv`. `mode`:
@@ -523,7 +523,7 @@ function M.take_to(cursor, inv, terminal, key, mode)
 			local tmp = game.create_inventory(1)
 			local got = N.extract_to(net, tmp[1], key, 1)
 			if got > 0 and not cursor.transfer_stack(tmp[1]) then got = 0 end
-			if tmp[1].valid_for_read then N.insert_stack(net, tmp[1]) end
+			if tmp[1].valid_for_read then N.insert_stack_by_hand(net, tmp[1]) end
 			tmp.destroy()
 			return got
 		end
@@ -562,7 +562,7 @@ function M.store_inventory_item(inv, terminal, name, quality, all)
 	for i = 1, #inv do
 		local stack = inv[i]
 		if stack.valid_for_read and stack.name == name and stack.quality.name == (quality or "normal") then
-			local n, w = N.insert_stack(net, stack)
+			local n, w = N.insert_stack_by_hand(net, stack)
 			if n then total = total + n
 			else
 				reason = reason or w
@@ -658,12 +658,35 @@ local function build_crafting(tab, player)
 	plan.visible = false
 end
 
+--- Issue #878: the groups of the jobs tab, in their order, and the number of automation jobs above which that group starts
+--- collapsed (until the player opens or closes it)
+local JOB_GROUPS = { "attention", "player", "automation" }
+local AUTO_COLLAPSE = 10
+
+--- Issue #878: the jobs tab. Two filters above the list (their state is the player's, set at refresh); the list is a flow
+--- with a box per group (a heading with the number of jobs, the Automation group's fold button, the rows: one horizontal flow
+--- per job, M.job_row), updated in place by refresh_jobs.
 local function build_jobs(tab)
 	G.label(tab, "", WIDTH, nil, "fork_me_jobs_info")
-	local scroll = tab.add{ type = "scroll-pane", horizontal_scroll_policy = "never" }
+	local filters = G.row(tab, "fork_me_jobs_filters")
+	filters.add{ type = "checkbox", name = "fork_me_jobs_show_auto", state = true, caption = { "fork-me-gui.jobs-show-automation" },
+		tooltip = { "fork-me-gui.jobs-show-automation-tooltip" }, tags = G.act("term_jobs_filter", { what = "auto" }) }
+	filters.add{ type = "checkbox", name = "fork_me_jobs_show_done", state = true, caption = { "fork-me-gui.jobs-show-finished" },
+		tooltip = { "fork-me-gui.jobs-show-finished-tooltip" }, tags = G.act("term_jobs_filter", { what = "done" }) }
+	local scroll = tab.add{ type = "scroll-pane", name = "fork_me_jobs_scroll", horizontal_scroll_policy = "never" }
 	scroll.style.maximal_height = 9 * 40
 	scroll.style.minimal_width = WIDTH
-	scroll.add{ type = "table", name = "fork_me_jobs", column_count = 5 }
+	local list = scroll.add{ type = "flow", name = "fork_me_jobs", direction = "vertical" }
+	for _, g in ipairs(JOB_GROUPS) do
+		local box = list.add{ type = "flow", name = "fork_me_jobs_" .. g, direction = "vertical" }
+		box.visible = false
+		local head = G.row(box, "fork_me_jobs_head")
+		head.add{ type = "label", name = "fork_me_jobs_title", caption = "", style = "caption_label" }
+		if g == "automation" then
+			head.add{ type = "button", name = "fork_me_jobs_fold", caption = "", tags = G.act("term_jobs_fold") }
+		end
+		box.add{ type = "flow", name = "fork_me_jobs_rows", direction = "vertical" }
+	end
 end
 
 local function build_cells(tab)
@@ -1151,40 +1174,174 @@ local function status_text(j)
 end
 M.status_text = status_text
 
---- a job list (terminal jobs tab, CPU window): icon, amount and name, progress, status, cancel
-function M.job_rows(t, jobs)
-	t.clear()
-	for _, j in ipairs(jobs) do
-		local d = autocraft.describe(j.item)
-		local button = G.slot(t, j.item, j.amount)
-		--- issue #544: the second number is what is done of the amount (its share of the runs)
-		if j.total > 0 and j.done > 0 then button.secondary_number = math.floor(j.amount * math.min(j.done, j.total) / j.total) end
-		local name = t.add{ type = "label", caption = { "", G.fmt(j.amount), " ", d and d.localised_name or j.item } }
-		name.style.minimal_width = 140
-		local bar = t.add{ type = "progressbar", value = j.total > 0 and j.done / j.total or 0,
-			tooltip = { "fork-me-gui.progress", j.done, j.total } }
-		bar.style.width = 90
-		local status = G.label(t, status_text(j), 160)
-		status.style.minimal_width = 160
-		if j.active then
-			t.add{ type = "button", caption = { "fork-me-craft.cancel" }, style = "red_button", tags = G.act("job_cancel", { id = j.id }) }
+--- the signature of what a job's row shows that can change (M.job_row_update)
+local function job_sig(j)
+	return j.id .. ":" .. j.status .. ":" .. tostring(j.wait) .. ":" .. j.done .. "/" .. j.total .. (j.reason and ":r" or "")
+		.. (j.active and ":a" or "")
+end
+
+--- Issue #878: what of a job's row (M.job_row) can change, set on its elements in place: the done amount, the progress bar,
+--- the status and the Cancel button (shown while the job is queued or running). Nothing when its signature is the same.
+function M.job_row_update(row, j)
+	local sig = job_sig(j)
+	local tags = row.tags
+	if tags.sig == sig then return end
+	tags.sig = sig
+	row.tags = tags
+	local c = row.children
+	local button, bar, status, cancel = c[1], c[3], c[4], c[5]
+	--- issue #544: the second number is what is done of the amount (its share of the runs)
+	if j.total > 0 and j.done > 0 then
+		button.secondary_number = math.floor(j.amount * math.min(j.done, j.total) / j.total)
+	elseif button.secondary_number then
+		button.secondary_number = nil
+	end
+	bar.value = j.total > 0 and math.min(1, j.done / j.total) or 0
+	bar.tooltip = { "fork-me-gui.progress", j.done, j.total }
+	status.caption = status_text(j)
+	cancel.visible = j.active == true
+end
+
+--- A job's row (terminal jobs tab, CPU window): a horizontal flow of icon, amount and name, progress, status and Cancel,
+--- tags.job its id, at `index` among the parent's children (nil: last). Issue #878: the columns have fixed widths, since
+--- a row is a flow of its own (rows are put in and taken out one by one).
+function M.job_row(parent, j, index)
+	local row = parent.add{ type = "flow", direction = "horizontal", index = index, tags = { job = j.id } }
+	row.style.vertical_align = "center"
+	row.style.horizontal_spacing = 6
+	local d = autocraft.describe(j.item)
+	G.slot(row, j.item, j.amount)
+	local name = G.label(row, { "", G.fmt(j.amount), " ", d and d.localised_name or j.item }, 140)
+	name.style.minimal_width = 140
+	local bar = row.add{ type = "progressbar", value = 0 }
+	bar.style.width = 90
+	local status = G.label(row, "", 160)
+	status.style.minimal_width = 160
+	row.add{ type = "button", caption = { "fork-me-craft.cancel" }, style = "red_button", tags = G.act("job_cancel", { id = j.id }) }
+	M.job_row_update(row, j)
+	return row
+end
+
+--- a job list drawn anew (the CPU window: one job): a row per job
+function M.job_rows(parent, jobs)
+	parent.clear()
+	for _, j in ipairs(jobs) do M.job_row(parent, j) end
+end
+
+--- Issue #878: the rows of `parent` made to show `jobs` (by ascending id) in place: the rows of jobs no longer in the list
+--- go, a new job's row is put in at its place, the others keep their elements and are updated (M.job_row_update), so the
+--- scroll position and the rows under the mouse stay where they are.
+function M.job_rows_sync(parent, jobs)
+	local want = {}
+	for _, j in ipairs(jobs) do want[j.id] = true end
+	local have = {}
+	for _, row in ipairs(parent.children) do have[#have + 1] = row end
+	local kept = {}
+	for _, row in ipairs(have) do
+		if want[row.tags.job] then kept[#kept + 1] = row else row.destroy() end
+	end
+	local i = 1
+	for k, j in ipairs(jobs) do
+		local row = kept[i]
+		if row and row.tags.job == j.id then
+			M.job_row_update(row, j)
+			i = i + 1
 		else
-			t.add{ type = "empty-widget" }
+			M.job_row(parent, j, k)                          -- (the kept rows are in ascending order: this one goes before them)
 		end
 	end
 end
 
-local function refresh_jobs(st, frame, net)
+--- Issue #878: the group of a job in the jobs tab: "attention" (failed, done with less than asked for, waiting for
+--- ingredients, without power or network, and a player's job waiting for a CPU: an automation job waits for one as a rule),
+--- "player" (started in a terminal: no owner) or "automation" (a Level Maintainer's, a Crafting Card's, a Circuit
+--- Interface's: the owner block)
+function M.job_group(j)
+	local s = j.status
+	if s == "failed" or (s == "done" and j.reason) then return "attention" end
+	if s == "running" then
+		local w = j.wait
+		if w == "ingredients" or w == "no-power" or w == "no-network" then return "attention" end
+	end
+	if j.owner ~= nil then return "automation" end
+	return s == "queued" and "attention" or "player"
+end
+
+--- Issue #878: is the job one that "Show finished jobs" hides (done in full or cancelled; a failed job or one done short
+--- needs attention and stays)
+local function finished_quietly(j)
+	return j.status == "cancelled" or (j.status == "done" and not j.reason)
+end
+
+--- Issue #878: the jobs of the tab by group, with the player's filters: { attention = {...}, player = ..., automation = ... },
+--- each in ascending id (oldest first, autocraft.jobs' order)
+function M.job_groups(jobs, p)
+	local out = { attention = {}, player = {}, automation = {} }
+	for _, j in ipairs(jobs) do
+		if not ((p.jobs_hide_auto and j.owner ~= nil) or (p.jobs_hide_done and finished_quietly(j))) then
+			local l = out[M.job_group(j)]
+			l[#l + 1] = j
+		end
+	end
+	return out
+end
+
+--- Issue #878: is the player's Automation group open (theirs when they opened or closed it, else open up to AUTO_COLLAPSE)
+local function auto_open(p, n)
+	if p.jobs_auto_open ~= nil then return p.jobs_auto_open end
+	return n <= AUTO_COLLAPSE
+end
+
+local function refresh_jobs(st, frame, net, index)
 	local jobs = autocraft.jobs(net)
 	local total, free = autocraft.cpu_summary(net)
 	G.find(frame, "fork_me_jobs_info").caption = #jobs == 0 and { "fork-me-gui.no-jobs", total, free }
 		or { "fork-me-gui.jobs-info", #jobs, total, free }
-	local sig = {}
-	for i, j in ipairs(jobs) do sig[i] = j.id .. ":" .. j.status .. ":" .. tostring(j.wait) .. ":" .. j.done .. "/" .. j.total end
+	local list = G.find(frame, "fork_me_jobs")
+	if not (list and list.fork_me_jobs_attention) then return end      -- (built by an older version)
+	local p = prefs(index)
+	local groups = M.job_groups(jobs, p)
+	local open = auto_open(p, #groups.automation)
+	--- the signature: the filters, the fold, every shown job's (a closed group: its number only); as before, one string a
+	--- second while the tab is shown, no element touched when nothing changed
+	local sig = { p.jobs_hide_auto and "A" or "a", p.jobs_hide_done and "D" or "d", open and "O" or "o" }
+	for _, g in ipairs(JOB_GROUPS) do
+		local l = groups[g]
+		sig[#sig + 1] = g .. #l
+		if g ~= "automation" or open then
+			for _, j in ipairs(l) do sig[#sig + 1] = job_sig(j) end
+		end
+	end
 	sig = table.concat(sig, ",")
 	if st.jobs_shown == sig then return end
 	st.jobs_shown = sig
-	M.job_rows(G.find(frame, "fork_me_jobs"), jobs)
+	st.jobs_open = open
+	local filters = G.find(frame, "fork_me_jobs_filters")
+	if filters then
+		local a, d = filters.fork_me_jobs_show_auto, filters.fork_me_jobs_show_done
+		if a and a.state == (p.jobs_hide_auto == true) then a.state = not p.jobs_hide_auto end
+		if d and d.state == (p.jobs_hide_done == true) then d.state = not p.jobs_hide_done end
+	end
+	for _, g in ipairs(JOB_GROUPS) do
+		local box = list["fork_me_jobs_" .. g]
+		local l = groups[g]
+		box.visible = #l > 0
+		local head = box.fork_me_jobs_head
+		head.fork_me_jobs_title.caption = { "fork-me-gui.jobs-group-" .. g, #l }
+		local rows = box.fork_me_jobs_rows
+		if g == "automation" then
+			local fold = head.fork_me_jobs_fold
+			fold.caption = { open and "fork-me-gui.jobs-collapse" or "fork-me-gui.jobs-expand" }
+			if not open then
+				if #rows.children > 0 then rows.clear() end      -- (a closed group keeps no rows: nothing to update)
+			else
+				M.job_rows_sync(rows, l)
+			end
+			rows.visible = open
+		else
+			M.job_rows_sync(rows, l)
+		end
+	end
 end
 
 local function refresh_cells(st, frame, net)
@@ -1256,7 +1413,7 @@ function M.refresh(player, frame)
 	elseif tab == "crafting" then refresh_crafting(st, frame, net, player.index, prefs(player.index).group)
 	else
 		M.refresh_groups(st, frame, nil)                           -- (issue #848: no group tabs on these tabs)
-		if tab == "jobs" then refresh_jobs(st, frame, net) else refresh_cells(st, frame, net) end
+		if tab == "jobs" then refresh_jobs(st, frame, net, player.index) else refresh_cells(st, frame, net) end
 	end
 	return true
 end
@@ -1545,6 +1702,27 @@ G.on("term_cpu", function(event, player, el)
 	M.refresh(player)
 end)
 
+--- Issue #878: the jobs tab's filters "Show automation jobs" and "Show finished jobs", the player's in every terminal
+G.on("term_jobs_filter", function(event, player, el)
+	if event.name ~= defines.events.on_gui_checked_state_changed then return end
+	local p = prefs(player.index)
+	if el.tags.what == "auto" then p.jobs_hide_auto = not el.state or nil else p.jobs_hide_done = not el.state or nil end
+	local st = st_of(player)
+	if st then st.jobs_shown = nil end
+	M.refresh(player)
+end)
+
+--- Issue #878: the Automation group opened or closed, the player's from then on
+G.on("term_jobs_fold", function(event, player)
+	if event.name ~= defines.events.on_gui_click then return end
+	local st = st_of(player)
+	if not st then return end
+	local p = prefs(player.index)
+	p.jobs_auto_open = not st.jobs_open
+	st.jobs_shown = nil
+	M.refresh(player)
+end)
+
 --- also the CPU window's cancel button
 G.on("job_cancel", function(event, player, el)
 	M.cancel_job(el.tags.id)
@@ -1625,6 +1803,17 @@ remote.add_interface("gregtorio-me-terminal", {
 	start_craft = function(terminal, key, amount, cpu) return M.start_craft(terminal, key, amount, cpu) end,
 	cancel_job = function(id) return M.cancel_job(id) end,
 	jobs = function(terminal) return M.jobs(terminal) end,
+	--- issue #878 (tests): the jobs tab group of a job of M.jobs, and the groups of a list with filters `p` ({ jobs_hide_auto,
+	--- jobs_hide_done }): { attention = { ids }, player = ..., automation = ... }
+	job_group = function(j) return M.job_group(j) end,
+	job_groups = function(jobs, p)
+		local out = {}
+		for g, l in pairs(M.job_groups(jobs, p or {})) do
+			out[g] = {}
+			for i, j in ipairs(l) do out[g][i] = j.id end
+		end
+		return out
+	end,
 	cells = function(terminal)
 		local out = {}
 		for _, d in ipairs(M.cells(terminal)) do out[#out + 1] = { unit = d.unit, priority = d.priority, cells = d.cells } end

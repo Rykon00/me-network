@@ -293,7 +293,15 @@ tabs (the Patterns tab is the **ME Pattern Terminal** since issue #130, below):
 * **Crafting:** every item and fluid a pattern can make, in the same grid (the picked one in yellow). Pick one,
   enter the amount: the plan preview lists the crafts and steps, and as slot buttons what is **missing** (red) and
   what is taken from storage. **Craft** starts the job (see **Autocrafting** below).
-* **Jobs:** the crafting jobs of the network with amount, progress bar, status and **Cancel**.
+* **Jobs:** the crafting jobs of the network with amount, progress bar, status and **Cancel**. Issue #878: oldest first; a
+  new job is added at the bottom and a job keeps its place until it is gone, and the rows are updated where they are (the
+  list does not scroll back, the Cancel button under the mouse stays its job's). Three groups with a heading and their
+  number: **Needs attention** (failed, done with less than asked for, waiting for ingredients, without power or network,
+  and a player's job waiting for a free CPU), **Player requests** (started in a terminal) and **Automation** (Level
+  Maintainers, Crafting Cards, Circuit Interfaces; an automation job waiting for a CPU stays here, as that is its rule).
+  The Automation group folds with its Show/Hide button and starts folded above 10 jobs. **Show automation jobs** and
+  **Show finished jobs** (done or cancelled; a failed job and one done short stay under Needs attention) hide those jobs.
+  The two switches and the group's fold are yours, in every terminal.
 * **Cells:** the drives of the network, highest priority first, with their cells (number: fill in percent;
   yellow: partitioned). Click a drive for its window, a cell for its cell window; both have a **Back** button
   to the terminal and need only the terminal in reach.
@@ -2030,10 +2038,13 @@ condition turns true. The mode goes with blueprints, settings paste and clones, 
 **Outputs** come back in two ways, and both count:
 
 1. from the machine's output (items and fluid output boxes), collected when the machine is idle again;
-2. **into the network**, through an ME Import Bus, an ME Interface, a fluid interface or bus, or the terminal: while
-   a job waits for the outputs of a processing pattern, **every item or fluid of those kinds that enters the
-   network is taken by the job first** (up to what its runs still owe), as in AE2. Outputs that a storage bus merely
-   sees appearing in a chest do not count (they are not inserted).
+2. **into the network**, through an ME Import Bus, an ME Interface, an ME IO Port, a fluid interface or bus: while
+   a job waits for the outputs of a processing pattern, **every item or fluid of those kinds that a machine side brings
+   into the network is taken by the job first** (up to what its runs still owe), as in AE2. Outputs that a storage bus
+   merely sees appearing in a chest do not count (they are not inserted). **What you store by hand never counts**
+   (issue #879), in any quality: the terminal and the wireless terminal, the inventory side of the ME windows, shift and
+   control clicks, the conversion monitor, what the pattern terminal hands back and the wireless terminal's trash slots
+   store your items as they are, and the job goes on waiting for its machines.
 
 A run is done when the outputs the job wants of it are back: the item it was planned for (and what a later step
 needs of it), not every row of the pattern (issue #171). Another output, such as a byproduct listed in the pattern,
@@ -2880,7 +2891,8 @@ A crafting lease counts the crafts the machine made (`products_finished`); a pro
 whose inputs the machine used (`given` minus what is taken back), and the step counts the runs whose **outputs**
 are back (`step.received`): from the machine's output when the lease ends, or as **arrivals**: the network module
 offers every insert of its public functions (`insert`, `insert_stack`, `insert_partial`, `insert_fluid`) to
-`N.on_arrival` first, and a running job with processing steps that still owe that key takes it into its pool (index
+`N.on_arrival` first (never a player's: the terminal and the windows store through `N.insert_stack_by_hand` and the other
+`*_by_hand` functions, `N.by_hand`, which set `N.no_arrival`; issue #879), and a running job with processing steps that still owe that key takes it into its pool (index
 `storage.fork_ae2.await`: network -> key -> job ids, rebuilt when processing work is handed out, a job ends or the
 graph changes; `can_insert` counts what jobs wait for as room). The jobs' own stores (pools, a machine emptied for a
 switch) set `N.no_arrival`. A job whose processing steps wait only for outputs shows `wait = "outputs"`.

@@ -325,7 +325,7 @@ function M.new(def)
 				rec.cards[slot] = nil
 				local got = pinv and pinv.insert(stack) or 0
 				if got >= stack.count then stack.clear() end
-				if stack.valid_for_read and net and N.insert(net, stack.name, stack.quality.name, stack.count) >= stack.count then stack.clear() end
+				if stack.valid_for_read and net and N.insert_by_hand(net, stack.name, stack.quality.name, stack.count) >= stack.count then stack.clear() end
 				if stack.valid_for_read then
 					if player and player.valid and G.in_remote_view(player) then
 						rec.cards[slot] = name                  -- (issue #177: never spilled from remote view: it stays in its slot)
