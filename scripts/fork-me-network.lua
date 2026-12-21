@@ -30,10 +30,11 @@ M.GF = require("scripts.fork-me-groupfilter")    -- issue #354: the Group Filter
 M.change_hooks = {}
 
 --- Arrivals (issue #80): function(net, key, count) -> amount claimed, set by autocrafting. Every item or fluid that
---- comes into a network through the public insert functions (import bus, interface, terminal, fluid interface ...)
+--- comes into a network through the public insert functions (import bus, interface, IO port, fluid interface ...)
 --- is offered to it first: a crafting job waiting for the outputs of a processing pattern takes them into its pool
 --- (AE2 behaviour). What it claims counts as stored for the caller. `M.no_arrival` is set while autocrafting stores
---- its own pools (a job never takes back what a job stores). Plain normal quality keys only.
+--- its own pools (a job never takes back what a job stores) and while a player stores by hand (issue #879: the
+--- terminal and the windows call M.insert_stack_by_hand and the other `*_by_hand` functions, never an arrival).
 M.on_arrival = nil
 M.no_arrival = false
 
@@ -4406,6 +4407,24 @@ function M.insert_partial(net, stack, max, skip)
 	if n >= stack.count then stack.clear() else stack.count = stack.count - n end
 	return n
 end
+
+--- Issue #879: what a player stores by hand (the terminal and the wireless terminal, the inventory side of the ME windows,
+--- the conversion monitor, shift and control clicks, what the pattern terminal hands back, the wireless terminal's trash
+--- slots, a card taken out of a full slot) is never an arrival: no crafting job takes it as the output of a processing
+--- pattern, in any quality, no provider lock counts it, and what jobs wait for gives it no room beyond the cells' (awaited).
+--- It is stored as it is. The items and fluids that come back from machines (interfaces, import buses, IO
+--- ports, tunnels) keep going through the plain functions. `f(...)` runs with M.no_arrival set; its first two results.
+function M.by_hand(f, ...)
+	local was = M.no_arrival
+	M.no_arrival = true
+	local a, b = f(...)
+	M.no_arrival = was
+	return a, b
+end
+function M.insert_stack_by_hand(net, stack) return M.by_hand(M.insert_stack, net, stack) end
+function M.insert_partial_by_hand(net, stack, max) return M.by_hand(M.insert_partial, net, stack, max) end
+function M.insert_by_hand(net, name, quality, count) return M.by_hand(M.insert, net, name, quality, count) end
+function M.insert_fresh_by_hand(net, name, quality, count) return M.by_hand(M.insert_fresh, net, name, quality, count) end
 
 --- the stack definition for `count` of `key` (with the tags of an item with tags), and the key's data (nil for a plain key)
 local function stack_def(net, key, count)

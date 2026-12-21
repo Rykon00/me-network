@@ -86,7 +86,7 @@ end
 function M.store_shift(entity, stack)
 	local net = N.network_of(entity)
 	if not net then return "no-network" end
-	local n, why = N.insert_stack(net, stack)
+	local n, why = N.insert_stack_by_hand(net, stack)
 	if not n then return why end
 	return nil
 end
@@ -100,7 +100,7 @@ function M.store_all(entity, stack, inv)
 	for i = 1, #inv do
 		local s = inv[i]
 		if s.valid_for_read and s.name == name and s.quality.name == q then
-			local n, w = N.insert_stack(net, s)
+			local n, w = N.insert_stack_by_hand(net, s)
 			if n then stored = stored + n
 			else
 				why = why or w
@@ -1642,7 +1642,7 @@ local function open_crafting_cpu(player, entity)
 	bar.style.horizontally_stretchable = true
 	content.add{ type = "flow", name = "fork_me_ccpu_parts", direction = "horizontal" }
 	G.heading(content, { "fork-me-gui.ccpu-job" })
-	content.add{ type = "table", name = "fork_me_ccpu_job", column_count = 5 }
+	content.add{ type = "flow", name = "fork_me_ccpu_job", direction = "vertical" }   -- (issue #878: a row per job, terminal.job_row)
 	M.refresh_crafting_cpu(player, G.window_of(player))
 end
 
@@ -3034,7 +3034,8 @@ local stand_in_frames = {}      -- name -> a table standing for a window's frame
 local function stand_in_element(def)
 	local el = {}
 	for k, v in pairs(def) do el[k] = v end
-	el.tags, el.style, el.style_name, el.children, el.valid = def.tags or {}, {}, def.style, {}, true
+	--- (Task-Ingame #885: a table's style has its column alignments, as the Crafting CPU window sets them)
+	el.tags, el.style, el.style_name, el.children, el.valid = def.tags or {}, { column_alignments = {} }, def.style, {}, true
 	el.add = function(d)
 		local c = stand_in_element(d)
 		--- (issue #602: at its index, as the game puts it)
@@ -3436,6 +3437,73 @@ remote.add_interface("gregtorio-me-gui", {
 		if not el then return false end
 		el.selected_index = index
 		return G.run_action({ name = defines.events.on_gui_selection_state_changed, element = el }, sp, el)
+	end,
+	--- Issue #878 (tests): the checkbox named `element` of the stand-in's open window set to `state`, through its action's
+	--- handler; false when there is no such checkbox
+	stand_in_check = function(name, element, state)
+		local sp = stand_ins[name]
+		local frame = G.window_of(sp)
+		local el = frame and G.find(frame, element)
+		if not (el and el.type == "checkbox") then return false end
+		el.state = state
+		return G.run_action({ name = defines.events.on_gui_checked_state_changed, element = el }, sp, el)
+	end,
+	--- Issue #878 (tests): the terminal's jobs tab in the stand-in's open window: { show_auto, show_done (the filters), groups =
+	--- { { name, visible, title, fold (the fold button's locale key), open, rows = { { id, status, value, cancel (shown),
+	--- cancel_id, marked } } } } }. `mark`: every row read is marked, so a later read tells the rows kept since from new ones.
+	stand_in_jobs = function(name, mark)
+		local frame = G.window_of(stand_ins[name])
+		local list = frame and G.find(frame, "fork_me_jobs")
+		if not list then return nil end
+		local f = G.find(frame, "fork_me_jobs_filters")
+		local out = { show_auto = f and f.fork_me_jobs_show_auto.state, show_done = f and f.fork_me_jobs_show_done.state, groups = {} }
+		for _, box in ipairs(list.children) do
+			local head = box.fork_me_jobs_head
+			local fold = head.fork_me_jobs_fold
+			local rows = box.fork_me_jobs_rows
+			local g = { name = box.name:sub(#"fork_me_jobs_" + 1), visible = box.visible ~= false, title = head.fork_me_jobs_title.caption,
+				fold = fold and type(fold.caption) == "table" and fold.caption[1] or nil, open = rows.visible ~= false, rows = {} }
+			for _, row in ipairs(rows.children) do
+				local c = row.children
+				g.rows[#g.rows + 1] = { id = row.tags.job, status = c[4].caption, value = c[3].value, cancel = c[5].visible ~= false,
+					cancel_id = c[5].tags.id, marked = rawget(row, "devcheck_mark") == true }
+				if mark then rawset(row, "devcheck_mark", true) end
+			end
+			out.groups[#out.groups + 1] = g
+		end
+		return out
+	end,
+	--- Task-Ingame #885 (tests): the window `window` (a registered name) opened for the stand-in on `entity` as the game's own
+	--- paths open it (G.open: a Wireless ME Terminal opens "terminal" on its access point) and refreshed once; whether it is open
+	stand_in_open_named = function(name, window, entity)
+		local sp = stand_ins[name]
+		G.open(window, sp, entity)
+		if not G.window_of(sp) then return false end
+		G.refresh_one(sp)
+		return G.window_of(sp) ~= nil
+	end,
+	--- Task-Ingame #885 (tests): the job rows (terminal.job_row) in the element `element` of the stand-in's open window, after a
+	--- refresh: { { id, status, value, cancel (shown), cancel_id, marked } }; `mark` as in stand_in_jobs
+	stand_in_job_rows = function(name, element, mark)
+		local sp = stand_ins[name]
+		if not G.window_of(sp) then return nil end
+		G.refresh_one(sp)
+		local frame = G.window_of(sp)
+		local flow = frame and G.find(frame, element)
+		if not flow then return nil end
+		local out = {}
+		for _, row in ipairs(flow.children) do
+			if row.tags and row.tags.job then
+				local c = row.children
+				out[#out + 1] = { id = row.tags.job, status = c[4].caption, value = c[3].value, cancel = c[5].visible ~= false,
+					cancel_id = c[5].tags.id, marked = rawget(row, "devcheck_mark") == true,
+					--- (issue #887: the name and the status are one line, the full text their tooltip)
+					one_line = c[2].style.single_line == true and c[4].style.single_line == true,
+					status_tip = c[4].tooltip, name_tip = c[2].tooltip ~= nil }
+				if mark then rawset(row, "devcheck_mark", true) end
+			end
+		end
+		return out
 	end,
 	stand_in_cursor_choice = function(name, spec) return M.cursor_choice(stand_ins[name], spec) end,
 	--- Issue #754 (tests): what G.slot (or, `config`, G.key_button) makes for `key` with `tags`: its hover flag and tags; the
