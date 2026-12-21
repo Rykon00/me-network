@@ -479,7 +479,7 @@ function M.store_stack(terminal, stack)
 	local net, why = network(terminal)
 	if not net then return nil, why end
 	if not (stack and stack.valid_for_read) then return 0 end
-	return N.insert_stack(net, stack)
+	return N.insert_stack_by_hand(net, stack)
 end
 
 --- A click on an item of the grid, for a player's `cursor` (LuaItemStack) and main inventory `inv`. `mode`:
@@ -523,7 +523,7 @@ function M.take_to(cursor, inv, terminal, key, mode)
 			local tmp = game.create_inventory(1)
 			local got = N.extract_to(net, tmp[1], key, 1)
 			if got > 0 and not cursor.transfer_stack(tmp[1]) then got = 0 end
-			if tmp[1].valid_for_read then N.insert_stack(net, tmp[1]) end
+			if tmp[1].valid_for_read then N.insert_stack_by_hand(net, tmp[1]) end
 			tmp.destroy()
 			return got
 		end
@@ -562,7 +562,7 @@ function M.store_inventory_item(inv, terminal, name, quality, all)
 	for i = 1, #inv do
 		local stack = inv[i]
 		if stack.valid_for_read and stack.name == name and stack.quality.name == (quality or "normal") then
-			local n, w = N.insert_stack(net, stack)
+			local n, w = N.insert_stack_by_hand(net, stack)
 			if n then total = total + n
 			else
 				reason = reason or w

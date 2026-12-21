@@ -11,8 +11,8 @@
 ---   * a processing pattern has free inputs and outputs: the inputs are pushed into a machine next to the
 ---     provider (furnace, assembling machine with its own recipe) or into a chest next to it (the start of a
 ---     line). Outputs are taken from the machine's output, and outputs that come back into the network through
----     an import bus, an interface or the terminal are taken by the job that waits for them (arrivals, see
----     N.on_arrival), as in AE2.
+---     an import bus or an interface are taken by the job that waits for them (arrivals, see N.on_arrival), as in
+---     AE2. What a player stores by hand (the terminal, the windows: N.insert_stack_by_hand) never counts (issue #879).
 ---   Recipes with fluids work when the machine's fluid boxes are not connected to pipes (the network fills and
 ---   drains them). Patterns the network cannot use are counted per reason (see pattern_problem).
 ---   Several patterns for one output: by provider priority (higher first), then the provider built first, then the

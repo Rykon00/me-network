@@ -2030,10 +2030,13 @@ condition turns true. The mode goes with blueprints, settings paste and clones, 
 **Outputs** come back in two ways, and both count:
 
 1. from the machine's output (items and fluid output boxes), collected when the machine is idle again;
-2. **into the network**, through an ME Import Bus, an ME Interface, a fluid interface or bus, or the terminal: while
-   a job waits for the outputs of a processing pattern, **every item or fluid of those kinds that enters the
-   network is taken by the job first** (up to what its runs still owe), as in AE2. Outputs that a storage bus merely
-   sees appearing in a chest do not count (they are not inserted).
+2. **into the network**, through an ME Import Bus, an ME Interface, an ME IO Port, a fluid interface or bus: while
+   a job waits for the outputs of a processing pattern, **every item or fluid of those kinds that a machine side brings
+   into the network is taken by the job first** (up to what its runs still owe), as in AE2. Outputs that a storage bus
+   merely sees appearing in a chest do not count (they are not inserted). **What you store by hand never counts**
+   (issue #879), in any quality: the terminal and the wireless terminal, the inventory side of the ME windows, shift and
+   control clicks, the conversion monitor, what the pattern terminal hands back and the wireless terminal's trash slots
+   store your items as they are, and the job goes on waiting for its machines.
 
 A run is done when the outputs the job wants of it are back: the item it was planned for (and what a later step
 needs of it), not every row of the pattern (issue #171). Another output, such as a byproduct listed in the pattern,
@@ -2880,7 +2883,8 @@ A crafting lease counts the crafts the machine made (`products_finished`); a pro
 whose inputs the machine used (`given` minus what is taken back), and the step counts the runs whose **outputs**
 are back (`step.received`): from the machine's output when the lease ends, or as **arrivals**: the network module
 offers every insert of its public functions (`insert`, `insert_stack`, `insert_partial`, `insert_fluid`) to
-`N.on_arrival` first, and a running job with processing steps that still owe that key takes it into its pool (index
+`N.on_arrival` first (never a player's: the terminal and the windows store through `N.insert_stack_by_hand` and the other
+`*_by_hand` functions, `N.by_hand`, which set `N.no_arrival`; issue #879), and a running job with processing steps that still owe that key takes it into its pool (index
 `storage.fork_ae2.await`: network -> key -> job ids, rebuilt when processing work is handed out, a job ends or the
 graph changes; `can_insert` counts what jobs wait for as room). The jobs' own stores (pools, a machine emptied for a
 switch) set `N.no_arrival`. A job whose processing steps wait only for outputs shows `wait = "outputs"`.

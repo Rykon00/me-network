@@ -86,7 +86,7 @@ end
 function M.store_shift(entity, stack)
 	local net = N.network_of(entity)
 	if not net then return "no-network" end
-	local n, why = N.insert_stack(net, stack)
+	local n, why = N.insert_stack_by_hand(net, stack)
 	if not n then return why end
 	return nil
 end
@@ -100,7 +100,7 @@ function M.store_all(entity, stack, inv)
 	for i = 1, #inv do
 		local s = inv[i]
 		if s.valid_for_read and s.name == name and s.quality.name == q then
-			local n, w = N.insert_stack(net, s)
+			local n, w = N.insert_stack_by_hand(net, s)
 			if n then stored = stored + n
 			else
 				why = why or w
