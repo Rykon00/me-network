@@ -3496,7 +3496,10 @@ remote.add_interface("gregtorio-me-gui", {
 			if row.tags and row.tags.job then
 				local c = row.children
 				out[#out + 1] = { id = row.tags.job, status = c[4].caption, value = c[3].value, cancel = c[5].visible ~= false,
-					cancel_id = c[5].tags.id, marked = rawget(row, "devcheck_mark") == true }
+					cancel_id = c[5].tags.id, marked = rawget(row, "devcheck_mark") == true,
+					--- (issue #887: the name and the status are one line, the full text their tooltip)
+					one_line = c[2].style.single_line == true and c[4].style.single_line == true,
+					status_tip = c[4].tooltip, name_tip = c[2].tooltip ~= nil }
 				if mark then rawset(row, "devcheck_mark", true) end
 			end
 		end

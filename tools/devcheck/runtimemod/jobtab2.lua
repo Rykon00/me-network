@@ -191,6 +191,10 @@ return function(H)
 			end
 			expect(found and found.cancel and found.cancel_id == st.f and (found.value or 0) > 0,
 				"no Crafting CPU window shows F with progress and Cancel: " .. line(found))
+			--- issue #887: one line per row (a wrapped status or name made rows three or four lines high), the full text
+			--- in the tooltip
+			expect(found and found.one_line and found.name_tip and found.status_tip == found.status,
+				"F's row is not one line with the full status as its tooltip: " .. line(found))
 			--- F fails: its machine is taken away
 			sc.m.destroy{ raise_destroy = true }
 			st.phase, st.at = "failed", tick

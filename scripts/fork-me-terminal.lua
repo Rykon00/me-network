@@ -1198,25 +1198,34 @@ function M.job_row_update(row, j)
 	end
 	bar.value = j.total > 0 and math.min(1, j.done / j.total) or 0
 	bar.tooltip = { "fork-me-gui.progress", j.done, j.total }
-	status.caption = status_text(j)
+	local text = status_text(j)
+	status.caption = text
+	status.tooltip = text                               -- (issue #887: the full status, the row cuts it with "…")
 	cancel.visible = j.active == true
+end
+
+--- one line of a job's row, `width` wide: a longer text is cut with "…" (issue #887: a wrapped status or item name made a
+--- row three or four lines high, so the list showed 4-5 jobs); the full text is the tooltip
+local function row_label(row, caption, width)
+	local l = row.add{ type = "label", caption = caption, tooltip = caption }
+	l.style.single_line = true
+	l.style.width = width
+	return l
 end
 
 --- A job's row (terminal jobs tab, CPU window): a horizontal flow of icon, amount and name, progress, status and Cancel,
 --- tags.job its id, at `index` among the parent's children (nil: last). Issue #878: the columns have fixed widths, since
---- a row is a flow of its own (rows are put in and taken out one by one).
+--- a row is a flow of its own (rows are put in and taken out one by one). Issue #887: one line high.
 function M.job_row(parent, j, index)
 	local row = parent.add{ type = "flow", direction = "horizontal", index = index, tags = { job = j.id } }
 	row.style.vertical_align = "center"
 	row.style.horizontal_spacing = 6
 	local d = autocraft.describe(j.item)
 	G.slot(row, j.item, j.amount)
-	local name = G.label(row, { "", G.fmt(j.amount), " ", d and d.localised_name or j.item }, 140)
-	name.style.minimal_width = 140
+	row_label(row, { "", G.fmt(j.amount), " ", d and d.localised_name or j.item }, 140)
 	local bar = row.add{ type = "progressbar", value = 0 }
 	bar.style.width = 90
-	local status = G.label(row, "", 160)
-	status.style.minimal_width = 160
+	local status = row_label(row, "", 160)
 	row.add{ type = "button", caption = { "fork-me-craft.cancel" }, style = "red_button", tags = G.act("job_cancel", { id = j.id }) }
 	M.job_row_update(row, j)
 	return row
