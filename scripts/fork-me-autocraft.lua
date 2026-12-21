@@ -4181,7 +4181,8 @@ function M.cancel(id)
 	return true
 end
 
---- Jobs of the network (newest first) as plain data for the GUI and tests; `item` is the resource key
+--- Jobs of the network (oldest first, issue #878: a job keeps its place in the list while newer ones are added below it)
+--- as plain data for the GUI and tests; `item` is the resource key
 function M.jobs(net)
 	local s = state()
 	local out = {}
@@ -4203,7 +4204,7 @@ function M.jobs(net)
 	end
 	for _, id in pairs(s.active) do add(id) end
 	for _, id in pairs(s.finished) do add(id) end
-	table.sort(out, function(a, b) return a.id > b.id end)
+	table.sort(out, function(a, b) return a.id < b.id end)
 	return out
 end
 

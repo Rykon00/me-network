@@ -293,7 +293,15 @@ tabs (the Patterns tab is the **ME Pattern Terminal** since issue #130, below):
 * **Crafting:** every item and fluid a pattern can make, in the same grid (the picked one in yellow). Pick one,
   enter the amount: the plan preview lists the crafts and steps, and as slot buttons what is **missing** (red) and
   what is taken from storage. **Craft** starts the job (see **Autocrafting** below).
-* **Jobs:** the crafting jobs of the network with amount, progress bar, status and **Cancel**.
+* **Jobs:** the crafting jobs of the network with amount, progress bar, status and **Cancel**. Issue #878: oldest first; a
+  new job is added at the bottom and a job keeps its place until it is gone, and the rows are updated where they are (the
+  list does not scroll back, the Cancel button under the mouse stays its job's). Three groups with a heading and their
+  number: **Needs attention** (failed, done with less than asked for, waiting for ingredients, without power or network,
+  and a player's job waiting for a free CPU), **Player requests** (started in a terminal) and **Automation** (Level
+  Maintainers, Crafting Cards, Circuit Interfaces; an automation job waiting for a CPU stays here, as that is its rule).
+  The Automation group folds with its Show/Hide button and starts folded above 10 jobs. **Show automation jobs** and
+  **Show finished jobs** (done or cancelled; a failed job and one done short stay under Needs attention) hide those jobs.
+  The two switches and the group's fold are yours, in every terminal.
 * **Cells:** the drives of the network, highest priority first, with their cells (number: fill in percent;
   yellow: partitioned). Click a drive for its window, a cell for its cell window; both have a **Back** button
   to the terminal and need only the terminal in reach.

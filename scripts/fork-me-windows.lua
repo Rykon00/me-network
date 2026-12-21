@@ -1642,7 +1642,7 @@ local function open_crafting_cpu(player, entity)
 	bar.style.horizontally_stretchable = true
 	content.add{ type = "flow", name = "fork_me_ccpu_parts", direction = "horizontal" }
 	G.heading(content, { "fork-me-gui.ccpu-job" })
-	content.add{ type = "table", name = "fork_me_ccpu_job", column_count = 5 }
+	content.add{ type = "flow", name = "fork_me_ccpu_job", direction = "vertical" }   -- (issue #878: a row per job, terminal.job_row)
 	M.refresh_crafting_cpu(player, G.window_of(player))
 end
 
@@ -3436,6 +3436,41 @@ remote.add_interface("gregtorio-me-gui", {
 		if not el then return false end
 		el.selected_index = index
 		return G.run_action({ name = defines.events.on_gui_selection_state_changed, element = el }, sp, el)
+	end,
+	--- Issue #878 (tests): the checkbox named `element` of the stand-in's open window set to `state`, through its action's
+	--- handler; false when there is no such checkbox
+	stand_in_check = function(name, element, state)
+		local sp = stand_ins[name]
+		local frame = G.window_of(sp)
+		local el = frame and G.find(frame, element)
+		if not (el and el.type == "checkbox") then return false end
+		el.state = state
+		return G.run_action({ name = defines.events.on_gui_checked_state_changed, element = el }, sp, el)
+	end,
+	--- Issue #878 (tests): the terminal's jobs tab in the stand-in's open window: { show_auto, show_done (the filters), groups =
+	--- { { name, visible, title, fold (the fold button's locale key), open, rows = { { id, status, value, cancel (shown),
+	--- cancel_id, marked } } } } }. `mark`: every row read is marked, so a later read tells the rows kept since from new ones.
+	stand_in_jobs = function(name, mark)
+		local frame = G.window_of(stand_ins[name])
+		local list = frame and G.find(frame, "fork_me_jobs")
+		if not list then return nil end
+		local f = G.find(frame, "fork_me_jobs_filters")
+		local out = { show_auto = f and f.fork_me_jobs_show_auto.state, show_done = f and f.fork_me_jobs_show_done.state, groups = {} }
+		for _, box in ipairs(list.children) do
+			local head = box.fork_me_jobs_head
+			local fold = head.fork_me_jobs_fold
+			local rows = box.fork_me_jobs_rows
+			local g = { name = box.name:sub(#"fork_me_jobs_" + 1), visible = box.visible ~= false, title = head.fork_me_jobs_title.caption,
+				fold = fold and type(fold.caption) == "table" and fold.caption[1] or nil, open = rows.visible ~= false, rows = {} }
+			for _, row in ipairs(rows.children) do
+				local c = row.children
+				g.rows[#g.rows + 1] = { id = row.tags.job, status = c[4].caption, value = c[3].value, cancel = c[5].visible ~= false,
+					cancel_id = c[5].tags.id, marked = rawget(row, "devcheck_mark") == true }
+				if mark then rawset(row, "devcheck_mark", true) end
+			end
+			out.groups[#out.groups + 1] = g
+		end
+		return out
 	end,
 	stand_in_cursor_choice = function(name, spec) return M.cursor_choice(stand_ins[name], spec) end,
 	--- Issue #754 (tests): what G.slot (or, `config`, G.key_button) makes for `key` with `tags`: its hover flag and tags; the

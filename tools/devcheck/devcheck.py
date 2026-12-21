@@ -1360,6 +1360,7 @@ RUNTIME_TESTS = (
     ("FLUIDOUT", "A job on a machine with a full fluid output (issue #827)"),
     ("OUTBOX", "No bus fills a machine's fluid output box (issue #880)"),
     ("BYHAND", "Items stored by hand are no pattern outputs (issue #879)"),
+    ("JOBTAB", "ME Terminal jobs tab with many jobs (issue #878)"),
     ("ASMNET", "ME Molecular Assembler carries the network (issue #560)"),
     ("CELLLIGHT", "Cell light with all types used (issue #468)"),
     ("MAINTROWS", "ME level maintainer rows (issue #351)"),

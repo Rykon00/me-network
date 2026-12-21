@@ -1350,6 +1350,10 @@ outbox880 = require("outbox")({ me_place = me_place, power = power, me_report = 
 byhand879 = require("byhand")({ me_place = me_place, power = power, me_report = me_report,
 	me_drive = function(...) return me_drive(...) end, me_connect = function(...) return me_connect(...) end,
 	place_cpu = function(...) return place_cpu(...) end, give_patterns = function(...) return give_patterns(...) end })
+--- me-network issue #878: the ME Terminal's jobs tab with many jobs (jobtab.lua)
+jobtab878 = require("jobtab")({ me_place = me_place, power = power, me_report = me_report,
+	me_drive = function(...) return me_drive(...) end, me_connect = function(...) return me_connect(...) end,
+	place_cpu = function(...) return place_cpu(...) end, give_patterns = function(...) return give_patterns(...) end })
 --- me-network issue #556: the ME Controller's buffer follows a draw above 6 MW (bigpower.lua)
 bigpower556 = require("bigpower")({ me_place = me_place, power = power, me_report = me_report,
 	me_drive = function(...) return me_drive(...) end, me_connect = function(...) return me_connect(...) end })
@@ -1528,6 +1532,7 @@ local function tests_running()
 	fluidout827.running(check)
 	outbox880.running(check)
 	byhand879.running(check)
+	jobtab878.running(check)
 	asmnet560.running(check)
 	singfluid562.running(check)
 	wgroup559.running(check)
@@ -2582,6 +2587,7 @@ script.on_nth_tick(10, function()
 	fluidout827.tick()
 	outbox880.tick()
 	byhand879.tick()
+	jobtab878.tick()
 	asmnet560.tick()
 	singfluid562.tick()
 	wgroup559.tick()
@@ -5641,6 +5647,7 @@ script.on_init(function()
 	for _, f in pairs(fluidout827.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(outbox880.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(byhand879.setup(s)) do fails[#fails + 1] = f end
+	for _, f in pairs(jobtab878.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(asmnet560.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(singfluid562.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(wgroup559.setup(s)) do fails[#fails + 1] = f end
