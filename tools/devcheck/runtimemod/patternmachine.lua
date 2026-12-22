@@ -1,6 +1,7 @@
 --- Runtime test of me-network issue #850: the machine (family) in the tooltip of an encoded pattern.
 --- * The machine groups of a recipe (remote pattern_machines): without Gregtorio the iron gear wheel names the assembling
----   machine 1 for the assembling machines (one group, the slowest) and no assembling machine 2 or 3; the recipe of the test
+---   machine 1 for the assembling machines (one group, the slowest; with AAI Industry, which Space Exploration needs, its burner
+---   assembling machine, slower and of the same group) and no assembling machine 2 or 3; the recipe of the test
 ---   family (data.lua) has two groups: "Devcheck family" (two machines, registered with ME_NETWORK.set_machine_family; its icon
 ---   the slower one, the "steam" variant) and the third machine, which stays apart. The name that is no machine was dropped
 ---   from the mod-data by data-final-fixes.lua. A family registered by recipe categories (Gregtorio's form) is one group with
@@ -53,10 +54,22 @@ return function(H)
 		--- the machine groups
 		if not gregtorio then
 			local gear = remote.call(AC, "pattern_machines", "iron-gear-wheel")
-			local names = {}
-			for _, m in ipairs(gear) do names[m.entity] = true end
-			expect(names["assembling-machine-1"] and not names["assembling-machine-2"] and not names["assembling-machine-3"],
-				"iron gear wheel: machines " .. serpent.line(gear))
+			--- one machine stands for the group of the assembling machines: its slowest, whatever a mod adds to the group
+			local first = prototypes.entity["assembling-machine-1"]
+			local slowest = first.get_crafting_speed()
+			for _, proto in pairs(prototypes.get_entity_filtered{ { filter = "type", type = "assembling-machine" } }) do
+				if not proto.hidden and proto.fast_replaceable_group == first.fast_replaceable_group
+					and proto.crafting_categories["crafting"] then
+					slowest = math.min(slowest, proto.get_crafting_speed())
+				end
+			end
+			local named = {}
+			for _, m in ipairs(gear) do
+				local proto = prototypes.entity[m.entity]
+				if proto.fast_replaceable_group == first.fast_replaceable_group then named[#named + 1] = proto end
+			end
+			expect(#named == 1 and named[1].get_crafting_speed() == slowest,
+				"iron gear wheel: not one assembling machine, the slowest (speed " .. slowest .. "): machines " .. serpent.line(gear))
 		end
 		local fam = remote.call(AC, "pattern_machines", "zz-devcheck-family-recipe")
 		expect(#fam == 2, "family recipe: " .. #fam .. " groups, not 2: " .. serpent.line(fam))

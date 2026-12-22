@@ -486,6 +486,30 @@ data:extend({ {
 } })
 data.raw.item["me-chest"].place_result = CHEST
 
+--- Issue #890: the container through which construction robots bring storage cells to an ME Drive or ME Chest and fetch them
+--- (scripts/fork-me-cell-requests.lua): on the block's tile while a request is open, the target of an item request proxy.
+--- Nothing else reaches it: not selectable, in no blueprint, closed to inserters and loaders. 20 stacks: every slot of a
+--- drive asked for and a cell of every slot waiting at the same time.
+local HANDOVER_FLAGS = { "no-automated-item-insertion", "no-automated-item-removal", "not-flammable" }
+for _, flag in ipairs(HIDDEN_FLAGS) do HANDOVER_FLAGS[#HANDOVER_FLAGS + 1] = flag end
+data:extend({ {
+	type = "container",
+	name = "me-cell-handover",
+	icon = HD_ICON .. "me-drive.png",
+	icon_size = 64,
+	flags = HANDOVER_FLAGS,
+	hidden = true,
+	hidden_in_factoriopedia = true,
+	selectable_in_game = false,
+	max_health = 300,
+	collision_box = { { -0.35, -0.35 }, { 0.35, 0.35 } },
+	collision_mask = { layers = {} },
+	inventory_size = 20,
+	inventory_type = "normal",
+	picture = { filename = "__core__/graphics/empty.png", priority = "extra-high", width = 1, height = 1 },
+	localised_name = { "entity-name.me-cell-handover" },
+} })
+
 
 
 --------------------------------------------------------------------------------

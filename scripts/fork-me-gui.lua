@@ -522,7 +522,8 @@ end
 
 --- the left pane: "Character" (`hint`: what shift + click does there, as its tooltip and a line below), a scroll pane,
 --- the inventory element bound to the player's inventory (issue #542: the game draws and updates its slots)
-local function build_pane(parent, hint, player)
+--- (`robots`, issue #891: robots bring and fetch the block's storage cells, which the line for a player without an inventory says)
+local function build_pane(parent, hint, player, robots)
 	local box = parent.add{ type = "frame", name = "fork_me_pane", style = "inside_shallow_frame_with_padding", direction = "vertical" }
 	local hub = M.platform_hub(player) ~= nil          -- (issue #749: on a space platform the pane is the hub's inventory)
 	box.add{ type = "label", name = "fork_me_pane_title", caption = { hub and "fork-me-gui.platform-hub" or "fork-me-gui.character" },
@@ -531,7 +532,8 @@ local function build_pane(parent, hint, player)
 	local remote = M.in_remote_view(player)
 	local inv = M.player_inventory(player)
 	if remote then                                     -- issues #176, #177: what remote view does
-		M.label(box, { hub and "fork-me-gui.hub-help" or inv and "fork-me-gui.remote-help" or "fork-me-gui.remote-no-inventory" },
+		M.label(box, { hub and "fork-me-gui.hub-help" or inv and "fork-me-gui.remote-help"
+			or robots and "fork-me-gui.remote-no-inventory-cells" or "fork-me-gui.remote-no-inventory" },
 			PANE_COLUMNS * 40, nil, "fork_me_remote_help")
 	end
 	if not inv then return end                         -- (no element: there is nothing to show)
@@ -595,7 +597,9 @@ function M.open_window(player, name, caption, tags, pane)
 	if pane ~= false then
 		local hint = windows[name] and windows[name].hint
 		if type(hint) == "function" then hint = hint(M.entity_by_unit(t.unit)) end   -- (issue #835: the block's own line)
-		build_pane(body, hint, player)
+		local robots = windows[name] and windows[name].robots
+		if type(robots) == "function" then robots = robots(M.entity_by_unit(t.unit)) end
+		build_pane(body, hint, player, robots)
 	end
 	local inner = body.add{ type = "frame", style = "inside_shallow_frame_with_padding", direction = "vertical" }
 	inner.style.vertically_stretchable = true
@@ -1039,7 +1043,8 @@ function M.on(act, fn) actions[act] = fn end
 --- returns the reason when the block takes none of it) and click = function(entity, slot, cursor, inventory, shift)
 --- (a click on the block's slot; returns the reason of a refusal, nothing moves then); optional hint (a line under
 --- the pane's caption; issue #835: or function(entity) returning it, for a window two kinds of block open), control = function(entity,
---- stack, inventory) (control + click: every stack of that item) and message = function(reason) (the refusal's text)
+--- stack, inventory) (control + click: every stack of that item) and message = function(reason) (the refusal's text);
+--- robots = true or function(entity): construction robots bring and fetch the block's storage cells (issue #890)
 function M.window(name, def)
 	windows[name] = def
 	for _, entity_name in pairs(def.entities or {}) do openers[entity_name] = def.open end
@@ -1104,8 +1109,8 @@ function M.platform_hub(player)
 	return hub and hub.valid and hub.get_inventory(defines.inventory.hub_main) or nil
 end
 
---- The player's own inventory: their main inventory, else (remote view) their character's, else nil (no character: editor,
---- spectator). Issue #176.
+--- The player's own inventory: their main inventory, else (remote view) their character's, else nil (no character:
+--- remote view without one, spectator; the map editor has an inventory of its own). Issue #176.
 function M.own_inventory(player)
 	if not (player and player.valid) then return nil end
 	local inv = player.get_main_inventory()

@@ -40,6 +40,8 @@ local fork_refill = require("scripts.fork-me-wireless-refill")
 fork_wl.refill = fork_refill
 --- a crafting machine's recipe pasted onto an ME Interface, import, export or storage bus (issue #12)
 local fork_paste = require("scripts.fork-me-recipe-paste")
+--- issue #890: storage cells brought to and fetched from the ME Drive and the ME Chest by construction robots
+local fork_cellreq = require("scripts.fork-me-cell-requests")
 --- the ME Cell Workbench: a cell's partition and upgrade cards (issue #17)
 local fork_bench = require("scripts.fork-me-workbench")
 --- the one-time hand-over of the state of a Gregtorio Continued save
@@ -144,6 +146,7 @@ end)
 --- providers, level maintainers and circuit interfaces are copied; an interface takes its cloned side tanks)
 script.on_event(defines.events.on_entity_cloned, function(event)
 	move.on_cloned(event.source, event.destination)          -- (a move when a script destroys the source in this tick)
+	if fork_cellreq.on_cloned(event.source, event.destination) then return end   -- (issue #890: a hidden container's clone goes)
 	fork_ae2.on_machine_cloned(event.source, event.destination)   -- (issue #704: a pattern machine a job works with)
 	fork_net.on_built(event.destination)
 	fork_net.on_cloned(event.source, event.destination)
@@ -273,6 +276,7 @@ local function on_mined(event)
 	fork_p2p.on_removed(event.entity, event.buffer)          -- (issue #633: its chest's items into the buffer)
 	fork_circuit.on_removed(event.entity)                    -- (issue #660: out of its queue at once)
 	fork_conn.on_removed(event.entity)
+	fork_cellreq.on_removed(event.entity, event.buffer)      -- (issue #890: cells that wait for a robot)
 	fork_net.on_removed(event.entity, event.buffer)
 end
 for _, name in pairs({ "on_player_mined_entity", "on_robot_mined_entity", "on_space_platform_mined_entity" }) do
@@ -293,6 +297,7 @@ local function on_destroyed(event)
 	fork_p2p.on_removed(event.entity)
 	fork_circuit.on_removed(event.entity)
 	fork_conn.on_removed(event.entity)
+	fork_cellreq.on_removed(event.entity, nil)               -- (issue #890)
 	fork_net.on_removed(event.entity, nil)
 end
 script.on_event(defines.events.on_entity_died, on_destroyed, REMOVED_FILTER)
@@ -316,6 +321,7 @@ script.on_event(defines.events.on_marked_for_deconstruction, function(event)
 	if not (entity and entity.valid and fork_net.kind_of(entity.name)) then return end
 	undo.on_removed(entity, event.player_index)               -- (issue #796: the undo record is made at the mark)
 	cabledrag.on_marked(entity, event.player_index)           -- (issue #831: a cable under a super-forced blueprint)
+	fork_cellreq.on_marked(entity)                            -- (issue #890: its requests are cancelled)
 	fork_io.on_marked(entity)                                 -- (an ME Interface's side fluid into the network first)
 	fork_net.set_marked(entity, true)
 end, REMOVED_FILTER)
@@ -331,12 +337,14 @@ script.on_event(defines.events.on_cancelled_upgrade, function(event) fork_lc.on_
 script.on_event(defines.events.on_post_entity_died, function(event) fork_lc.on_post_entity_died(event) end)
 script.on_event(defines.events.on_object_destroyed, function(event)
 	fork_lc.on_object_destroyed(event)
+	fork_cellreq.on_object_destroyed(event)                   -- (issue #890: a request of storage cells is done or gone)
 	cableshape.on_object_destroyed(event)                     -- (issue #670: an ME ghost gone, its cable ghost neighbours follow)
 end)
 --- a block a script destroys in the tick it was cloned was moved (scripts/fork-me-move.lua): what it holds goes to its clone
 --- first (the modules that hold items, the graph's cells last), then it leaves like any destroyed block, with nothing to spill
 move.hooks = { fork_ae2.on_moved, fork_circuit.on_moved, fork_io.on_moved, fork_sbus.on_moved, fork_wl.on_moved, fork_ioport.on_moved,
-	fork_lif.on_moved, fork_bench.on_moved, fork_pt.on_moved, fork_vc.on_moved, fork_p2p.on_moved, fork_net.on_moved }
+	fork_lif.on_moved, fork_bench.on_moved, fork_pt.on_moved, fork_vc.on_moved, fork_p2p.on_moved, fork_cellreq.on_moved,
+	fork_net.on_moved }
 move.destroyed = on_destroyed
 script.on_event(defines.events.script_raised_destroy, function(event)
 	local entity = event.entity
@@ -497,6 +505,7 @@ script.on_configuration_changed(function(data)
 	fork_toggle.on_configuration_changed()
 	fork_emitter.on_configuration_changed()
 	fork_ioport.on_configuration_changed()
+	fork_cellreq.on_configuration_changed()                   -- (issue #890)
 	fork_lif.on_configuration_changed()
 	fork_lc.on_configuration_changed()
 	fork_qbridge.on_configuration_changed()

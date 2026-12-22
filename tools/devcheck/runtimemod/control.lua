@@ -1357,6 +1357,9 @@ byhand879 = require("byhand")({ me_place = me_place, power = power, me_report = 
 jobtab878 = require("jobtab")({ me_place = me_place, power = power, me_report = me_report,
 	me_drive = function(...) return me_drive(...) end, me_connect = function(...) return me_connect(...) end,
 	place_cpu = function(...) return place_cpu(...) end, give_patterns = function(...) return give_patterns(...) end })
+--- me-network issue #890: storage cells brought and fetched by construction robots (cellrobots.lua)
+cellrobots890 = require("cellrobots")({ me_place = me_place, power = power, me_report = me_report,
+	me_connect = function(...) return me_connect(...) end })
 --- me-network Task-Ingame #885: the jobs tab's progress, switches across windows, CPU window and a failed job (jobtab2.lua)
 jobtab885 = require("jobtab2")({ me_place = me_place, power = power, me_report = me_report,
 	me_drive = function(...) return me_drive(...) end, me_connect = function(...) return me_connect(...) end,
@@ -1542,6 +1545,7 @@ local function tests_running()
 	byhand879.running(check)
 	jobtab878.running(check)
 	jobtab885.running(check)
+	cellrobots890.running(check)
 	asmnet560.running(check)
 	singfluid562.running(check)
 	wgroup559.running(check)
@@ -2599,6 +2603,7 @@ script.on_nth_tick(10, function()
 	byhand879.tick()
 	jobtab878.tick()
 	jobtab885.tick()
+	cellrobots890.tick()
 	asmnet560.tick()
 	singfluid562.tick()
 	wgroup559.tick()
@@ -5661,6 +5666,7 @@ script.on_init(function()
 	for _, f in pairs(byhand879.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(jobtab878.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(jobtab885.setup(s)) do fails[#fails + 1] = f end
+	for _, f in pairs(cellrobots890.setup()) do fails[#fails + 1] = f end
 	for _, f in pairs(asmnet560.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(singfluid562.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(wgroup559.setup(s)) do fails[#fails + 1] = f end

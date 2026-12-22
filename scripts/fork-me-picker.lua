@@ -30,6 +30,8 @@ M.NAME = "fork_me_picker"
 local COLUMNS = 10
 local MAX_SHOWN = 1500
 local confirms = {}
+--- issue #890: what a picker with `kinds.only = name` lists of the allowed kinds: name -> function(kind, name) -> boolean
+M.only = {}
 
 --- `fn(player, data, choice)` is called when a picker opened with `spec.callback == name` is confirmed
 function M.on_confirm(name, fn) confirms[name] = fn end
@@ -179,14 +181,21 @@ local function normal(text)
 	return ((text or ""):lower():gsub("%s+", "-"))
 end
 
---- the groups that have an entry of an allowed kind (`kinds` = { item = bool, fluid = bool })
+--- is the entry `e` one of the allowed kinds (`kinds` = { item = bool, fluid = bool, only = a name of M.only or nil })?
+local function allowed(kinds, e)
+	if not kinds[e.kind] then return false end
+	local only = kinds.only and M.only[kinds.only]
+	return not only or only(e.kind, e.name)
+end
+
+--- the groups that have an entry of an allowed kind
 local function groups_for(kinds)
 	local out = {}
 	for _, g in ipairs(catalog_of()) do
 		local has = false
 		for _, s in ipairs(g.subs) do
 			for _, e in ipairs(s.list) do
-				if kinds[e.kind] then has = true break end
+				if allowed(kinds, e) then has = true break end
 			end
 			if has then break end
 		end
@@ -206,7 +215,7 @@ function M.entries(kinds, filter, group, index)
 		if group == nil or g.name == group then
 			for _, s in ipairs(g.subs) do
 				for _, e in ipairs(s.list) do
-					if kinds[e.kind] and Names.matches(names, e.kind, e.name, dashed, lower) then
+					if allowed(kinds, e) and Names.matches(names, e.kind, e.name, dashed, lower) then
 						out[#out + 1] = { kind = e.kind, name = e.name, group = g.name }
 					end
 				end
@@ -330,7 +339,7 @@ local function fill(frame)
 			for _, s in ipairs(g.subs) do
 				local tbl
 				for _, e in ipairs(s.list) do
-					if t.kinds[e.kind] and Names.matches(names, e.kind, e.name, filter, lower) then
+					if allowed(t.kinds, e) and Names.matches(names, e.kind, e.name, filter, lower) then
 						if shown >= MAX_SHOWN then more = true break end
 						shown = shown + 1
 						tbl = tbl or body.add{ type = "table", column_count = COLUMNS, style = "filter_slot_table" }
@@ -384,13 +393,14 @@ Names.on_done[#Names.on_done + 1] = function(player)
 end
 
 --- Open the picker for `player`. `spec`: { callback = a name given to on_confirm, data = what the callback gets back (plain
---- data), kinds = { item = bool, fluid = bool } (what can be chosen), preset = { kind, name, quality } (what is chosen
+--- data), kinds = { item = bool, fluid = bool, only = a name of M.only: just what that lists } (what can be chosen), preset = { kind, name, quality } (what is chosen
 --- at first, optional), quality = false (the place takes no quality: no quality row, the choice has none), title = a
 --- LocalisedString }. Returns false when no kind is allowed.
 function M.open(player, spec)
 	M.close(player)
 	Names.ensure(player)                                          -- (issue #295: the names for the search)
-	local kinds = { item = spec.kinds.item and true or false, fluid = spec.kinds.fluid and true or false }
+	local kinds = { item = spec.kinds.item and true or false, fluid = spec.kinds.fluid and true or false,
+		only = spec.kinds.only }
 	if not (kinds.item or kinds.fluid) then return false end
 	local t = { callback = spec.callback, data = spec.data or {}, kinds = kinds, filter = "", quality = "normal",
 		plain = spec.quality == false }

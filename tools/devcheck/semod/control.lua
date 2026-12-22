@@ -55,6 +55,10 @@
 ---            Nauvis the assembler is switched off in the middle of it and the job waits (the same crafts done and the same
 ---            progress at the end of the stay, 1540 ticks later, nothing delivered); after the launch from the planet it
 ---            goes on, and the job ends with its products in the network.
+---   CELLREQ  issue #890: a drive of the ship with open requests to the construction robots, a filled cell to be fetched and a
+---            cell nobody has asked for, made just before the launch. After each move the request, its container and its
+---            request entity are there once on the ship and not where it stood, and the filled cell is there once with its
+---            contents (waiting, on a robot or in a chest).
 ---   ZONES    issue #713: what a surface is called. Nauvis Orbit and Nauvis by their zone names from Space Exploration's
 ---            remote interface, asked once per surface while the answer is kept (a second question in the same tick makes
 ---            no call); a surface that is no zone by its own name; the map marker of a message with the zone's name after
@@ -585,6 +589,16 @@ local function build(real)
 	t.req = at("requester-chest", 18.5, -3.5)
 	t.store = at("storage-chest", 18.5, -1.5)
 	t.prov = at("passive-provider-chest", 18.5, 0.5)
+	--- issue #890: a drive of its own, without a cable, whose requests to the robots fly along
+	if not real then
+		t.rdrive = at("me-drive", 20.5, 4.5)
+		if t.rdrive then
+			local inv = cell("me-1k-storage-cell")
+			remote.call(NET, "insert_cell", t.rdrive, inv[1], 1)
+			inv.destroy()
+			remote.call(NET, "store_in_drive", t.rdrive, "wood", 25)
+		end
+	end
 	local members = {}
 	for _, k in ipairs({ "ctrl", "drive", "provider", "iface", "port", "pterm", "ap", "maint", "sbus", "xbus", "tunnel_in",
 			"tunnel_out", "cpu", "cpu2", "bridge", "provider2", "lif", "lsbus", "sasm" }) do
@@ -833,9 +847,70 @@ end
 --------------------------------------------------------------------------------
 
 local KEYS = { "ctrl", "drive", "provider", "iface", "port", "bench", "pterm", "ap", "maint", "chest", "sbus", "xchest", "xbus",
-	"tunnel_in", "tunnel_out", "cpu", "cpu2", "bridge", "machine", "provider2", "robo", "lif", "lsbus", "req", "store", "prov", "sasm", "sprov", "scpu" }
+	"tunnel_in", "tunnel_out", "cpu", "cpu2", "bridge", "machine", "provider2", "robo", "lif", "lsbus", "req", "store", "prov", "sasm", "sprov", "scpu", "rdrive" }
 --- (the ship job's blocks: built by the se run at tick 150, never by the real launch)
-local OPTIONAL = { sprov = true, scpu = true }
+local OPTIONAL = { sprov = true, scpu = true, rdrive = true }
+
+--------------------------------------------------------------------------------
+--- CELLREQ (issue #890): a drive with open requests to the construction robots over both moves
+--------------------------------------------------------------------------------
+
+local REQ = "me-network-cell-requests"
+local HANDOVER, PROXY = "me-cell-handover", "item-request-proxy"
+
+--- what the request drive's cell holds: its name and tags, wherever it lies on the surface (chests, robots, the roboport, the
+--- ground, the container of the requests): one line per such cell
+local function wooden_cells(surface)
+	local out = {}
+	local function look(inv)
+		for i = 1, inv and #inv or 0 do
+			local st = inv[i]
+			if st.valid_for_read and st.name == "me-1k-storage-cell" then out[#out + 1] = serpent.line(st.tags, { sortkeys = true }) end
+		end
+	end
+	for _, e in pairs(surface.find_entities_filtered{ type = { "container", "logistic-container" } }) do look(e.get_inventory(defines.inventory.chest)) end
+	for _, e in pairs(surface.find_entities_filtered{ type = "construction-robot" }) do look(e.get_inventory(defines.inventory.robot_cargo)) end
+	for _, e in pairs(surface.find_entities_filtered{ type = "item-entity" }) do
+		if e.stack.name == "me-1k-storage-cell" then out[#out + 1] = "ground " .. serpent.line(e.stack.tags, { sortkeys = true }) end
+	end
+	return out
+end
+
+--- just before the launch: the drive's cell (25 wood) is to be fetched, a cell nobody has is asked for into slot 5
+local function requests_start()
+	local t = storage.t
+	local d = t.rdrive
+	local r = { problems = {} }
+	storage.cellreq = r
+	if not (d and d.valid) then r.problems[1] = "the drive for the requests was not built" return end
+	local why, why2 = remote.call(REQ, "remove", d, 1), remote.call(REQ, "request", d, 5, "me-256k-storage-cell", "normal")
+	if why or why2 then r.problems[#r.problems + 1] = "refused: " .. tostring(why) .. ", " .. tostring(why2) end
+	local cells = wooden_cells(d.surface)
+	r.cell = cells[1]
+	if #cells ~= 1 or not r.cell:find("wood", 1, true) then r.problems[#r.problems + 1] = "the waiting cell: " .. serpent.line(cells) end
+end
+
+--- after a move from `from` (nil: no move just now): the request came along, the cell is there once as it was, one container
+--- and one request entity on the ship and none where it stood
+local function requests_check(where, from)
+	local t, r = storage.t, storage.cellreq
+	local p = r.problems
+	local d = t.rdrive
+	if not (d and d.valid) then p[#p + 1] = where .. ": the drive did not arrive" return end
+	local asked = 0
+	for _, a in ipairs(remote.call(REQ, "list", d)) do
+		if a.kind == "in" and a.slot == 5 and a.name == "me-256k-storage-cell" then asked = asked + 1 end
+	end
+	if asked ~= 1 then p[#p + 1] = where .. ": the cell asked for: " .. asked .. " requests, not 1" end
+	local cells = wooden_cells(d.surface)
+	if #cells ~= 1 or cells[1] ~= r.cell then p[#p + 1] = where .. ": the fetched cell: " .. serpent.line(cells) .. ", not " .. tostring(r.cell) end
+	if next(remote.call(NET, "drive", d)) then p[#p + 1] = where .. ": the drive holds a cell" end
+	for _, name in ipairs({ HANDOVER, PROXY }) do
+		local n = d.surface.count_entities_filtered{ name = name, position = d.position, radius = 0.6 }
+		if n ~= 1 then p[#p + 1] = where .. ": " .. n .. " " .. name .. " on the drive, not 1" end
+	end
+	if from and from.count_entities_filtered{ name = HANDOVER } > 0 then p[#p + 1] = where .. ": a container is left where the ship stood" end
+end
 
 --------------------------------------------------------------------------------
 --- issue #707: the logistic network on the ship
@@ -1238,8 +1313,10 @@ STEPS[200] = function()
 	local from = t.ctrl.surface
 	local flight = game.create_surface(FLIGHT, { width = 128, height = 128 })
 	local old_ctrl = t.ctrl.unit_number
+	requests_start()                                         -- (issue #890)
 	local spilled = fly(from, flight, SHIP.x1, SHIP.y1, SHIP.x2, SHIP.y2, 0, 0)
 	moved_ok(problems, spilled, from)
+	requests_check("after the launch", from)
 	if t.ctrl and t.ctrl.valid then
 		for _, p in ipairs(compare(storage.before, snapshot(), { status = true })) do problems[#problems + 1] = p end
 		if remote.call(MOVE, "resolve", old_ctrl) ~= t.ctrl.unit_number then problems[#problems + 1] = "the controller's old unit number does not lead to the new one" end
@@ -1261,8 +1338,10 @@ STEPS[330] = function()
 	report("TRAVEL", problems, "the network works on the ship's surface, bridged to Nauvis; the crafting job runs on")
 	problems = {}
 	local from = t.ctrl.surface
+	requests_check("in flight")                              -- (issue #890)
 	local spilled = fly(from, game.surfaces.nauvis, SHIP.x1, SHIP.y1, SHIP.x2, SHIP.y2, LAND.dx, LAND.dy)
 	moved_ok(problems, spilled, from)
+	requests_check("after the landing", from)
 	if t.ctrl and t.ctrl.valid then
 		for _, p in ipairs(compare(storage.before, snapshot(), { status = true })) do problems[#problems + 1] = p end
 	end
@@ -1283,6 +1362,8 @@ STEPS[460] = function()
 	ship_job_check("landed")
 	logistics(problems)
 	report("LANDED", problems, "the network works on Nauvis as before the launch; the crafting job runs on")
+	requests_check("landed")
+	report("CELLREQ", storage.cellreq.problems, "a drive's request for a cell and the cell the robots fetch flew along over both moves")
 	--- COPY: a clone whose source stays
 	problems = {}
 	local n = game.surfaces.nauvis
