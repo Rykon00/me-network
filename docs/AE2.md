@@ -138,6 +138,28 @@ and taken out, in the ME Cell Workbench, in the ME IO Port, in a mined drive; un
   cell keeps its items: its tooltip lists them ("1234 items of 5 types: ..."). Put it into any drive of any
   network and the items are there again. **Right click** a cell in the drive window: its cell window
   (contents, bytes, types, partition).
+* **Cells by robots** (issue #890): construction robots bring cells to an ME Drive or an ME Chest and fetch them, as they do
+  with modules. It works without an inventory, so also when you play without a character.
+  * **Ask for a cell:** click an empty slot with a **ghost** of a cell in the cursor, or **control + click** the empty slot
+    and choose one of the storage cells (with its quality) in the picker. A robot takes such a cell out of the logistic
+    network and it goes into that slot, with the partition a blueprint
+    kept for the slot, as by hand. When the slot was filled
+    meanwhile, the cell goes into the next free slot; when there is none, the robots take it away again.
+  * **Have a cell fetched:** **control + click** a filled slot. The cell leaves the slot at once and with it its contents
+    leave the network (so nothing is counted twice); it waits for a robot, which takes it with its contents to a storage
+    chest.
+  * **Without an inventory** (remote view without a character) a plain click does the same: on an empty slot it opens the
+    picker, on a filled one it has the cell fetched.
+  * An asked slot and a slot whose cell waits are **red** with the words "Requested" and "Waiting for pickup"; **click it to
+    cancel**. The cell a robot already carries goes back to the storage, a waiting cell goes back into its slot (or another
+    free one; without one it goes on waiting). A waiting cell whose slot holds another cell by now is listed below the slots.
+  * Which of several cells of the same kind and quality comes, empty or filled, is the **game's choice**: a request names an
+    item and a quality only (measured: the last one in the chest).
+  * Without a logistic network whose construction area covers the block the requests stay open, and the window says so. On a
+    space platform there are no robots (the hub's inventory is the way there); the window of a ghost makes no requests.
+  * **Mining** the block gives its waiting cells too, a **destroyed** one drops them; marking it for deconstruction cancels its
+    requests. A clone has none, a block that a mod moves (Space Exploration's spaceships) keeps them. Inserters, loaders and
+    buses never touch a waiting cell, and blueprints do not hold the requests.
 * **Fill lights:** each cell in a drive shows a light on the drive: green while it has room, orange above 75 %
   of its bytes or when it takes no new item type but still has bytes left (as AE2: issue #468), red when it is
   full (no bytes left). The drive window shows a fill bar, bytes and types per slot.
@@ -335,8 +357,9 @@ workbench, a pattern into the provider, a card into its slot, else into the netw
 click on a cell in the drive, a pattern in the provider, a card in a slot, a stack in the terminal (right click: one
 item)) goes **straight into the character's inventory**, with the message "Moved to your inventory"; it never goes
 through the hand. If the inventory is full the item stays in the block and the window says so; without a character (the
-editor, a spectator) there is no inventory: the window says so, nothing can be put in or taken out and everything stays
-where it is. Items that have no place any more (cards a cell does not take, a hand-over buffer of an old save) are never
+editor, a spectator, a game played without one) there is no inventory: the window says so, nothing can be put in or taken out
+and everything stays where it is. The storage cells of the ME Drive and the ME Chest are the exception (issue #890): a click
+on a slot there has **construction robots** bring or fetch the cell ("Cells by robots" above). Items that have no place any more (cards a cell does not take, a hand-over buffer of an old save) are never
 spilled from remote view: they are kept for you ("the items are kept for you") and come back into your inventory the next
 time you have room (when you open or close a window, or within a second). The command `/me-remote-probe` prints what the
 game reports for your controller. What the hand does elsewhere has a way in remote view too (issue #179): **Store item in
@@ -356,7 +379,7 @@ click uses the tool and opens no window, as on a chest.
 | ME Terminal | the hub above; shift + click in your inventory stores (a View Cell: into its view cell slots, issue #440) |
 | ME Pattern Terminal | the pattern editor, the blank pattern slot, **Encode**, the output slot, **Load pattern**, **Clear pattern**; **Clear patterns in inventory** (every encoded pattern in your inventory becomes a blank) and **Clear unused network patterns** (every encoded pattern in the network that no provider of it holds or waits for, broken ones always, becomes a blank in the network), each after a question that names the count (issue #585); shift + click in your inventory: blank patterns into the blank slot, an encoded pattern into the output slot |
 | ME Interface Terminal | the network's providers and interfaces, six to a page: search, item filter (the matching patterns lit), machine filter, "only with free slots"; per block its name, position, the machines next to it, its pattern slots (a click works as in the provider's window) or config rows, **Rename** (providers), **Locate**, **Open**; shift + click an encoded pattern in your inventory: into the first free slot of the first provider listed |
-| ME Drive | 10 slots with cell, fill bar, bytes and types; priority; click: cell in/out, right click: cell window; shift + click a cell in your inventory: into a free slot |
+| ME Drive | 10 slots with cell, fill bar, bytes and types; priority; click: cell in/out, right click: cell window; shift + click a cell in your inventory: into a free slot; control + click, or a ghost of a cell in the cursor: robots bring or fetch the cell, also in the ME Chest's cell slot (issue #890) |
 | Storage cell | contents, fill, partition buttons, **Clear**, **From contents**; shift + click a cell: into a free slot of its drive |
 | ME Controller | status, members, drives, cells, bytes and types of item and fluid cells, the power in W, kW or MW and where it goes (issue #149: a line per kind of block with the number of blocks, the power in all and of one, biggest first, the controller's base draw as the first line; the lines add up to the total), and a line when the controller's power buffer is not full (its electric network delivers less than the network asks for) |
 | ME Pattern Provider | the priority, the **blocking mode** for the chests next to it (off, blocking, smart blocking; issue #335), **Lock crafting** (a drop-down: off, until the result is back (issue #346), by the circuit network (issue #429: the mode is chosen in the circuit network panel, issue #639)) with what a locked provider waits for and **Unlock**, 3 card slots (Pattern Capacity Cards only: 9 more pattern slots each, 9 to 36; a card cannot be taken out while a pattern sits in a slot it gives), "Patterns: n of m" and 9 to 36 pattern slots in a list that scrolls (shift + click an encoded pattern in your inventory: into a free slot; click with one in hand: put it in or swap; click a pattern: take it, shift: into the inventory), the status of each pattern (usable by how many machines, or why not), the machines and chests next to it with their recipe, the priority |
@@ -822,7 +845,8 @@ logistic chests** stand on its tile; you never see them, the robots do. Its wind
   trash**" is on by default; off, the chest takes nothing. A **filter** item makes it a filtered storage chest: robots
   prefer it for that item (handy to lead a sorting line into the network), and then it takes only that item.
 * **Taken in**: at each visit everything in the requester (also its trash) and in the storage chest goes into the
-  network. What the network cannot store stays where it is and the window says "ME full". Items robots reserved in the
+  network, except **storage cells** in the storage chest (issue #890): robots that fetched one out of a drive put it there, and
+  they bring it back to a drive from there. What the network cannot store stays where it is and the window says "ME full". Items robots reserved in the
   storage chest for a pickup stay for them. A robot's drop raises no event: an interface that moved something comes back
   after half a second, an idle one less and less often, at the latest after the idle limit (5 seconds by default).
 * **Loop guard**: robots carry an item between a requester and a passive provider on the same tile in a circle. So **per
@@ -1284,7 +1308,8 @@ first, the Space Exploration file on top of it:
   Workbench and the pattern terminals, the view cells of its terminals, a terminal in a charger and what its P2P tunnels
   carry go to the block at the new place; filters, rows, priorities, frequencies and the other settings are there as for
   any clone. What the game clones itself arrives with it: the chest of an ME Interface, the fluid in its sides and in an
-  ME Chest, the chests of an ME Logistic Interface. A Wireless ME Terminal linked to the ship's controller stays linked.
+  ME Chest, the chests of an ME Logistic Interface. Open requests for storage cells and the cells that wait for a robot
+  (issue #890) go along too. A Wireless ME Terminal linked to the ship's controller stays linked.
   An ME Logistic Interface and an ME Logistic Storage Bus on a ship work in the logistic network of the ship's roboport
   wherever it is (issue #707): after a move they find the roboport's network of the new place at their next visit, what
   the interface's three chests held arrives once, and robots that are in the air during the move finish their deliveries.
@@ -3056,7 +3081,8 @@ become config rows (`config_of` in `scripts/fork-me-io.lua`).
 
 * Temperatures are whole degrees: a fluid at 249.6 °C goes out at 250 °C. Steam mixed of several temperatures in
   pipes before the import is a type of every whole degree it reaches (issue #159).
-* Cells are not part of blueprints: a drive built from a blueprint starts empty. A destroyed drive drops its
+* Cells are not part of blueprints: a drive built from a blueprint starts empty (ask the robots for its cells in its window,
+  issue #890). A destroyed drive drops its
   cells with their items and fluids.
 
 * Loaded old fluid drive items stored inside ME cells (R1 allowed storing them) are not converted by the

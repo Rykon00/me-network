@@ -44,6 +44,7 @@ local lif = require("scripts.fork-me-logistic-interface")   -- (issue #531)
 local qbridge = require("scripts.fork-me-qbridge")        -- (issue #385)
 qbridge.p2p = require("scripts.fork-me-p2p")              -- (issue #629; a field: the main chunk is near Lua's 200 locals)
 local picker = require("scripts.fork-me-picker")
+local Robots = require("scripts.fork-me-cell-requests")   -- (issue #890)
 local Names = require("scripts.fork-me-names")
 local terminal = require("scripts.fork-me-terminal")
 local Conn = require("scripts.fork-me-connector")         -- (issue #412)
@@ -181,7 +182,7 @@ function M.drive_cell_tooltip(drive, slot)
 	return tip and { "", tip, "\n", { "fork-me-gui.drive-slot-tooltip" } } or { "fork-me-net.drive-slot-empty" }
 end
 
-local function build_drive_cells(box, drive)
+local function build_drive_cells(box, drive, view)
 	local data = M.drive_data(drive)
 	local t = box.add{ type = "table", column_count = 2 }
 	t.style.horizontal_spacing = 16
@@ -197,17 +198,19 @@ local function build_drive_cells(box, drive)
 			bar.style.width = 120
 			col.add{ type = "label", caption = cell_line(c) }
 		else
-			row.add{ type = "sprite-button", style = "slot_button", tooltip = { "fork-me-net.drive-slot-empty" },
+			local a = view and view.shown[slot]                   -- (issue #890: a cell the robots bring or fetch)
+			local b = row.add{ type = "sprite-button", style = "slot_button", tooltip = { "fork-me-gui.robots-slot-empty" },
 				tags = G.act("drive_slot", { slot = slot }) }
+			if a then Robots.dress(b, a) end
 			local col = row.add{ type = "flow", direction = "vertical" }
-			col.add{ type = "label", caption = { "fork-me-net.drive-slot-empty" } }.style.width = 120
+			col.add{ type = "label", caption = a and Robots.caption(a) or { "fork-me-net.drive-slot-empty" } }.style.width = 120
 		end
 	end
 end
 
-local function drive_sig(drive)
+local function drive_sig(drive, view)
 	local data = M.drive_data(drive)
-	local sig = { tostring(data.online) }
+	local sig = { tostring(data.online), Robots.sig(view) }
 	for slot = 1, data.slots do
 		sig[#sig + 1] = data.cells[slot] and N.drive_cell_sig(drive, slot) or "-"   -- issue #147: what the tooltip shows
 	end
@@ -223,6 +226,7 @@ local function open_drive(player, drive, opts)
 	G.number_field(row, N.get_priority(drive), G.act("drive_priority"), 70, true).tooltip = G.number_tooltip({ "fork-me-gui.priority-tooltip" })
 	local status = content.add{ type = "label", name = "fork_me_drive_status" }
 	content.add{ type = "flow", name = "fork_me_drive_cells", direction = "vertical" }
+	content.add{ type = "flow", name = "fork_me_robots", direction = "vertical" }
 	G.back_button(content, via)
 	M.refresh_drive(player, G.window_of(player))
 end
@@ -232,7 +236,9 @@ function M.refresh_drive(player, frame)
 	if not drive then return false end
 	local data = M.drive_data(drive)
 	G.find(frame, "fork_me_drive_status").caption = data.online and { "fork-me-net.drive-online" } or { "fork-me-net.status-no-network" }
-	rebuild(frame, "fork_me_drive_cells", drive_sig(drive), function(box) build_drive_cells(box, drive) end)
+	local view = Robots.view(drive)                              -- (issue #890: the open requests of the robots)
+	rebuild(frame, "fork_me_drive_cells", drive_sig(drive, view), function(box) build_drive_cells(box, drive, view) end)
+	rebuild(frame, "fork_me_robots", Robots.sig(view), function(box) Robots.build(box, view) end)
 	return true
 end
 
@@ -255,6 +261,10 @@ G.on("drive_slot", function(event, player, el)
 	local slot = el.tags.slot
 	if event.button == defines.mouse_button_type.right then
 		if N.drive_info(drive)[slot] then G.open("cell", player, drive, { slot = slot, via = frame.tags.via }) end
+		return
+	end
+	if Robots.click(player, event, drive, slot) then  -- (issue #890: a request to the construction robots, or its cancelling)
+		G.refresh_one(player)
 		return
 	end
 	local cursor, inv, remote = G.hand(player)      -- (remote view, issue #177: the cell goes straight into the character's inventory)
@@ -3238,6 +3248,11 @@ remote.add_interface("gregtorio-me-gui", {
 	stand_in_parked = function(name) return G.parked_count(stand_ins[name]) end,
 	stand_in_return_parked = function(name) return G.return_parked(stand_ins[name]) end,
 	stand_in_texts = function(name) return stand_ins[name].texts end,
+	--- issue #890: the callback of the picker the stand-in has open (nil: none)
+	stand_in_picker = function(name)
+		local frame = stand_ins[name].gui.screen[picker.NAME]
+		return frame and frame.tags.callback or nil
+	end,
 	--- Issue #545: the window `window` (a registered name) of the unit `unit` opened for a stand-in with `gui` (G.open_window, as the
 	--- windows' open functions call it), what it built: { open, opened = it is the opened GUI, and the pane's inventory element
 	--- (issue #542): inventory_bound, cursor_transfer, slots_per_row }; closing it (`sound`: for good), the sounds it got
@@ -3403,9 +3418,9 @@ remote.add_interface("gregtorio-me-gui", {
 		return { labels = labels, buttons = buttons }
 	end,
 	--- Issue #677: a click (`button` "left" or "right") on the slot of the stand-in's open window whose action is `act` and whose
-	--- tags.<field> is `value` (nil: the first such slot), through the action's handler (with the stand-in's cursor). False
-	--- when there is no such slot. And the choice a slot of `spec` gets from the stand-in's cursor (nil: the picker opens).
-	stand_in_slot_click = function(name, act, field, value, button)
+	--- tags.<field> is `value` (nil: the first such slot), through the action's handler (with the stand-in's cursor; issue #890:
+	--- `control` = true with the control key held). False when there is no such slot. And the choice a slot of `spec` gets from the stand-in's cursor (nil: the picker opens).
+	stand_in_slot_click = function(name, act, field, value, button, control)
 		local sp = stand_ins[name]
 		local frame = G.window_of(sp)
 		local queue, i, el = { frame }, 1, nil
@@ -3419,7 +3434,7 @@ remote.add_interface("gregtorio-me-gui", {
 		end
 		if not el then return false end
 		local b = button == "right" and defines.mouse_button_type.right or defines.mouse_button_type.left
-		return G.run_action({ name = defines.events.on_gui_click, element = el, button = b }, sp, el)
+		return G.run_action({ name = defines.events.on_gui_click, element = el, button = b, control = control }, sp, el)
 	end,
 	--- Issue #839 (tests): item `index` chosen in the drop-down of the stand-in's open window whose action is `act`, through the
 	--- action's handler (the crafting tab's CPU choice); false when there is no such drop-down

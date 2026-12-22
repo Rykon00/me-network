@@ -50,6 +50,7 @@ local picker = require("scripts.fork-me-picker")        -- (issue #514: the visi
 local circuit = require("scripts.fork-me-circuit")      -- (issue #520: the game's comparators)
 local SK = require("scripts.fork-me-sortkeys")          -- (issue #602: the sort by mod and by tier)
 local Ghost = require("scripts.fork-me-ghostwin")      -- (issue #659: the window of a ghost)
+local Robots = require("scripts.fork-me-cell-requests")   -- (issue #890: storage cells by construction robots)
 
 local M = {}
 
@@ -779,6 +780,7 @@ local function build_chest(content, entity)
 	row.add{ type = "empty-widget" }.style.horizontally_stretchable = true
 	row.add{ type = "label", caption = { "fork-me-gui.priority" }, tooltip = { "fork-me-gui.priority-tooltip" } }
 	G.number_field(row, N.get_priority(entity), G.act("chest_priority"), 70, true).tooltip = G.number_tooltip({ "fork-me-gui.priority-tooltip" })
+	content.add{ type = "flow", name = "fork_me_robots", direction = "vertical" }      -- (issue #890)
 	local input = G.row(content)
 	input.add{ type = "label", caption = { "fork-me-terminal.chest-input" } }
 	input.add{ type = "sprite-button", name = "fork_me_chest_input", style = "slot_button", tags = G.act("chest_input") }
@@ -791,16 +793,28 @@ local function refresh_chest(st, frame, entity)
 	local cell_button = G.find(frame, "fork_me_chest_cell")
 	if not (info and cell_button) then return end
 	local c = info.cell
-	local sig = c and N.drive_cell_sig(entity, 1) or "-"
+	local view = Robots.view(entity)                               -- (issue #890: the open requests of the robots)
+	local a = view and view.shown[1]
+	local rsig = Robots.sig(view)
+	local sig = (c and N.drive_cell_sig(entity, 1) or "-") .. "|" .. rsig
 	if st.chest_sig ~= sig then                       -- (the tooltip is set again only when it changes: an open one stays)
 		st.chest_sig = sig
 		cell_button.sprite = c and ("item/" .. c.name) or ""
+		cell_button.style = "slot_button"
+		cell_button.quality = nil
 		local tip = c and N.drive_cell_tooltip(entity, 1)
 		cell_button.tooltip = tip and { "", tip, "\n", { "fork-me-terminal.chest-cell-tooltip" } }
 			or { "fork-me-terminal.chest-cell-tooltip" }
+		if a then Robots.dress(cell_button, a) end
+	end
+	local box = G.find(frame, "fork_me_robots")
+	if box and box.tags.sig ~= rsig then
+		box.clear()
+		box.tags = { sig = rsig }
+		Robots.build(box, view)
 	end
 	G.find(frame, "fork_me_chest_cell_line").caption = c and { "fork-me-terminal.chest-cell-line", G.fmt(c.bytes),
-		G.fmt(c.bytes_total), c.types, c.types_total } or { "fork-me-terminal.chest-cell-empty" }
+		G.fmt(c.bytes_total), c.types, c.types_total } or a and Robots.caption(a) or { "fork-me-terminal.chest-cell-empty" }
 	G.find(frame, "fork_me_chest_power").caption = info.network and { "fork-me-terminal.chest-power-network" }
 		or info.own and { "fork-me-terminal.chest-power-own", G.fmt(info.energy / 1000), G.fmt(info.buffer / 1000) }
 		or { "fork-me-terminal.chest-power-none" }
@@ -1637,6 +1651,10 @@ G.on("chest_cell", function(event, player)
 	local st = st_of(player)
 	local e = st and st.entity
 	if not (e and e.valid) then return end
+	if Robots.click(player, event, e, 1) then                      -- (issue #890: a request to the construction robots)
+		M.refresh(player)
+		return
+	end
 	local cursor, inv, remote = G.hand(player)
 	local why, out = N.drive_click(cursor, inv, e, 1, event.shift or remote)
 	report(player, why)
