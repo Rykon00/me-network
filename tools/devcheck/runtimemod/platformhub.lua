@@ -14,6 +14,7 @@
 --- * issue #835: an ME Chest on the platform: its window's pane names its cell slot, a click on a cell in the hub puts it
 ---   into the chest's empty cell slot (the window's shift handler), a second cell with the slot taken goes the old way (stored,
 ---   or refused and left in the hub), the installed cell stays.
+--- * issue #890: no request to construction robots on a platform, control + click on an empty slot says why.
 --- Without Space Age: nothing to check.
 --- Loaded by control.lua: require("platformhub")(H) returns { setup, tick, running }.
 
@@ -142,6 +143,16 @@ return function(H)
 		g("stand_in_close_window", "on-platform", false)
 		view = g("stand_in_open_window", "on-platform", "drive", drive.unit_number)
 		expect(view and view.pane_hint == nil, "the drive's window keeps its pane without the chest's line: " .. serpent.line(view))
+		--- issue #890: a platform has no construction robots: no request, and control + click on an empty slot says so
+		local REQ = "me-network-cell-requests"
+		expect(remote.call(REQ, "request", drive, 5, CELL, "normal") == "robots-platform", "a request of a cell on a platform")
+		local texts = #g("stand_in_texts", "on-platform")
+		g("stand_in_close_window", "on-platform")
+		g("stand_in_open_entity", "on-platform", drive)
+		g("stand_in_slot_click", "on-platform", "drive_slot", "slot", 5, "left", true)
+		local said = g("stand_in_texts", "on-platform")
+		expect(#said == texts + 1 and said[#said][1] == "fork-me-net.error-robots-platform" and #remote.call(REQ, "list", drive) == 0,
+			"control + click on an empty slot on a platform: " .. serpent.line(said))
 		g("stand_in_close_window", "on-platform", false)
 		local function chest_cell() local i = remote.call(NET, "chest", chest) return i and i.cell end
 		hub_inv.insert{ name = "iron-plate", count = 10 }

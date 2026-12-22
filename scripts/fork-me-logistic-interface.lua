@@ -18,7 +18,8 @@
 ---     Every visit pulls the requester (its main inventory and its trash: a requester's trash is an active provider point)
 ---     and the storage chest into the network; what the network cannot store stays ("ME full"). The storage chest's
 ---     items that robots reserved for a pickup stay (`targeted_items_pickup`: taking them is safe, the robots plan again,
----     but they fly in vain); so does the provider's surplus that robots reserved when a row shrinks.
+---     but they fly in vain); so does the provider's surplus that robots reserved when a row shrinks. A storage cell stays
+---     in the storage chest (issue #890: robots bring it back to a drive from there).
 ---   * Loop guard: robots carry an item between a requester and a passive provider on the same tile (measured), so per
 ---     logistic network an item is either offered or requested, never both, across all ME Logistic Interfaces of it: a
 ---     request row of an item that an interface of the same logistic network offers is not applied (shown red in the window).
@@ -484,6 +485,8 @@ end
 --- items of a pulled inventory into the network; what robots reserved for a pickup at `point` (when given) stays. Returns
 --- what moved and whether something stayed that the network had no room for (a stack it can never take, a spoiling one, is
 --- no "ME full": it stays and waits).
+--- (the storage chest, `point`: a storage cell stays, issue #890: robots took it out of a drive, and no interface offers cells
+--- (row_item), so once in the network neither robots nor a player without an inventory could get at it again)
 local function pull(inv, net, skip, point)
 	local moved, refused = 0, false
 	if inv.is_empty() then return 0, false end
@@ -494,6 +497,7 @@ local function pull(inv, net, skip, point)
 		if st.valid_for_read then
 			local max = st.count
 			local key
+			if point and N.cell_spec(st.name) then max = 0 end
 			if res then
 				key = N.key_of(st.name, st.quality.name)
 				local r = res[key]
