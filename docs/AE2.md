@@ -356,10 +356,10 @@ another planet. A click on a stack in it sends it to the block, like shift + cli
 workbench, a pattern into the provider, a card into its slot, else into the network). What you take out of a block (a
 click on a cell in the drive, a pattern in the provider, a card in a slot, a stack in the terminal (right click: one
 item)) goes **straight into the character's inventory**, with the message "Moved to your inventory"; it never goes
-through the hand. If the inventory is full the item stays in the block and the window says so; without a character (the
-editor, a spectator, a game played without one) there is no inventory: the window says so, nothing can be put in or taken out
+through the hand. If the inventory is full the item stays in the block and the window says so; without a character (a
+spectator, a game played without one; the map editor has an inventory of its own) there is no inventory: the window says so, nothing can be put in or taken out
 and everything stays where it is. The storage cells of the ME Drive and the ME Chest are the exception (issue #890): a click
-on a slot there has **construction robots** bring or fetch the cell ("Cells by robots" above). Items that have no place any more (cards a cell does not take, a hand-over buffer of an old save) are never
+on a slot there has **construction robots** bring or fetch the cell ("Cells by robots" above), and their windows say so. Items that have no place any more (cards a cell does not take, a hand-over buffer of an old save) are never
 spilled from remote view: they are kept for you ("the items are kept for you") and come back into your inventory the next
 time you have room (when you open or close a window, or within a second). The command `/me-remote-probe` prints what the
 game reports for your controller. What the hand does elsewhere has a way in remote view too (issue #179): **Store item in

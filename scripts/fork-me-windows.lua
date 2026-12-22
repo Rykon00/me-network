@@ -242,7 +242,7 @@ function M.refresh_drive(player, frame)
 	return true
 end
 
-G.window("drive", { open = open_drive, refresh = M.refresh_drive, entities = { "drive" }, shift = cell_into_drive,
+G.window("drive", { open = open_drive, refresh = M.refresh_drive, entities = { "drive" }, robots = true, shift = cell_into_drive,
 	message = G.net_message })
 
 G.on("drive_priority", function(event, player, el)
