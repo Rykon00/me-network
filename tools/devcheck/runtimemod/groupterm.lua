@@ -4,8 +4,10 @@
 --- * the Storage tab: the group row has a tab for each group of what is stored (the groups of iron plate, transport belt and
 ---   water, as the prototypes say), in the game's order; the tab of iron plate's group shows only what is in it, and the
 ---   choice is the player's (prefs.group);
+---   which of them share a group is read from the prototypes (Space Exploration: iron plate and water are both "resources");
 --- * a search that finds nothing in the chosen group shows All (the belts), and the group comes back with the search cleared;
---- * the Crafting tab: the chosen group shows the craftable items of that group only (the gear wheel, not the belt), All both;
+--- * the Crafting tab: the chosen group shows the craftable items of that group only (the gear wheel, not the belt), All both,
+---   and a group with nothing craftable shows All too (Space Exploration: "resources");
 --- * the Jobs tab has no group row.
 --- Loaded by control.lua like sortprefs.lua.
 
@@ -78,6 +80,16 @@ return function(H)
 		if not ok then return finish() end
 		remote.call(GUI, "stand_in_select_tab", WHO, "fork_me_tabs", 1)
 
+		--- the names of `list` ({ name, its group } pairs) in the group `group`, in their order
+		local function in_group(list, group)
+			local out = {}
+			for _, e in ipairs(list) do
+				if e[2] == group then out[#out + 1] = e[1] end
+			end
+			return table.concat(out, " ")
+		end
+		local plate_tab = in_group({ { "iron-plate", plate_group }, { "transport-belt", belt_group }, { "water", water_group } }, plate_group)
+
 		--- the Storage tab
 		local want = {}
 		for _, g in ipairs({ plate_group, belt_group, water_group }) do want[g] = true end
@@ -90,15 +102,15 @@ return function(H)
 		expect(groups() == table.concat(order, " "), "the group tabs: " .. groups() .. ", expected " .. table.concat(order, " "))
 		expect(grid() == "iron-plate transport-belt water", "All at first: " .. grid())
 		expect(remote.call(GUI, "stand_in_act", WHO, "term_group", plate_group), "no tab of " .. plate_group)
-		expect(grid() == "iron-plate" or plate_group == belt_group, "the tab of " .. plate_group .. ": " .. grid())
+		expect(grid() == plate_tab, "the tab of " .. plate_group .. ": " .. grid() .. ", expected " .. plate_tab)
 		expect(remote.call(TERM, "prefs", 9848).group == plate_group, "the choice is not the player's")
 		--- a search that finds nothing in the group: All; cleared: the group again
 		remote.call(GUI, "stand_in_type", WHO, "term_search", "belt")
 		expect(grid() == "transport-belt", "a search for belt in the tab of " .. plate_group .. ": " .. grid())
 		remote.call(GUI, "stand_in_type", WHO, "term_search", "")
-		expect(grid() == "iron-plate" or plate_group == belt_group, "the search cleared: " .. grid())
+		expect(grid() == plate_tab, "the search cleared: " .. grid() .. ", expected " .. plate_tab)
 
-		--- the Crafting tab: the craftable items of the chosen group
+		--- the Crafting tab: the craftable items of the chosen group, all of them when it has none
 		remote.call(GUI, "stand_in_select_tab", WHO, "fork_me_tabs", 2)
 		local function set(text)
 			local out = {}
@@ -106,11 +118,10 @@ return function(H)
 			table.sort(out)
 			return table.concat(out, " ")
 		end
-		local wanted = {}
-		if gear_group == plate_group then wanted[#wanted + 1] = "iron-gear-wheel" end
-		if belt_group == plate_group then wanted[#wanted + 1] = "transport-belt" end
+		local wanted = in_group({ { "iron-gear-wheel", gear_group }, { "transport-belt", belt_group } }, plate_group)
+		if wanted == "" then wanted = "iron-gear-wheel transport-belt" end
 		local craft = sprites("fork_me_craft_grid", "[a-z]+/")
-		expect(set(craft) == set(table.concat(wanted, " ")), "the Crafting tab in the tab of " .. plate_group .. ": " .. craft)
+		expect(set(craft) == set(wanted), "the Crafting tab in the tab of " .. plate_group .. ": " .. craft .. ", expected " .. wanted)
 		remote.call(GUI, "stand_in_act", WHO, "term_group", "all")
 		craft = sprites("fork_me_craft_grid", "[a-z]+/")
 		expect(craft:find("iron-gear-wheel", 1, true) and craft:find("transport-belt", 1, true), "the Crafting tab, All: " .. craft)
