@@ -1,5 +1,6 @@
 ---------------------------------------------------------------------------------------------------
 Version: 0.7.14
+Date: 2026-12-22
   Features:
     - ME Drive and ME Chest: construction robots now bring and fetch storage cells, as they do with modules (issue #890, asked for by dragonknight1106). You need no inventory for it, so it also works when you play without a character. Click an empty slot with a ghost of a storage cell in the cursor, or control + click it and choose the cell in the picker, and a robot brings one from the logistic network into that slot. Control + click a filled slot, and a robot takes the cell with its contents to a storage chest; its contents leave the ME network at the click. Without an inventory (remote view without a character) a plain click does both, and the left side of the window says so. The slot shows "Requested" or "Waiting for pickup" in red: click it again to cancel, a waiting cell then goes back into its slot. Without a roboport in range the request stays open and the window says so. When several cells of the same kind and quality lie in the logistic network, the game chooses which one comes, empty or filled. What you do with a cell in the hand, from your inventory or from a space platform's hub is unchanged.
   Changes:
