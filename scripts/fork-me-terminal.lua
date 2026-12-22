@@ -1444,6 +1444,7 @@ end
 --- issue #28: shift + click in the inventory pane stores the stack, control + click every stack of that item
 G.window("terminal", { open = open, refresh = function(player, frame) return M.refresh(player, frame) end,
 	entities = { "me-terminal", "chest" },
+	robots = function(entity) return entity ~= nil and entity.valid and N.kind_of(entity.name) == "chest" end,   -- (issue #891)
 	--- issue #835: an ME Chest's pane names its cell slot
 	hint = function(entity)
 		if entity and entity.valid and N.kind_of(entity.name) == "chest" then return { "fork-me-terminal.chest-store-help" } end

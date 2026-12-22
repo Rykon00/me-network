@@ -338,8 +338,16 @@ return function(H)
 			out4 = "out" .. fslot .. c("4k") .. "@" .. (drive and uncommon() or "normal")
 			local in64 = "in" .. eslot .. c("64k") .. "@" .. uncommon()
 
-			--- without an inventory: a plain click makes the requests
+			--- without an inventory: a plain click makes the requests, and the pane's line says so (issue #891)
 			player("robots-none", { remote = true })
+			local view = g("stand_in_open_window", "robots-none", drive and "drive" or "terminal", e.unit_number)
+			expect(view.pane_help == "fork-me-gui.remote-no-inventory-cells", what .. ": the pane says " .. tostring(view.pane_help))
+			g("stand_in_close_window", "robots-none", false)
+			if not drive then                                       -- (a window of another block: nothing goes in or out)
+				view = g("stand_in_open_window", "robots-none", "controller")
+				expect(view.pane_help == "fork-me-gui.remote-no-inventory", "the controller's pane says " .. tostring(view.pane_help))
+				g("stand_in_close_window", "robots-none", false)
+			end
 			click("robots-none", full)
 			is(out4, "a click on the cell without an inventory")
 			click("robots-none", full)
