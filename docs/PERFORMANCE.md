@@ -5458,3 +5458,34 @@ cores):
 
 Regressions beyond the noise: 0. The 5000 p99 and the ticks over 5 ms lie within the spread of the rounds (the working
 copy's own rounds: 1.47 to 1.56 ms average); the allocation per tick is the same to the byte.
+
+## The kind of a machine's fluid box is read every time (issue #897)
+
+**What changed.** `T.box_kind` (is box `i` of a crafting machine an output?) kept its answer per entity name and index. The boxes
+follow the recipe, so the answer was wrong for the next machine of that name on another recipe. It now reads
+`get_fluid_box_prototype` every time, and `T.insert_fluid` / `T.extract_fluid` ask it last, only of a box that holds the fluid or
+has it as its filter and has room (or fluid to take): one read per filled box, none for a full machine.
+
+**Cost of a visit.** The bench scenes have no bus that fills a machine with fluid, so a throw-away mod measured it: one export bus
+with petroleum gas and water in front of a chemical plant on sulfur, `remote.call(IO, "step", bus)` 20 000 times per sample, 18
+samples per version in turns (three runs each), Factorio 2.1.28 headless on the maintainer's Windows machine:
+
+| one visit, µs: median (min to max) | main | #897 |
+|---|---|---|
+| both boxes full (nothing goes in) | 20.1 (19.2 to 25.0) | 19.2 (18.4 to 20.7) |
+| both boxes take 1 unit | 26.2 (24.6 to 28.8) | 25.4 (24.8 to 29.4) |
+
+No difference beyond the spread.
+
+**The whole mod.** `bench --check origin/main --sizes 100,1000,5000`, three rounds in turns, the same machine:
+
+| | main | #897 |
+|---|---|---|
+| 100: script avg / p99 ms | 0.128 / 1.00 | 0.115 / 0.96 |
+| 1000: script avg / p99 ms | 0.209 / 1.11 | 0.204 / 1.03 |
+| 5000: script avg / p99 ms | 0.625 / 2.00 | 0.633 / 2.04 |
+| 5000: ticks over 5 ms | 4 ± 1.5 | 7 ± 9 |
+| 5000: Lua alloc KB per tick | 53.72 | 53.72 |
+| every size: items/s, fluid/s, provider crafts/s, latencies, starved arrivals | | identical |
+
+Regressions beyond the noise: 0.

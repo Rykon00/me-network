@@ -1349,6 +1349,9 @@ outbox880 = require("outbox")({ me_place = me_place, power = power, me_report = 
 --- me-network Task-Ingame #882: a refinery with pipes, an unfiltered import bus, a Crafting Card, water (outbox2.lua)
 outbox882 = require("outbox2")({ me_place = me_place, power = power, me_report = me_report,
 	me_drive = function(...) return me_drive(...) end, me_connect = function(...) return me_connect(...) end })
+--- me-network issue #897: the kind of a machine's fluid box follows its recipe (boxkind.lua)
+boxkind897 = require("boxkind")({ me_place = me_place, power = power, me_report = me_report,
+	me_drive = function(...) return me_drive(...) end, me_connect = function(...) return me_connect(...) end })
 --- me-network issue #879: what a player stores by hand is no pattern output (byhand.lua)
 byhand879 = require("byhand")({ me_place = me_place, power = power, me_report = me_report,
 	me_drive = function(...) return me_drive(...) end, me_connect = function(...) return me_connect(...) end,
@@ -1542,6 +1545,7 @@ local function tests_running()
 	fluidout827.running(check)
 	outbox880.running(check)
 	outbox882.running(check)
+	boxkind897.running(check)
 	byhand879.running(check)
 	jobtab878.running(check)
 	jobtab885.running(check)
@@ -2600,6 +2604,7 @@ script.on_nth_tick(10, function()
 	fluidout827.tick()
 	outbox880.tick()
 	outbox882.tick()
+	boxkind897.tick()
 	byhand879.tick()
 	jobtab878.tick()
 	jobtab885.tick()
@@ -5663,6 +5668,7 @@ script.on_init(function()
 	for _, f in pairs(fluidout827.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(outbox880.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(outbox882.setup(s)) do fails[#fails + 1] = f end
+	for _, f in pairs(boxkind897.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(byhand879.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(jobtab878.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(jobtab885.setup(s)) do fails[#fails + 1] = f end

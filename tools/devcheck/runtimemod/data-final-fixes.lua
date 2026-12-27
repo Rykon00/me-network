@@ -292,6 +292,40 @@ do
 	end
 end
 
+--- me-network issue #897 (boxkind.lua): the chemical plant and the oil refinery under three names each, so no other scene's bus
+--- has visited a machine of that name, and recipes of the shape of the game's (one fluid ingredient and a fluid product, two
+--- fluid ingredients) in categories of their own. Only where the machines, the item and the fluids are there.
+do
+	local f = data.raw.fluid
+	local plant, refinery = data.raw["assembling-machine"]["chemical-plant"], data.raw["assembling-machine"]["oil-refinery"]
+	if plant and refinery and data.raw.item["iron-plate"] and f.water and f["crude-oil"] and f["heavy-oil"] and f["light-oil"]
+		and f["petroleum-gas"] then
+		local PRE = "zz-devcheck-897-"
+		for family, src in pairs({ plant = plant, refinery = refinery }) do
+			data:extend({ { type = "recipe-category", name = PRE .. family } })
+			for _, case in pairs({ "a", "b", "c" }) do
+				local m = table.deepcopy(src)
+				m.name = PRE .. family .. "-" .. case
+				m.localised_name = m.name
+				m.crafting_categories = { PRE .. family }
+				m.minable, m.next_upgrade, m.fast_replaceable_group, m.placeable_by = nil, nil, nil, nil
+				data:extend({ m })
+			end
+		end
+		local function fluid(name, amount) return { type = "fluid", name = name, amount = amount } end
+		local function recipe(family, shape, ingredients, results)
+			data:extend({ { type = "recipe", name = PRE .. family .. "-" .. shape, categories = { PRE .. family }, energy_required = 1,
+				enabled = false, ingredients = ingredients, results = results, icon = "__base__/graphics/icons/fluid/water.png",
+				subgroup = "intermediate-product" } })
+		end
+		recipe("plant", "one", { fluid("water", 100) }, { fluid("light-oil", 50) })
+		recipe("plant", "two", { fluid("water", 30), fluid("petroleum-gas", 30) }, { { type = "item", name = "iron-plate", amount = 2 } })
+		recipe("refinery", "one", { fluid("crude-oil", 100) }, { fluid("petroleum-gas", 45) })
+		recipe("refinery", "two", { fluid("water", 50), fluid("crude-oil", 100) },
+			{ fluid("heavy-oil", 25), fluid("light-oil", 45), fluid("petroleum-gas", 55) })
+	end
+end
+
 --- me-network issue #752: two recipes of a tenth of a second for an assembling machine 3: a plate from water (a crafting
 --- pattern with a fluid) and a stick from a plate (a processing pattern), so a machine works off a hand-over in about a
 --- second (feeding.lua). Only where the vanilla categories and items are there.
