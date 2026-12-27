@@ -1,4 +1,8 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.7.15
+  Info:
+    - For mod authors: ME_NETWORK.replace_item has a third argument, always. With it the network turns everything it holds of an item into its replacement even when an item of the old name still exists. Gregtorio Continued needs it, because its Copper Wire gets a new name: the old one belongs to Factorio's copper wire tool (issue 895 of Gregtorio Continued). Stored Copper Wire, filters and patterns are kept.
+---------------------------------------------------------------------------------------------------
 Version: 0.7.14
 Date: 2026-12-22
   Features:
