@@ -1995,7 +1995,7 @@ def migrate_run(a):
     gregtorio = getattr(a, "with_gregtorio", None)
     prepare_mods(mod_dir=bumped_tree() if a.bump else None, with_migrate=True, gregtorio=gregtorio)
     if a.removed_items:                   # one of them removed, one renamed through ME_NETWORK.replace_item
-        startup_setting(ITEMS_SETTING, "new")
+        startup_setting(ITEMS_SETTING, "kept" if getattr(a, "keep_renamed", False) else "new")
     log = factorio("--benchmark", str(WORK / "migrate-map.zip"), "--benchmark-ticks", str(a.ticks))
     ran = re.search(r"Performed (\d+) updates", log)
     # issue #146: a save from before the cut-off must be refused when it loads, with the message that names 0.5.0
@@ -3153,6 +3153,9 @@ def main():
                    help="issue #503: the save also holds items of the helper mod that the load removes or renames through "
                         "ME_NETWORK.replace_item (a startup setting of the helper); `--from-ref working` makes the save with the "
                         "working copy itself")
+    p.add_argument("--keep-renamed", action="store_true",
+                   help="with --removed-items: the renamed item still exists after the load and is replaced with `always` "
+                        "(ME_NETWORK.replace_item(old, new, true)); the same must hold")
     p.add_argument("--ticks", type=int, default=300)
     p.add_argument("--seed", default=str(DEFAULT_SEED), help=f"map seed or `random` (default {DEFAULT_SEED})")
     p.add_argument("--old-factorio", metavar="DIR", help="issue #487: an unpacked Factorio of the old version's "

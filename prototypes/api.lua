@@ -16,9 +16,10 @@
 ---                                                 (def.recipes: names, in order) of a technology
 ---   ME_NETWORK.make_molecular_assembler(def)      rebuild the ME Molecular Assembler from another assembling
 ---                                                 machine (base, crafting_categories, crafting_speed, energy_usage)
----   ME_NETWORK.replace_item(old, new)             an item another mod removed or renamed (with a JSON migration): what the
+---   ME_NETWORK.replace_item(old, new, always)     an item another mod removed or renamed (with a JSON migration): what the
 ---                                                 network stores of `old` becomes `new` when a save is loaded without
----                                                 `old` (issue #503; mod-data "fork-me-network", replaced_items)
+---                                                 `old` (issue #503; mod-data "fork-me-network", replaced_items), or, with
+---                                                 `always`, although an item `old` still exists (replaced_always)
 ---   ME_NETWORK.set_machine_family(def)            name a machine family (def.name, def.localised_name, def.entities and/or
 ---                                                 def.categories, optional def.icon_entity): an encoded pattern's tooltip names the family instead of
 ---                                                 its machines (issue #850; mod-data "fork-me-network", machine_families)
@@ -184,13 +185,18 @@ end
 --- set to under `old` (cells, storage bus snapshots, partitions, patterns, filters, crafting jobs) is under `new` afterwards,
 --- the counts added to what it held of `new`, the quality and tags kept. While `old` still exists nothing changes (a migration
 --- may rename an item that its mod keeps). Items removed without a replacement are dropped by the network itself.
-function M.replace_item(old, new)
+--- `always` (true): the network reads `old` as `new` although an item of that name still exists, for a mod that gives its item
+--- another name because the old one belongs to someone else (Gregtorio's part copper-wire was called like Factorio's wire tool,
+--- its issue #895): the network never holds `old` again.
+function M.replace_item(old, new, always)
 	if type(old) ~= "string" or type(new) ~= "string" or old == new then
 		error("ME_NETWORK.replace_item(old, new): two different item names, got " .. serpent.line(old) .. ", " .. serpent.line(new))
 	end
 	local md = data.raw["mod-data"]["fork-me-network"]
 	md.data.replaced_items = md.data.replaced_items or {}
 	md.data.replaced_items[old] = new
+	md.data.replaced_always = md.data.replaced_always or {}
+	md.data.replaced_always[old] = always and true or nil
 end
 
 --- Issue #850: a machine family for the tooltip of an encoded pattern ("Machine: [entity=...] Lathe"). Without one the tooltip
