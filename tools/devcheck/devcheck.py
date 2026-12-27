@@ -1360,6 +1360,7 @@ RUNTIME_TESTS = (
     ("FLUIDOUT", "A job on a machine with a full fluid output (issue #827)"),
     ("OUTBOX", "No bus fills a machine's fluid output box (issue #880)"),
     ("OUTBOX2", "A refinery with pipes, an unfiltered import bus, a Crafting Card, water (Task-Ingame #882)"),
+    ("BOXKIND", "A machine's fluid boxes are inputs or outputs by its recipe (issue #897)"),
     ("BYHAND", "Items stored by hand are no pattern outputs (issue #879)"),
     ("JOBTAB", "ME Terminal jobs tab with many jobs (issue #878)"),
     ("JOBTAB2", "ME Terminal jobs tab: progress, switches, CPU window, failed job (Task-Ingame #885)"),

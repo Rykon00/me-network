@@ -134,24 +134,15 @@ function M.set_fluid(entity, i, fluid)
 	if fluid then N.bound(entity).set_fluid(i, fluid) else N.bound(entity).clear_fluid(i) end
 end
 
---- Issue #880: the production type of box `i` of `entity` ("input", "output", "input-output"; false without one), by
---- prototype, cached per entity name (merged prototypes: the first one, as everywhere in this mod)
-local box_kinds = {}
+--- Issue #880: the production type of box `i` of `entity` ("input", "output", "input-output"; false without one; merged
+--- prototypes: the first one, as everywhere in this mod). Issue #897: read from the entity every time, never kept by its name: a
+--- crafting machine's boxes follow its recipe (box 2 of a chemical plant is the product's on sulfuric acid and the petroleum
+--- gas's on sulfur), and what was kept hung on which machine had been visited first since the load. The read makes a new
+--- prototype object, so ask it last, of a box that fits otherwise.
 function M.box_kind(entity, i)
-	local name = entity.name
-	local kinds = box_kinds[name]
-	if not kinds then
-		kinds = {}
-		box_kinds[name] = kinds
-	end
-	local k = kinds[i]
-	if k == nil then
-		local p = N.bound(entity).get_fluid_box_prototype(i)
-		if p and p.production_type == nil and p[1] then p = p[1] end
-		k = p and p.production_type or false
-		kinds[i] = k
-	end
-	return k
+	local p = N.bound(entity).get_fluid_box_prototype(i)
+	if p and p.production_type == nil and p[1] then p = p[1] end
+	return p and p.production_type or false
 end
 
 local FLUID_EPS = 1e-6
@@ -173,21 +164,19 @@ function M.insert_fluid(entity, name, amount, temperature, crafter)
 	local put = 0
 	for i = 1, entity.fluids_count do
 		if amount - put <= FLUID_EPS then break end
-		if M.box_kind(entity, i) ~= "output" then
-			local f = B.get_fluid(i)
-			if not f or f.name == name then
-				local flt = B.get_fluid_filter(i)
-				if not flt or flt.name == name then
-					local have = f and f.amount or 0
-					local n = math.min(amount - put, M.capacity(entity, i) - have)
-					if n > FLUID_EPS then
-						local t = temperature
-						if have > 0 and f.temperature and t then t = (f.temperature * have + t * n) / (have + n)
-						elseif have > 0 then t = f.temperature end
-						B.set_fluid(i, { name = name, amount = have + n, temperature = t })
-						local now = B.get_fluid(i)
-						put = put + math.max(0, (now and now.name == name and now.amount or 0) - have)
-					end
+		local f = B.get_fluid(i)
+		if not f or f.name == name then
+			local flt = B.get_fluid_filter(i)
+			if not flt or flt.name == name then
+				local have = f and f.amount or 0
+				local n = math.min(amount - put, M.capacity(entity, i) - have)
+				if n > FLUID_EPS and M.box_kind(entity, i) ~= "output" then
+					local t = temperature
+					if have > 0 and f.temperature and t then t = (f.temperature * have + t * n) / (have + n)
+					elseif have > 0 then t = f.temperature end
+					B.set_fluid(i, { name = name, amount = have + n, temperature = t })
+					local now = B.get_fluid(i)
+					put = put + math.max(0, (now and now.name == name and now.amount or 0) - have)
 				end
 			end
 		end
@@ -206,13 +195,11 @@ function M.extract_fluid(entity, name, amount, crafter)
 	local taken = 0
 	for i = entity.fluids_count, 1, -1 do
 		if amount - taken <= FLUID_EPS then break end
-		if M.box_kind(entity, i) ~= "output" then
-			local f = B.get_fluid(i)
-			if f and f.name == name and f.amount > 0 then
-				local n = math.min(amount - taken, f.amount)
-				M.set_fluid(entity, i, f.amount - n > FLUID_EPS and { name = name, amount = f.amount - n, temperature = f.temperature } or nil)
-				taken = taken + n
-			end
+		local f = B.get_fluid(i)
+		if f and f.name == name and f.amount > 0 and M.box_kind(entity, i) ~= "output" then
+			local n = math.min(amount - taken, f.amount)
+			M.set_fluid(entity, i, f.amount - n > FLUID_EPS and { name = name, amount = f.amount - n, temperature = f.temperature } or nil)
+			taken = taken + n
 		end
 	end
 	return taken

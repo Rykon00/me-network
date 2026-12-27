@@ -1,4 +1,8 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.7.15
+  Bugfixes:
+    - ME Export Bus: a machine whose recipe needs two fluids gets both of them again (issue #897, reported by Dion). A chemical plant on Sulfur got water but no petroleum gas, and stood at "Fluid ingredient shortage" while the bus said "Working.", as soon as an export bus had filled another chemical plant on a recipe with one fluid ingredient and a fluid product, such as Sulfuric acid or Lubricant. An oil refinery on Advanced oil processing got no crude oil after one on Basic oil processing. In the other order fluid could still go into a machine's output box when the bus had the product as a filter. The mod remembered which fluid boxes of a machine are inputs per type of machine, but that depends on the recipe; it now asks each machine. The same holds for what a Crafting Card job hands to an export bus's machine and for what an ME P2P Tunnel carries into a machine. The bug came with 0.7.12.
+---------------------------------------------------------------------------------------------------
 Version: 0.7.14
 Date: 2026-12-22
   Features:
