@@ -1300,6 +1300,18 @@ local function pattern_number(d)
 end
 M.pattern_number = pattern_number
 
+--- Issue #896: what of a pattern's quality its slot button shows: the game's "any quality" icon in the upper left corner for
+--- a pattern for all qualities, the quality's own badge for a pattern of one (the slot looked like a normal one's).
+function M.pattern_badge(button, d)
+	if d.all_qualities then
+		local icon = button.add{ type = "sprite", name = "fork_me_all_qualities", sprite = "utility/any_quality",
+			ignored_by_interaction = true, resize_to_sprite = false }
+		icon.style.width, icon.style.height, icon.style.top_margin = 16, 16, 16
+	elseif d.quality and d.quality ~= "normal" and prototypes.quality[d.quality] then
+		button.quality = d.quality
+	end
+end
+
 --- the status line of a slot (LocalisedString)
 local function slot_status(d)
 	if d.pending then return { "fork-me-pattern.status-pending" } end
@@ -1325,8 +1337,8 @@ local function build_provider_slots(box, entity)
 		local d = info.slots[slot]
 		local tags = G.act("prov_slot", { slot = slot })
 		if d then
-			t.add{ type = "sprite-button", sprite = pattern_sprite(d), tooltip = slot_tooltip(d), tags = tags, number = pattern_number(d),
-				style = d.pending and "yellow_slot_button" or d.ok and "slot_button" or "red_slot_button" }
+			M.pattern_badge(t.add{ type = "sprite-button", sprite = pattern_sprite(d), tooltip = slot_tooltip(d), tags = tags,
+				number = pattern_number(d), style = d.pending and "yellow_slot_button" or d.ok and "slot_button" or "red_slot_button" }, d)
 		else
 			t.add{ type = "sprite-button", style = "slot_button", tooltip = { "fork-me-gui.provider-empty-tooltip" }, tags = tags }
 		end
@@ -1339,6 +1351,7 @@ local function build_provider_slots(box, entity)
 			local desc = first and type(first.key) == "string" and autocraft.describe(first.key)
 			name = { "fork-me-pattern.name-processing", desc and desc.localised_name or "?" }
 		end
+		if d and d.all_qualities then name = { "fork-me-pattern.name-all-qualities", name } end       -- (issue #896)
 		local l = t.add{ type = "label", caption = name }
 		l.style.width = 170
 		G.label(t, d and slot_status(d) or "", 200)
