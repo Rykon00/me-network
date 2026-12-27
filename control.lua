@@ -401,6 +401,7 @@ script.on_event(defines.events.on_player_armor_inventory_changed, refill_player)
 --- Factorissimo's recursion research decides which factories in factories it runs (scripts/fork-me-factorissimo.lua)
 script.on_event({ defines.events.on_research_finished, defines.events.on_research_reversed }, function(event)
 	fork_factorissimo.on_research(event)
+	fork_ae2.on_research(event)                         -- (issue #896: a quality for the patterns of all qualities)
 end)
 
 script.on_event(defines.events.on_runtime_mod_setting_changed, function(event)
