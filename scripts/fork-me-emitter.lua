@@ -182,7 +182,7 @@ local function clean_signal(sig)
 	local t = sig.type or "item"
 	local protos = ({ item = prototypes.item, fluid = prototypes.fluid, virtual = prototypes.virtual_signal })[t]
 	local name = sig.name
-	if t == "item" and not prototypes.item[name] then name = N.live_key(name) end   -- (issue #503: a replaced item)
+	if t == "item" and not N.item_exists(name) then name = N.live_key(name) end   -- (issue #503: a replaced item)
 	if not (protos and name and protos[name]) then return nil end
 	return { type = t, name = name }
 end

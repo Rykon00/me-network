@@ -106,7 +106,7 @@ fluid boxes before it sets a recipe). Standalone it is a copy of `assembling-mac
 speed 2.5, 375 kW. Since issue #560 it is a member of the ME network (it carries it like a cable) and gets a `void` energy
 source whatever the base has: the ME Controller draws `def.energy_usage` while it crafts and a thirtieth of it while idle.
 
-### `ME_NETWORK.replace_item(old, new)`
+### `ME_NETWORK.replace_item(old, new, always)`
 
 Since issue #503: tells the network that the calling mod removed or renamed the item `old` and that `new` replaces it,
 usually next to the JSON migration (`migrations/*.json`, `"item": [["old", "new"]]`) that renames it in the game. A JSON
@@ -119,7 +119,9 @@ everything it holds under `old` under `new`: the contents of the cells (in drive
 Workbench), the snapshots of the storage buses, partitions, patterns, the filters and rows of buses, interfaces, level
 maintainers, emitters and circuit interfaces, crafting jobs. Counts are added to what it already held of `new`; quality
 and the tags of an item with tags are kept. While `old` still exists the call changes nothing (a migration may rename
-an item that its mod keeps: what the network stores of it keeps its name). A chain `a -> b`, `b -> c` is followed. A
+an item that its mod keeps: what the network stores of it keeps its name), unless `always` is true (since 0.7.15): then
+the network treats `old` as gone although the game has an item of that name. That is for a mod that renames its item because
+the old name belongs to someone else (Gregtorio's part `copper-wire` replaced Factorio's wire tool of that name). A chain `a -> b`, `b -> c` is followed. A
 cell item outside the network (in a chest, in the player's inventory) is converted the same way when it goes into a
 drive. Items removed without a replacement are dropped, as the game drops them from inventories, with a log line
 `ME-REMOVED-ITEM <name> <count>` (a replaced one: `ME-REPLACED-ITEM <name> <new> <count>`).
@@ -127,6 +129,8 @@ drive. Items removed without a replacement are dropped, as the game drops them f
 ```lua
 -- Gregtorio Continued, issue #370: the apatite lens became the green sapphire lens
 ME_NETWORK.replace_item("apatite-lens", "green-sapphire-lens")
+-- issue #895: the copper wire part gave its name back to Factorio's wire tool, which stays an item
+ME_NETWORK.replace_item("copper-wire", "gt-copper-wire", true)
 ```
 
 ### `ME_NETWORK.set_machine_family(def)`

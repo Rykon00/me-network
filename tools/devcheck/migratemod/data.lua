@@ -10,6 +10,7 @@ if stage ~= "none" then
 		item("devcheck-renamed-item")
 		item("devcheck-removed-item")
 	elseif ME_NETWORK.replace_item then
-		ME_NETWORK.replace_item("devcheck-renamed-item", "devcheck-new-item")
+		if stage == "kept" then item("devcheck-renamed-item") end
+		ME_NETWORK.replace_item("devcheck-renamed-item", "devcheck-new-item", stage == "kept")
 	end
 end
