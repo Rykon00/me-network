@@ -26,6 +26,8 @@
                                                             # the planner on every recipe of the game as deep trees
     python tools/devcheck/devcheck.py bench --feed-only          # issue #752: a chain of three pattern steps, the machines'
                                                             # utilisation per step
+    python tools/devcheck/devcheck.py bench --patterns-only      # issue #896: 100 providers with 9 patterns each, of normal
+                                                            # quality against for all qualities, with and without jobs
     python tools/devcheck/devcheck.py bench --tunnels-only [--idle]
                                                             # issue #629: one provider reaching 64 machines through
                                                             # ME P2P tunnels against 16 providers with 4 neighbours
@@ -1323,6 +1325,7 @@ RUNTIME_TESTS = (
     ("BLOCKING", "ME Pattern Provider blocking mode (issue #335)"),
     ("LOCK", "ME Pattern Provider lock until the result is back (issue #346)"),
     ("QUALITYCRAFT", "Autocrafting in every quality (issue #352)"),
+    ("ALLQUALITY", "Encoded patterns for all qualities (issue #896)"),
     ("GROUPBUS", "Group Filter Card on the import and export bus (issue #363)"),
     ("BUSCARDS", "Capacity, Fuzzy and Inverter Card on the import and export bus (issue #413)"),
     ("CRAFTCARD", "Crafting Card on the export bus and the interface (issue #411)"),
@@ -1406,6 +1409,7 @@ RUNTIME_TESTS = (
 
 
 FEED_MACHINES = 27              # issue #752: the machines of the feed scene (benchmod: nine per step of the chain)
+PATTERN_PROVIDERS = 100         # issue #896: the providers of the patterns scene (benchmod: 9 patterns and 4 machines each)
 TUNNEL_MACHINES = 64            # issue #629: the machines of the tunnel scene (benchmod: one provider, or 16 with 4 each)
 SAVELOAD_TICK = 500             # the runtime map is saved at this tick of a server run and loaded again (issue #38)
 
@@ -2435,6 +2439,8 @@ def variant_name(v):
     parts = []
     if v.get("tunnel") is not None:                 # (issue #629: the tunnel scene's two layouts)
         parts.append("tunnel" if v["tunnel"] else "neighbours")
+    if v.get("patterns"):                           # (issue #896: providers full of normal patterns, or for all qualities)
+        parts.append(v["patterns"])
     if v.get("feed"):                               # (issue #752: the chain, or one of its steps on its own)
         parts.append(v["feed"])
     if v.get("carry"):                              # (issue #633: the carry scene's two ways)
@@ -2465,6 +2471,8 @@ def bench_config(a, scene, size, variant, profile):
            # issue #629: the tunnel scene's layout: one provider reaching its machines through ME P2P tunnels, or providers with
            # the machines next to them
            "tunnel": bool(variant.get("tunnel")) if scene == "tunnels" else None,
+           # issue #896: the patterns scene's patterns: "plain" (normal quality) or "all" (for all qualities)
+           "patterns": variant.get("patterns") if scene == "patterns" else None,
            # issue #633: the carry scene's way: "tunnels" (ME P2P tunnels on their own) or "buses" (import and export buses)
            "carry": variant.get("carry") if scene == "carry" else None,
            # issue #752: the feed scene's chain of three steps, or one step on its own ("fluid", "items", "processing")
@@ -2503,7 +2511,7 @@ def bench_map(a, cfg, mod_dir, mapfile, gregtorio=None):
     machine = re.search(r"System info: \[(.*?)\]", log)
     strip = re.search(r"DEVCHECK-BENCH-STRIP (\d+)", log)
     out = {"scene": cfg["scene"], "size": cfg["size"],
-           "variant": {k: cfg[k] for k in ("idle", "networks", "noent", "base", "tunnel", "carry", "feed") if cfg.get(k) is not None},
+           "variant": {k: cfg[k] for k in ("idle", "networks", "noent", "base", "tunnel", "carry", "feed", "patterns") if cfg.get(k) is not None},
            "setup": setup[0], "build": build.group(1) if build else None, "save_bytes": Path(mapfile).stat().st_size,
            "runs": [], "machine": machine.group(1) if machine else None, "window": cfg["window"],
            "stripped": int(strip.group(1)) if strip else None}
@@ -2541,6 +2549,9 @@ def bench_run(a, cfg, mod_dir, mapfile, profile=False, gregtorio=None, label="")
            # (issue #708: what the ship's steps and the outposts' check found)
            "errors": (re.findall(r"(Error.*|non-recoverable.*)", log) + re.findall(r"DEVCHECK-BENCH-SHIP-FAIL (.*)", log))[:3],
            "outposts": bench_json(log, "OUTPOSTS")}
+    if cfg["scene"] == "patterns":                        # (issue #896)
+        m = re.search(r"DEVCHECK-BENCH-REBUILD (\d+) Duration: ([\d.]+)ms", log)
+        run["rebuild"] = {"ms": float(m.group(2))} if m else None
     if cfg["scene"] == "planner":
         run["plan"] = plan_report(log)
     if cfg.get("slice"):
@@ -2628,6 +2639,7 @@ def summarize(res):
     s["service"] = med_tree([r.get("service") for r in runs])
     s["load"] = med_tree([r.get("load") for r in runs])
     s["burst"] = med_tree([r.get("burst") for r in runs])
+    s["rebuild"] = med_tree([r.get("rebuild") for r in runs])
     plans = [r.get("plan") for r in runs if r.get("plan")]
     if plans:
         s["plan"] = plans[0]
@@ -2709,7 +2721,7 @@ def bench(a):
     print(results["factorio"])
     problems = []
     plan = []                                              # (scene, size, variant)
-    if not (a.planner_only or a.tunnels_only or a.carry_only or a.feed_only):
+    if not (a.planner_only or a.tunnels_only or a.carry_only or a.feed_only or a.patterns_only):
         for scene in ["me"] + (["inserters", "robots"] if a.reference else []):
             for entry in sizes:
                 size, base = size_variant(entry)
@@ -2731,6 +2743,10 @@ def bench(a):
         for idle in ([False, True] if a.idle else [False]):
             for tunnel in (True, False):
                 plan.append(("tunnels", TUNNEL_MACHINES, {"tunnel": tunnel, **({"idle": True} if idle else {})}))
+    if a.patterns or a.patterns_only:                 # (issue #896)
+        for idle in (False, True):
+            for kind in ("plain", "all"):
+                plan.append(("patterns", PATTERN_PROVIDERS, {"patterns": kind, **({"idle": True} if idle else {})}))
     if a.feed or a.feed_only:                         # (issue #752: the chain of three kinds of pattern steps)
         for way in ("chain", "fluid", "items", "processing"):
             plan.append(("feed", FEED_MACHINES, {"feed": way}))
@@ -2872,6 +2888,11 @@ def print_bench(results):
         if s["scene"] == "carry":                      # (issue #633)
             print(f"  {scene_label(s)}: {tp.get('item_lines')} item and {tp.get('fluid_lines')} fluid lines, items into the sinks "
                   f"{fmt(tp.get('items_per_s'), 1)}/s")
+            continue
+        if s["scene"] == "patterns":                   # (issue #896)
+            print(f"  {scene_label(s)} {s['size']}: {tp.get('providers')} providers, {tp.get('machines')} machines, "
+                  f"{tp.get('craftable')} craftable items, crafts {fmt(tp.get('crafts_per_s'), 1)}/s; the network's patterns made "
+                  f"anew {fmt((s.get('rebuild') or {}).get('ms'), 2)} ms")
             continue
         if s["scene"] == "tunnels":                    # (issue #629)
             print(f"  {scene_label(s)} {s['size']}: {tp.get('providers')} providers, {tp.get('machines')} machines "
@@ -3205,6 +3226,10 @@ def main():
                    "machines through ME P2P tunnels and %d providers with 4 machines next to each (with --idle: also without "
                    "jobs)" % (64, 16))
     p.add_argument("--tunnels-only", action="store_true", help="only the tunnel scene (with --idle: also without jobs)")
+    p.add_argument("--patterns", action="store_true", help="issue #896: also the patterns scene, %d pattern providers with 9 "
+                   "crafting patterns and 4 ME Molecular Assemblers each, of normal quality and for all qualities, with jobs and "
+                   "without; also what making the network's patterns anew costs" % PATTERN_PROVIDERS)
+    p.add_argument("--patterns-only", action="store_true", help="only the patterns scene")
     p.add_argument("--carry", action="store_true", help="issue #633: also the carry scene, 40 item and 20 fluid lines (a source, "
                    "four sinks) carried by ME P2P tunnels on their own and by an import bus and four export buses")
     p.add_argument("--carry-only", action="store_true", help="only the carry scene")

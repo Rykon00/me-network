@@ -12,6 +12,8 @@
 ---     recipes), the raw materials in cells; the planner and a job start are timed on the deepest items.
 ---   scene "tunnels" (issue #629): 64 ME Molecular Assemblers of one pattern, reached by one provider through ME P2P tunnels
 ---     (`tunnel`) or by 16 providers with four next to each; jobs keep them busy (none with `idle`).
+---   scene "patterns" (issue #896): 100 pattern providers full of crafting patterns (9 each, 4 ME Molecular Assemblers next to
+---     each), either of normal quality (`patterns` "plain") or for all qualities ("all"); with jobs or without (`idle`).
 ---   scene "feed" (issue #752): a chain of a fluid crafting step, an item crafting step and a processing step, nine
 ---     assembling machines each with recipes of a tenth of a second; one job; the machines' utilisation per stage.
 ---   scene "carry" (issue #633): 40 item and 20 fluid lines, one source and four sinks each, carried by ME P2P tunnels on
@@ -514,10 +516,10 @@ local function insert_cell(drive, name, items, slot)
 	inv.destroy()
 end
 
-local function give_pattern(provider, recipe)
+local function give_pattern(provider, recipe, all)
 	local inv = game.create_inventory(2)
 	inv.insert{ name = "me-blank-pattern", count = 1 }
-	local where, why = remote.call("gregtorio-me-pattern-terminal", "encode_def", inv, nil, { kind = "crafting", recipe = recipe })
+	local where, why = remote.call("gregtorio-me-pattern-terminal", "encode_def", inv, nil, { kind = "crafting", recipe = recipe, all_qualities = all })
 	local stack = inv.find_item_stack("me-encoded-pattern")
 	if not (where and stack and remote.call(AC, "insert_pattern", provider, stack)) then
 		fail("pattern " .. recipe .. ": " .. tostring(why))
@@ -1394,12 +1396,41 @@ end
 --------------------------------------------------------------------------------
 
 local TUNNEL_MACHINES, TUNNEL_PER_ROW, TUNNEL_STOCK = 64, 8, 400000
+--- issue #896: the patterns scene is the neighbours layout with PQ.PROVIDERS providers, each full of patterns: PQ.recipes gives
+--- every item recipe of the molecular assembler, provider i takes PQ.SLOTS of them from the i-th on (the jobs' recipe first)
+local PQ = { PROVIDERS = 100, SLOTS = 9, REBUILDS = 20 }
+function PQ.recipes(first)
+	local cats, list = prototypes.entity["me-molecular-assembler"].crafting_categories, {}
+	for name, r in pairs(prototypes.recipe) do
+		local fr = game.forces.player.recipes[name]
+		local ok = fr and fr.enabled and not r.hidden and name ~= first and cats[V.categories(r)[1]] and #r.ingredients > 0 and #r.products > 0
+		for _, l in pairs(ok and { r.ingredients, r.products } or {}) do
+			for _, e in pairs(l) do if e.type == "fluid" then ok = false end end
+		end
+		if ok then list[#list + 1] = name end
+	end
+	table.sort(list)
+	return list
+end
+--- what one change of a provider costs: its priority set (which makes the network's patterns anew), the list of craftable items read
+function PQ.rebuilds(b)
+	local p = helpers.create_profiler()
+	local n = 0
+	for i = 1, PQ.REBUILDS do
+		remote.call(AC, "set_priority", b.providers[1], i % 2)
+		n = #remote.call(AC, "craftable", b.anchor)
+	end
+	p.stop()
+	p.divide(PQ.REBUILDS)
+	log({ "", "DEVCHECK-BENCH-REBUILD ", n, " ", p })
+	return n
+end
 local function build_tunnels()
 	local b = storage.b
 	research_all(game.forces.player)
 	fit_lists()
 	local recipe = prototypes.recipe[PAIR_RECIPES[1]]
-	local rows = C.tunnel and TUNNEL_MACHINES / TUNNEL_PER_ROW or TUNNEL_MACHINES / 16
+	local rows = C.patterns and PQ.PROVIDERS / 4 or C.tunnel and TUNNEL_MACHINES / TUNNEL_PER_ROW or TUNNEL_MACHINES / 16
 	local width = C.tunnel and 3 * TUNNEL_PER_ROW + 2 or 18
 	new_surface(width + 32, 16 + 6 * rows)
 	b.machines, b.providers, b.job_keys, b.slots, b.cpus = {}, {}, {}, {}, {}
@@ -1453,7 +1484,13 @@ local function build_tunnels()
 			if not remote.call("gregtorio-me-p2p", "bind_output", o, f) then fail("an output tunnel was not bound") end
 		end
 	end
-	for _, prov in ipairs(b.providers) do give_pattern(prov, recipe.name) end
+	local more = C.patterns and PQ.recipes(recipe.name) or {}
+	for i, prov in ipairs(b.providers) do
+		give_pattern(prov, recipe.name, C.patterns == "all" or nil)
+		for k = 0, C.patterns and PQ.SLOTS - 2 or -1 do
+			give_pattern(prov, more[(i + k - 1) % #more + 1], C.patterns == "all" or nil)
+		end
+	end
 	if drive then
 		local ing = recipe.ingredients[1]
 		insert_cell(drive, "me-256k-storage-cell", { [ing.name] = TUNNEL_STOCK }, 1)
@@ -1462,7 +1499,7 @@ local function build_tunnels()
 		for _ = 1, 2 do b.job_keys[#b.job_keys + 1] = { anchor = b.anchor, key = recipe.products[1].name } end
 	end
 	local net = remote.call(NET, "network", b.anchor)
-	log_json("SETUP", { scene = "tunnels", size = C.size, tunnel = C.tunnel or false, idle = C.idle or false, recipe = recipe.name,
+	log_json("SETUP", { scene = C.scene, patterns = C.patterns, recipes = #more, size = C.size, tunnel = C.tunnel or false, idle = C.idle or false, recipe = recipe.name,
 		providers = #b.providers, machines = #b.machines, members = #members, network_ok = net and net.ok or false,
 		entities = #surface().find_entities_filtered{}, fails = fails })
 end
@@ -1488,7 +1525,7 @@ local function report_tunnels(b, p0, p1)
 		reached = reached + (slot and slot.machines or 0)
 	end
 	return { seconds = secs, providers = #b.providers, machines = #b.machines, reached = reached, crafts_per_s = crafts / secs,
-		working = working }
+		working = working, craftable = C.patterns and PQ.rebuilds(b) or nil }
 end
 
 --------------------------------------------------------------------------------
@@ -3243,7 +3280,7 @@ script.on_init(function()
 	storage.b = { phase = "warmup" }
 	if C.scene == "me" then build_me()
 	elseif C.scene == "planner" then build_planner()
-	elseif C.scene == "tunnels" then build_tunnels()                 -- (issue #629)
+	elseif C.scene == "tunnels" or C.scene == "patterns" then build_tunnels()      -- (issues #629, #896)
 	elseif C.scene == "carry" then build_carry()                     -- (issue #633)
 	elseif C.scene == "feed" then FEED.build()                       -- (issue #752)
 	elseif C.scene == "inserters" then build_inserters()
@@ -3279,7 +3316,7 @@ end
 local function probe(b)
 	if C.scene == "me" then return probe_me(b) end
 	if C.scene == "planner" then return { tick = game.tick, world = count_world(), crafted = crafted(), slots = {} } end
-	if C.scene == "tunnels" then return probe_tunnels(b) end
+	if C.scene == "tunnels" or C.scene == "patterns" then return probe_tunnels(b) end
 	if C.scene == "carry" then return probe_carry(b) end
 	if C.scene == "feed" then return FEED.probe(b) end
 	return probe_native(b)
@@ -3290,7 +3327,7 @@ end
 script.on_nth_tick(math.min(C.warmup / 2, SAMPLE_TICKS), function(event)
 	local b = storage.b
 	local tick = event.tick
-	if tick == C.warmup / 2 and (C.scene == "me" or C.scene == "tunnels" or C.scene == "feed") and not C.noent then
+	if tick == C.warmup / 2 and (C.scene == "me" or C.scene == "tunnels" or C.scene == "patterns" or C.scene == "feed") and not C.noent then
 		start_jobs(b)
 	elseif tick == C.warmup then
 		if C.scene == "me" then refill(b) end
@@ -3308,11 +3345,11 @@ script.on_nth_tick(math.min(C.warmup / 2, SAMPLE_TICKS), function(event)
 		log("DEVCHECK-BENCH-PROBE1 " .. game.tick)
 		if C.scene == "me" then log_json("THROUGHPUT", report_me(b, b.p0, p1))
 		elseif C.scene == "planner" then log_json("THROUGHPUT", report_planner(b, b.p0, p1))
-		elseif C.scene == "tunnels" then log_json("THROUGHPUT", report_tunnels(b, b.p0, p1))
+		elseif C.scene == "tunnels" or C.scene == "patterns" then log_json("THROUGHPUT", report_tunnels(b, b.p0, p1))
 		elseif C.scene == "carry" then log_json("THROUGHPUT", report_carry(b, b.p0, p1))
 		elseif C.scene == "feed" then log_json("THROUGHPUT", FEED.report(b, b.p0, p1))
 		else log_json("THROUGHPUT", report_native(b, b.p0, p1)) end
-		if C.scene == "me" or C.scene == "planner" or C.scene == "tunnels" or C.scene == "carry" or C.scene == "feed" then
+		if C.scene == "me" or C.scene == "planner" or C.scene == "tunnels" or C.scene == "patterns" or C.scene == "carry" or C.scene == "feed" then
 			log_json("SERVICE", service_report(b, b.p0, p1))
 		end
 		b.p0 = nil
