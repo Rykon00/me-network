@@ -3438,6 +3438,42 @@ function M.top_up(job, net, lease, step, s)
 	return true
 end
 
+--- Issue #906: does a machine work for the job? A step that hands out, collects or is credited nothing is no standstill while
+--- a machine of the job crafts (a batch, or one craft, of more than 5 minutes), nor while a machine that a waiting step could
+--- use crafts for another job. Looked at every WORK_CHECK steps without progress (STALL_STEPS is a multiple of it): the crafts
+--- finished and the progress of the running one against the last look, so a machine that stands still (no power, output full)
+--- does not count, whatever its progress. The last look is in `lease.seen` and `job.watch` (unit -> value).
+M.WORK_CHECK = 15
+function M.machines_work(s, job, net)
+	local works = false
+	for _, lease in ipairs(job.leases) do
+		local m = lease.machine
+		if m.valid then
+			local now = m.products_finished + m.crafting_progress
+			if lease.seen and lease.seen ~= now then works = true end
+			lease.seen = now
+		end
+	end
+	local was, watch = job.watch, nil
+	if not works and job.mwait and #job.mwait > 0 then
+		local targets_of = (ensure_patterns(s)[net.id] or NO_PATTERNS).targets
+		for _, i in ipairs(job.mwait) do
+			local step = job.steps[i]
+			for _, t in ipairs(step and step.issued < step.runs and targets_of[step.pid] or {}) do
+				local by, e = s.busy[t.unit], t.entity
+				if by and by ~= job.id and t.mode ~= "chest" and e.valid then
+					local now = e.products_finished + e.crafting_progress
+					if was and was[t.unit] and was[t.unit] ~= now then works = true end
+					watch = watch or {}
+					watch[t.unit] = now
+				end
+			end
+		end
+	end
+	job.watch = watch
+	return works
+end
+
 --- `work.ops`: machine interactions left for this job in this step (counted down)
 local function job_step(s, job, work)
 	if job.status == "queued" and not job.closing then return end
@@ -3755,6 +3791,7 @@ local function job_step(s, job, work)
 			end
 		end
 		job.idle = job.idle + 1
+		if job.idle % M.WORK_CHECK == 0 and M.machines_work(s, job, net) then job.idle = 0 end       -- (issue #906)
 		if job.idle > STALL_STEPS then
 			job.stalled = job.wait == "machine" and M.collect_waits(s, job) or nil      -- (issue #904: what the failed job shows)
 			begin_closing(s, job, "failed", { "fork-me-craft.reason-stalled",

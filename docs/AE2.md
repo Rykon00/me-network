@@ -2054,7 +2054,7 @@ the **chests** next to the provider, so that the inputs of two patterns never mi
   is empty.
 
 A job that waits for such a chest shows "Waiting for the chest of a provider in blocking mode to be emptied" and tries
-another machine or chest of the pattern meanwhile; like any wait, no progress at all for 5 minutes fails it. **Machines**
+another machine or chest of the pattern meanwhile; like any wait, no progress at all for 5 minutes fails it (a working machine is progress, see below). **Machines**
 are not affected: a machine next to a provider gets work only when it is idle and no job uses it, which blocks it already.
 A chest next to two providers that hold the same pattern follows the mode of the first of them in the pattern order.
 The mode goes with blueprints, settings paste and clones.
@@ -2118,6 +2118,10 @@ first one. Equal patterns in two providers are one pattern: its machines are poo
 * **Dedicate them to the network.** While a job runs the CPU puts ingredients into the machine
   and takes its products out, and crafting patterns change its recipe. Do not feed them with inserters, belts or
   pipes as well.
+* **Slow recipes** (issue #906): a job fails after 5 minutes without progress, and a machine that is crafting is progress,
+  for the job it works for and for a job that waits for this machine. So a craft or a batch may take longer than 5 minutes,
+  and a job may wait its turn as long as the machines work. A machine that stands still (no power, output full) does not
+  count.
 * A provider that is not connected to the network, or that touches no machine, makes no pattern; its patterns stay
   in it. ME Molecular Assemblers connect the network (issue #560), so a block of providers and assemblers needs no cable
   inside: one cable or ME block at its edge is enough. Two networks that touch through an assembler are one network (with two
