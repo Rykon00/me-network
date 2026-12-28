@@ -196,7 +196,10 @@ return function(H)
 			expect(ok, "the terminal window did not open: " .. tostring(err))
 			if not ok then return finish() end
 			local function check(r, where)
-				expect(has(r.status, "fork-me-craft.wait-machine-named") and has(r.status, "Devcheck family"), where .. ": the status: " .. line(r.status))
+				--- (issue #907: the row names the machine right after its icon, the tooltip has the full text)
+				local short = part(r.status, "fork-me-craft.row-wait-machine")
+				expect(short and has(short[2], "Devcheck family"), where .. ": the status: " .. line(r.status))
+				expect(has(part(r.status_tip, "fork-me-craft.wait-machine-named"), "Devcheck family"), where .. ": the tooltip's first line: " .. line(r.status_tip))
 				expect(starts_with(r.status, "[entity=zz-devcheck-family-"), where .. ": the status does not start with the machine's icon: " .. line(r.status))
 				expect(not has(r.status_tip, "entity-name.me-molecular-assembler"),
 					where .. ": the tooltip names the assembler of the other step: " .. line(r.status_tip))
@@ -256,14 +259,15 @@ return function(H)
 			remote.call(GUI, "stand_in_open_entity", WHO, sc.term)
 			local r, g = row(st.j1)
 			expect(g == "attention", "the failed job is under " .. g)
-			expect(starts_with(r.status, "[entity=zz-devcheck-family-") and has(r.status, "fork-me-craft.stalled-machine"), "the failed job's status: " .. line(r.status))
+			expect(starts_with(r.status, "[entity=zz-devcheck-family-") and has(part(r.status, "fork-me-craft.row-failed-machine"), "Devcheck family")
+				and has(r.status_tip, "fork-me-craft.stalled-machine"), "the failed job's status: " .. line({ r.status, r.status_tip }))
 			local s2 = part(r.status_tip, "fork-me-craft.wait-step-all-busy")
 			expect(has(r.status_tip, "fork-me-craft.wait-when-failed") and s2 and s2[3] == 2, "the failed job's tooltip: " .. line(r.status_tip))
 			--- J4: no machine is left
 			local w = w4[1] or {}
 			expect(#w4 == 1 and w.key == CABLE and w.left == 1 and w.total == 0 and w.why == "no-machine" and #w.machines == 0, "J4 without its machine: " .. line(w4))
 			r = row(st.j4)
-			local s4 = part(r.status, "fork-me-craft.wait-machine-for")
+			local s4 = part(r.status, "fork-me-craft.row-wait-machine-for") and part(r.status_tip, "fork-me-craft.wait-machine-for")
 			expect(s4 ~= nil and part(r.status_tip, "fork-me-craft.wait-step-none") ~= nil and has(r.status_tip, "fork-me-pattern.status-no-machine"),
 				"J4's row without a machine: " .. line({ r.status, r.status_tip }))
 			--- a failed job of an older save: its reason alone
