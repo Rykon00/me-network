@@ -723,9 +723,11 @@ local VIEW = {
 	__index = function(v, k)
 		local e = rawget(v, "entity")
 		local x
-		if k == "recipe" then
-			local r = e.get_recipe()
-			x = r and r.name or false
+		if k == "recipe" or k == "rquality" then                  -- (issue #896: and the set recipe's quality)
+			local r, q = e.get_recipe()
+			rawset(v, "recipe", r and r.name or false)
+			rawset(v, "rquality", r and (q and q.name or "normal") or false)
+			return rawget(v, k)
 		elseif k == "input_slots" then
 			local inp = input_inventory(e)
 			x = inp and #inp or false
@@ -1216,6 +1218,112 @@ function EXT.pushed(s, t, pid, def, runs)
 	end
 end
 
+--- Issue #896: a pattern for all qualities (`all_qualities`, scripts/fork-me-patterns.lua) is one slot that stands for a
+--- plain pattern per quality the force has unlocked. Only this part of the module knows it: the scan notes with the slot
+--- which qualities those are (`quals`, their names joined) and rebuild_patterns puts the plain pattern of each into the
+--- network's table, so the planner, the jobs and the machines work with plain patterns as before. A quality unlocked later
+--- changes `quals` at the next scan of the provider (M.on_research asks for one at once).
+--- EXT.unlocked: the names of the qualities `force` has unlocked, joined with commas, normal first and always.
+function EXT.unlocked(force)
+	local names = {}
+	for i, q in ipairs(P.qualities()) do
+		if i == 1 or force.is_quality_unlocked(q) then names[#names + 1] = q end
+	end
+	return table.concat(names, ",")
+end
+
+--- The plain patterns of `def` (a normalized pattern for all qualities) in the qualities `quals` (EXT.unlocked), normal first:
+--- { { q, id, def, fixed (P.in_quality), same = its ingredients are normal's in another quality, so the same machines take
+--- it } }. Made once per definition and set of qualities (weak, per load, a pure function of both), so the caches per
+--- definition (def_facts, def_yield, ...) keep the plain patterns too.
+EXT.variant_cache = setmetatable({}, { __mode = "k" })
+function EXT.variants(def, quals)
+	local c = EXT.variant_cache[def]
+	if not c then
+		c = { by = {}, lists = {} }
+		EXT.variant_cache[def] = c
+	end
+	local list = c.lists[quals]
+	if not list then
+		list = {}
+		for q in quals:gmatch("[^,]+") do
+			local v = c.by[q]
+			if v == nil then
+				local d, fixed = P.in_quality(def, q)
+				v = d and { q = q, id = P.id_of(d), def = d, fixed = fixed, same = #d.inputs == #def.inputs } or false
+				c.by[q] = v
+			end
+			if v then list[#list + 1] = v end
+		end
+		c.lists[quals] = list
+	end
+	return list
+end
+
+--- the target entries of pattern `def` among the machines `around` a provider (their views), and the first reason of one
+--- that cannot
+function EXT.slot_targets(p, around, def)
+	local targets, reason, treason = {}, nil, nil
+	for _, v in ipairs(around) do
+		local t, r = target_for(v, def)
+		--- issue #629: a machine reached through tunnels only needs the tunnels of the pattern's ingredients. Issue
+		--- #650: asked only of a machine that takes the pattern otherwise, and its reason is named before any other
+		--- (an assembler that cannot craft the recipe at all said "fluid tunnel" for the chemical plant that can)
+		if t and v.via then
+			r = EXT.tunnel_problem(v, def)
+			if r then t, treason = nil, treason or r end
+		end
+		if t then t.prov = p.unit end          -- (issue #335: a chest's blocking mode; #429: every target's circuit lock)
+		if t then targets[#targets + 1] = t else reason = reason or r end
+	end
+	return targets, treason or reason
+end
+
+--- The targets of a pattern for all qualities per quality, where they are not `targets` (those of its normal pattern):
+--- { [quality] = target entries }, nil when every quality has the same. They differ for a processing pattern only: when a
+--- row of a fixed quality falls together with one that follows (other amounts per slot), and when the pattern names no
+--- recipe and an assembling machine has one set, which takes its ingredients in its own quality only.
+function EXT.quality_targets(p, around, def, quals, targets)
+	if def.kind ~= "processing" then return nil end
+	local by_hand, out = not def.recipe, nil
+	for _, v in ipairs(EXT.variants(def, quals)) do
+		local list = v.same and targets or EXT.slot_targets(p, around, v.def)
+		if by_hand then
+			local kept = {}
+			for _, t in ipairs(list) do
+				local ok = true
+				if t.mode == "push" then
+					for _, m in ipairs(around) do
+						if m.unit == t.unit then
+							ok = m.type ~= "assembling-machine" or m.rquality == v.q
+							break
+						end
+					end
+				end
+				if ok then kept[#kept + 1] = t end
+			end
+			if #kept < #list then list = kept end
+		end
+		if list ~= targets then
+			out = out or {}
+			out[v.q] = list
+		end
+	end
+	return out
+end
+
+--- whether the targets per quality are those of the last scan (`was`, `now`: EXT.quality_targets)
+function EXT.same_quality_targets(was, now)
+	if not (was and now) then return was == now end
+	for q, list in pairs(now) do
+		local old = was[q]
+		if not old or #old ~= #list then return false end
+		for i, t in ipairs(list) do if old[i].unit ~= t.unit then return false end end
+	end
+	for q in pairs(was) do if not now[q] then return false end end
+	return true
+end
+
 --- Scan a provider: the pattern in each slot, the machines next to it that can do it. The network's patterns are made
 --- again (dirty) when the scan found something else than the last one: the network, the priority, a slot's pattern, its
 --- reason or its machines. Issue #50, lever 6: compared with the last scan's records instead of a signature string
@@ -1229,6 +1337,7 @@ local function scan_provider(p)
 	local old_patterns, old_status = p.patterns or {}, p.status or {}
 	local same = p.net == net_id and p.scanned_priority == priority
 	local patterns, status = {}, {}
+	local quals                                  -- (issue #896: read once, by the first pattern for all qualities)
 	local around = {}
 	if net then
 		for i, m in ipairs(neighbors_of(e)) do around[i] = machine_view(m) end
@@ -1254,24 +1363,24 @@ local function scan_provider(p)
 					same = old_patterns[slot] == nil and was ~= nil and was.reason == "no-network"
 				end
 			else
-				local targets, reason, treason = {}, nil, nil
-				for _, v in ipairs(around) do
-					local t, r = target_for(v, def)
-					--- issue #629: a machine reached through tunnels only needs the tunnels of the pattern's ingredients. Issue
-					--- #650: asked only of a machine that takes the pattern otherwise, and its reason is named before any other
-					--- (an assembler that cannot craft the recipe at all said "fluid tunnel" for the chemical plant that can)
-					if t and v.via then
-						r = EXT.tunnel_problem(v, def)
-						if r then t, treason = nil, treason or r end
-					end
-					if t then t.prov = p.unit end          -- (issue #335: a chest's blocking mode; #429: every target's circuit lock)
-					if t then targets[#targets + 1] = t else reason = reason or r end
-				end
-				reason = treason or reason
-				patterns[slot] = { id = id, def = def, targets = targets, why = reason }
-				local ok = #targets > 0
-				status[slot] = { ok = ok, reason = not ok and (reason or "no-machine") or nil, machines = #targets }
+				local targets, reason = EXT.slot_targets(p, around, def)
+				local pat = { id = id, def = def, targets = targets, why = reason }
+				patterns[slot] = pat
+				local n = #targets
 				same = same and same_scan(old_patterns[slot], id, reason, targets)
+				if def.all_qualities then                         -- (issue #896: usable when one quality has a machine)
+					quals = quals or EXT.unlocked(e.force)
+					pat.quals = quals
+					pat.qtargets = EXT.quality_targets(p, around, def, quals, targets)
+					if pat.qtargets then
+						n = 0
+						for _, v in ipairs(EXT.variants(def, quals)) do n = math.max(n, #(pat.qtargets[v.q] or targets)) end
+						if n == 0 and #targets > 0 then reason = "quality" end
+					end
+					local old = old_patterns[slot]
+					same = same and old.quals == quals and EXT.same_quality_targets(old.qtargets, pat.qtargets)
+				end
+				status[slot] = { ok = n > 0, reason = n == 0 and (reason or "no-machine") or nil, machines = n }
 			end
 		elseif same then
 			same = old_status[slot] == nil
@@ -1331,52 +1440,97 @@ local function provider_order(s)
 	return list
 end
 
---- The patterns of each network: items[key] = { pattern id, ... } (preferred first), defs[id] = pattern,
---- targets[id] = { target entries } (each machine once), ignored = { total, [reason] } (pattern slots the network
---- cannot use).
-local function rebuild_patterns(s)
-	local patterns = {}
-	for _, p in ipairs(provider_order(s)) do
-		if p.net and p.entity.valid then
-			local net = patterns[p.net]
-			if not net then
-				net = { items = {}, defs = {}, targets = {}, ignored = { total = 0 }, seen = {}, prov = {} }
-				patterns[p.net] = net
-			end
-			for slot = 1, slots_of(p) do
-				local st = p.status[slot]
-				local pat = p.patterns[slot]
-				if st and not st.ok then
-					net.ignored.total = net.ignored.total + 1
-					net.ignored[st.reason] = (net.ignored[st.reason] or 0) + 1
-				elseif pat then
-					local id = pat.id
-					net.prov[id] = net.prov[id] or {}
-					if net.prov[id][#net.prov[id]] ~= p.unit then net.prov[id][#net.prov[id] + 1] = p.unit end
-					if not net.defs[id] then
-						net.defs[id] = pat.def
-						net.targets[id] = {}
-						net.seen[id] = {}
-						for _, product in pairs(P.products(pat.def)) do
-							local key = key_of(product)
-							local list = net.items[key] or {}
-							net.items[key] = list
-							local known = false
-							for _, r in pairs(list) do if r == id then known = true end end
-							if not known then list[#list + 1] = id end
-						end
-					end
-					for _, t in ipairs(pat.targets) do
-						if t.entity.valid and not net.seen[id][t.unit] then
-							net.seen[id][t.unit] = true
-							table.insert(net.targets[id], t)
-						end
-					end
-				end
+--- Pattern `def` (id `id`) of a slot of provider `unit` into a network's patterns, with the machines `targets` that make it.
+--- `fixed` (issue #896, a pattern for all qualities in another quality than normal): the outputs it is no source of, so the
+--- planner never uses better ingredients for a fluid or for a row of a fixed quality; an encoded pattern of that quality in
+--- another slot, which has the same id, is a source of all of them (`part`: the ids that lack some).
+function EXT.add_pattern(net, unit, id, def, targets, fixed)
+	net.prov[id] = net.prov[id] or {}
+	if net.prov[id][#net.prov[id]] ~= unit then net.prov[id][#net.prov[id] + 1] = unit end
+	local new = not net.defs[id]
+	if new then
+		net.defs[id] = def
+		net.targets[id] = {}
+		net.seen[id] = {}
+	end
+	if new or net.part[id] then
+		net.part[id] = nil
+		for _, product in pairs(P.products(def)) do
+			local key = key_of(product)
+			if fixed and fixed[key] then
+				net.part[id] = true
+			else
+				local list = net.items[key] or {}
+				net.items[key] = list
+				local known = false
+				for _, r in pairs(list) do if r == id then known = true end end
+				if not known then list[#list + 1] = id end
 			end
 		end
 	end
-	for _, net in pairs(patterns) do net.seen = nil end
+	for _, t in ipairs(targets) do
+		if t.entity.valid and not net.seen[id][t.unit] then
+			net.seen[id][t.unit] = true
+			--- (issue #896: the scan's entries are normal quality's; a processing pattern with a recipe has it switched to its own)
+			if t.recipe and t.quality ~= def.quality and def.recipe == t.recipe then
+				t = { entity = t.entity, unit = t.unit, mode = t.mode, recipe = t.recipe, quality = def.quality, prov = t.prov }
+			end
+			table.insert(net.targets[id], t)
+		end
+	end
+end
+
+--- The usable patterns of provider `p` into its network's: those of one quality (`all` false; the patterns the network cannot
+--- use are counted too), or those for all qualities (issue #896), each in every quality it was scanned with. Returns true
+--- when it has some of the other kind.
+function EXT.collect(patterns, p, all)
+	if not (p.net and p.entity.valid) then return false end
+	local net = patterns[p.net]
+	if not net then
+		net = { items = {}, defs = {}, targets = {}, ignored = { total = 0 }, seen = {}, prov = {}, part = {} }
+		patterns[p.net] = net
+	end
+	local other = false
+	for slot = 1, slots_of(p) do
+		local st = p.status[slot]
+		local pat = p.patterns[slot]
+		if st and not st.ok then
+			if not all then
+				net.ignored.total = net.ignored.total + 1
+				net.ignored[st.reason] = (net.ignored[st.reason] or 0) + 1
+			end
+		elseif pat and not pat.quals then
+			if not all then EXT.add_pattern(net, p.unit, pat.id, pat.def, pat.targets) end
+		elseif pat and not all then other = true
+		elseif pat then
+			for _, v in ipairs(EXT.variants(pat.def, pat.quals)) do
+				local targets = pat.qtargets and pat.qtargets[v.q] or pat.targets
+				if #targets > 0 then EXT.add_pattern(net, p.unit, v.id, v.def, targets, v.fixed) end
+			end
+		end
+	end
+	return other
+end
+
+--- The patterns of each network: items[key] = { pattern id, ... } (preferred first), defs[id] = pattern,
+--- targets[id] = { target entries } (each machine once), ignored = { total, [reason] } (pattern slots the network
+--- cannot use). Issue #896: among providers of one priority the patterns of one quality come before those for all
+--- qualities, so a dedicated machine is used first; a higher priority still goes before both.
+local function rebuild_patterns(s)
+	local patterns = {}
+	local order = provider_order(s)
+	local first, others = 1, false
+	for i, p in ipairs(order) do
+		others = EXT.collect(patterns, p, false) or others
+		local nxt = order[i + 1]
+		if not nxt or (nxt.priority or 0) ~= (p.priority or 0) then
+			if others then
+				for k = first, i do EXT.collect(patterns, order[k], true) end
+			end
+			first, others = i + 1, false
+		end
+	end
+	for _, net in pairs(patterns) do net.seen, net.part = nil, nil end
 	s.patterns = patterns
 	s.dirty = false
 end
@@ -4590,12 +4744,13 @@ function M.record_slot(p, slot)
 	if raw then
 		local def, _, id = normalized(raw)
 		local st = p.status[slot]
-		return { kind = raw.kind, recipe = raw.recipe, inputs = def and def.inputs or raw.inputs,
-			outputs = def and def.outputs or raw.outputs, id = id, ok = st and st.ok or false,
+		return { kind = raw.kind, recipe = raw.recipe, quality = def and def.quality, all_qualities = def and def.all_qualities,
+			inputs = def and def.inputs or raw.inputs, outputs = def and def.outputs or raw.outputs, id = id, ok = st and st.ok or false,
 			reason = st and st.reason or nil, machines = st and st.machines or 0 }
 	end
 	local def = p.pending and p.pending[slot]
-	if def then return { pending = true, kind = def.kind, recipe = def.recipe, inputs = def.inputs, outputs = def.outputs } end
+	if def then return { pending = true, kind = def.kind, recipe = def.recipe, quality = def.quality, all_qualities = def.all_qualities,
+		inputs = def.inputs, outputs = def.outputs } end
 	return nil
 end
 
@@ -4627,12 +4782,14 @@ function M.provider_info(entity)
 		local st = p.status[slot]
 		if raw then
 			local def = P.normalize(raw)
-			slots[slot] = { kind = raw.kind, recipe = raw.recipe, inputs = def and def.inputs or raw.inputs,
+			slots[slot] = { kind = raw.kind, recipe = raw.recipe, quality = def and def.quality,
+				all_qualities = def and def.all_qualities, inputs = def and def.inputs or raw.inputs,
 				outputs = def and def.outputs or raw.outputs, id = def and P.id_of(def) or nil,
 				ok = st and st.ok or false, reason = st and st.reason or nil, machines = st and st.machines or 0 }
 		elseif p.pending and p.pending[slot] then
 			local def = p.pending[slot]
-			slots[slot] = { pending = true, kind = def.kind, recipe = def.recipe, inputs = def.inputs, outputs = def.outputs }
+			slots[slot] = { pending = true, kind = def.kind, recipe = def.recipe, quality = def.quality,
+				all_qualities = def.all_qualities, inputs = def.inputs, outputs = def.outputs }
 		end
 	end
 	local machines = {}
@@ -5145,6 +5302,20 @@ function M.rekey(old, new)
 			s.wmissing[owner] = nil
 			s.wmissing["c" .. u .. ":" .. owner:sub(#prefix + 1)] = w
 			if w.unit == old then w.unit = u end
+		end
+	end
+end
+
+--- Issue #896: a technology that unlocks a quality was researched (or undone): the providers are scanned again before the
+--- patterns are read next, so patterns for all qualities take it at once. A quality unlocked any other way (a script) is
+--- found by the round robin rescan.
+function M.on_research(event)
+	local s = storage.fork_ae2
+	if not (s and event.research) then return end
+	for _, e in pairs(event.research.prototype.effects or {}) do
+		if e.type == "unlock-quality" then
+			s.graph_dirty, s.await = true, nil
+			return
 		end
 	end
 end

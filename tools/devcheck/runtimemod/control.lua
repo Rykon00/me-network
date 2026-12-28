@@ -1367,6 +1367,11 @@ cellrobots890 = require("cellrobots")({ me_place = me_place, power = power, me_r
 jobtab885 = require("jobtab2")({ me_place = me_place, power = power, me_report = me_report,
 	me_drive = function(...) return me_drive(...) end, me_connect = function(...) return me_connect(...) end,
 	place_cpu = function(...) return place_cpu(...) end, give_patterns = function(...) return give_patterns(...) end })
+--- me-network issue #896: encoded patterns for all qualities (allquality.lua)
+allquality896 = require("allquality")({ me_place = me_place, power = power, me_report = me_report,
+	blueprint_round_trip = blueprint_round_trip,
+	me_drive = function(...) return me_drive(...) end, me_connect = function(...) return me_connect(...) end,
+	place_cpu = function(...) return place_cpu(...) end, give_patterns = function(...) return give_patterns(...) end })
 --- me-network issue #556: the ME Controller's buffer follows a draw above 6 MW (bigpower.lua)
 bigpower556 = require("bigpower")({ me_place = me_place, power = power, me_report = me_report,
 	me_drive = function(...) return me_drive(...) end, me_connect = function(...) return me_connect(...) end })
@@ -1549,6 +1554,7 @@ local function tests_running()
 	byhand879.running(check)
 	jobtab878.running(check)
 	jobtab885.running(check)
+	allquality896.running(check)
 	cellrobots890.running(check)
 	asmnet560.running(check)
 	singfluid562.running(check)
@@ -2608,6 +2614,7 @@ script.on_nth_tick(10, function()
 	byhand879.tick()
 	jobtab878.tick()
 	jobtab885.tick()
+	allquality896.tick()
 	cellrobots890.tick()
 	asmnet560.tick()
 	singfluid562.tick()
@@ -5672,6 +5679,7 @@ script.on_init(function()
 	for _, f in pairs(byhand879.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(jobtab878.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(jobtab885.setup(s)) do fails[#fails + 1] = f end
+	for _, f in pairs(allquality896.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(cellrobots890.setup()) do fails[#fails + 1] = f end
 	for _, f in pairs(asmnet560.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(singfluid562.setup(s)) do fails[#fails + 1] = f end

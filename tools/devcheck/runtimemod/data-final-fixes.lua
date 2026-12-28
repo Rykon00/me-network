@@ -362,6 +362,22 @@ if data.raw["module-category"] and data.raw["module-category"]["quality"] and da
 	recipe("zz-devcheck-qu-chest", "wood", 1, "wooden-chest", "__base__/graphics/icons/wooden-chest.png")
 end
 
+--- Issue #896 (allquality.lua): a recipe without an item ingredient and one with an item and a fluid product, for patterns of
+--- all qualities (the iron sticks are #842's above)
+if data.raw["module-category"] and data.raw["module-category"]["quality"] and data.raw["assembling-machine"]["assembling-machine-3"]
+	and data.raw.fluid["water"] and data.raw.fluid["crude-oil"] and data.raw.item["wooden-chest"] and data.raw.item["copper-cable"] then
+	data:extend({
+		{ type = "recipe", name = "zz-devcheck-aq-well", categories = { "crafting-with-fluid" }, energy_required = 0.1, enabled = false,
+			ingredients = { { type = "fluid", name = "water", amount = 10 } },
+			results = { { type = "item", name = "wooden-chest", amount = 1 } },
+			icon = "__base__/graphics/icons/wooden-chest.png", subgroup = "intermediate-product", allow_quality = true },
+		{ type = "recipe", name = "zz-devcheck-aq-mixed", categories = { "crafting-with-fluid" }, energy_required = 0.1, enabled = false,
+			ingredients = { { type = "item", name = "copper-plate", amount = 1 } },
+			results = { { type = "item", name = "copper-cable", amount = 1 }, { type = "fluid", name = "crude-oil", amount = 10 } },
+			icon = "__base__/graphics/icons/copper-cable.png", subgroup = "intermediate-product", allow_quality = true },
+	})
+end
+
 --- Issue #854 (preserve.lua): a quick recipe with an ingredient that spoils (Space Age's nutrients) for an assembling machine
 if data.raw.item["nutrients"] and data.raw["assembling-machine"]["assembling-machine-3"] then
 	data:extend({ { type = "recipe", name = "zz-devcheck-spoil-gear", categories = { "crafting" }, energy_required = 0.1,

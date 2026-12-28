@@ -3,6 +3,9 @@
 ---   * A pattern is plain data: { kind = "crafting" | "processing", recipe (crafting), quality (crafting, issue #352: the
 ---     recipe's quality, nil for normal), inputs, outputs }, inputs and outputs are lists of { key, amount } (resource keys
 ---     of autocrafting: the item name, "name@quality" for another quality than normal (issue #352), "fluid/<name>").
+---     Issue #896: with `all_qualities = true` (and no `quality`) a pattern is one for every quality the force has unlocked:
+---     its rows are those of normal quality, and M.in_quality makes the plain pattern of one quality of it, which is all
+---     the planner, the jobs and the machines ever see.
 ---     A crafting pattern names a recipe: its inputs and outputs are the recipe's (read again from the recipe when
 ---     it is used, so a changed recipe is followed). A processing pattern has free inputs and outputs.
 ---   * The blank pattern (me-blank-pattern) is a plain item. The encoded pattern (me-encoded-pattern) is an item
@@ -147,38 +150,102 @@ function M.normalize(def)
 		if not proto then return nil, "no-recipe" end
 		if proto.hidden then return nil, "hidden" end
 		--- issue #352: the recipe's quality (nil for normal; a quality the game does not have: invalid)
-		local q = def.quality
+		local all = def.all_qualities == true or nil            -- (issue #896: every quality, so none of its own)
+		local q = not all and def.quality or nil
 		if q ~= nil and not valid_quality(q) then return nil, "invalid" end
 		if q == "normal" then q = nil end
 		local inputs, outputs = recipe_lists(proto, q)
 		if #outputs == 0 then return nil, "invalid" end
-		return { kind = "crafting", recipe = proto.name, quality = q, inputs = inputs, outputs = outputs }
+		return { kind = "crafting", recipe = proto.name, quality = q, inputs = inputs, outputs = outputs, all_qualities = all }
 	elseif def.kind == "processing" then
 		local inputs = clean_list(def.inputs, M.MAX_ROWS)                  -- (issue #416: up to 32 of each)
 		local outputs = clean_list(def.outputs, M.MAX_ROWS, true)
 		if not (inputs and outputs) then return nil, "invalid" end
 		local out = { kind = "processing", inputs = inputs, outputs = outputs }
 		if type(def.recipe) == "string" and prototypes.recipe[def.recipe] then out.recipe = def.recipe end   -- where it came from
-		if out.recipe and def.quality ~= "normal" and valid_quality(def.quality) then out.quality = def.quality end   -- (#352)
+		if def.all_qualities == true then out.all_qualities = true                                                    -- (#896)
+		elseif out.recipe and def.quality ~= "normal" and valid_quality(def.quality) then out.quality = def.quality end   -- (#352)
 		return out
 	end
 	return nil, "invalid"
 end
 
---- A crafting pattern of a recipe the force has unlocked, in quality `quality` (nil: normal; issue #352). Returns the
---- pattern, or nil and the reason ("no-recipe", "not-researched", "hidden", "invalid").
-function M.crafting(force, recipe, quality)
+--- Issue #896: the qualities a pattern for all qualities is made in: normal first, then the others by level (then name),
+--- without hidden ones (quality-unknown is one) and parameters. Whether a force has unlocked one is the caller's question.
+--- Per load (prototypes do not change while the game runs); normal alone without the quality feature.
+function M.qualities()
+	local list = M.quality_list
+	if not list then
+		list = {}
+		if script.feature_flags.quality then
+			for name, q in pairs(prototypes.quality) do
+				if name ~= "normal" and name ~= "quality-unknown" and not q.hidden and not q.parameter then
+					list[#list + 1] = { name = name, level = q.level }
+				end
+			end
+			table.sort(list, function(a, b)
+				if a.level ~= b.level then return a.level < b.level end
+				return a.name < b.name
+			end)
+			for i, q in ipairs(list) do list[i] = q.name end
+		end
+		table.insert(list, 1, "normal")
+		M.quality_list = list
+	end
+	return list
+end
+
+--- Issue #896: the plain pattern of quality `q` that a pattern for all qualities (`def`, normalized) stands for: the recipe in
+--- that quality, or the rows with every item of normal quality in it; a row that names another quality and a fluid stay as
+--- they are. For normal it is the pattern a player encodes without the option, and the same goes for the ids (M.id_of), so
+--- both share their machines. Returns nil when the pattern has nothing to make in `q`: another quality than normal needs
+--- an item that follows on both sides. Without an item ingredient the engine makes normal products whatever the recipe's
+--- quality (measured in 2.1.28: 15 crafts of casting-iron set to legendary gave 30 normal plates), and without an item
+--- product a better ingredient would only be wasted on a fluid. Second return value (another quality than normal): the
+--- set of the output keys that do not follow, fluids among them, which the pattern of `q` gives but is no source of.
+function M.in_quality(def, q)
+	local plain = { kind = def.kind, recipe = def.recipe, inputs = def.inputs, outputs = def.outputs }
+	if q == "normal" then return (M.normalize(plain)) end
+	local fixed, followed = {}, {}
+	local function rows(list, outputs)
+		local out, any = {}, false
+		for i, r in ipairs(list) do
+			local key = r.key
+			if not is_fluid(key) then
+				local name, own = N.parse_key(key)
+				if own == "normal" then
+					key, any = N.key_of(name, q), true
+					if outputs then followed[key] = true end
+				end
+			end
+			if outputs and key == r.key then fixed[key] = true end
+			out[i] = { key = key, amount = r.amount }
+		end
+		return out, any
+	end
+	local inputs, fin = rows(def.inputs)
+	local outputs, fout = rows(def.outputs, true)
+	if not (fin and fout) then return nil end
+	for key in pairs(followed) do fixed[key] = nil end          -- (a row of that quality next to one that follows: one row)
+	plain.inputs, plain.outputs, plain.quality = inputs, outputs, q
+	return (M.normalize(plain)), fixed
+end
+
+--- A crafting pattern of a recipe the force has unlocked, in quality `quality` (nil: normal; issue #352), or (`all`, issue
+--- #896) in every quality. Returns the pattern, or nil and the reason ("no-recipe", "not-researched", "hidden", "invalid").
+function M.crafting(force, recipe, quality, all)
 	local proto = type(recipe) == "string" and prototypes.recipe[recipe]
 	if not proto then return nil, "no-recipe" end
 	local r = force and force.recipes[recipe]
 	if not (r and r.enabled) then return nil, "not-researched" end
-	return M.normalize{ kind = "crafting", recipe = recipe, quality = quality }
+	return M.normalize{ kind = "crafting", recipe = recipe, quality = quality, all_qualities = all }
 end
 
 --- A processing pattern: `inputs` and `outputs` are lists of { key, amount }; empty rows (nil key) are skipped.
---- `recipe`: the recipe it was filled from (a machine is switched to it), `quality` its quality (issue #352, nil: normal).
+--- `recipe`: the recipe it was filled from (a machine is switched to it), `quality` its quality (issue #352, nil: normal);
+--- `all` (issue #896): one pattern for every quality.
 --- Returns the pattern, or nil and "invalid".
-function M.processing(inputs, outputs, recipe, quality)
+function M.processing(inputs, outputs, recipe, quality, all)
 	local function packed(list)
 		local out = {}
 		for _, row in pairs(list or {}) do
@@ -186,7 +253,8 @@ function M.processing(inputs, outputs, recipe, quality)
 		end
 		return out
 	end
-	return M.normalize{ kind = "processing", inputs = packed(inputs), outputs = packed(outputs), recipe = recipe, quality = quality }
+	return M.normalize{ kind = "processing", inputs = packed(inputs), outputs = packed(outputs), recipe = recipe, quality = quality,
+		all_qualities = all }
 end
 
 --- Issue #261: the engine keeps fluid amounts on a grid of 2^-24 (FIXED, fork-me-autocraft.lua fixed_up; Gregtorio rounds
@@ -248,8 +316,12 @@ local function num(n)
 end
 
 --- The identity of a pattern: two equal patterns (in two providers) are one pattern of the network, their
---- machines are pooled.
+--- machines are pooled. Issue #896: a pattern for all qualities is another item than the normal one, so it has an id of its
+--- own (blueprints, "Clear unused network patterns"); the network works with the ids of its qualities (M.in_quality).
 function M.id_of(def)
+	if def.all_qualities then
+		return "a/" .. M.id_of{ kind = def.kind, recipe = def.recipe, inputs = def.inputs, outputs = def.outputs }
+	end
 	if def.kind == "crafting" then return "c/" .. def.recipe .. (def.quality and ("@" .. def.quality) or "") end   -- (#352)
 	local function part(list)
 		local rows = {}
@@ -474,6 +546,7 @@ function M.description(def)
 	else
 		parts[#parts + 1] = { "fork-me-pattern.tip-processing" }
 	end
+	if def.all_qualities then parts[#parts + 1] = { "", "\n", { "fork-me-pattern.tip-all-qualities" } } end      -- (issue #896)
 	--- issue #850: the machine (family) of a pattern with a recipe; a processing pattern written by hand has none
 	local machines = type(def.recipe) == "string" and prototypes.recipe[def.recipe] and M.machine_line(def.recipe)
 	if machines then parts[#parts + 1] = machines end
@@ -521,7 +594,7 @@ function M.info(stack)
 	if not raw then return nil end
 	local def, why = M.normalize(raw)
 	local out = { kind = raw.kind, recipe = raw.recipe, quality = raw.quality, inputs = raw.inputs, outputs = raw.outputs,
-		valid = def ~= nil, reason = why }
+		all_qualities = raw.all_qualities, valid = def ~= nil, reason = why }
 	if def then out.id = M.id_of(def) out.description = M.description(def) end
 	return out
 end
