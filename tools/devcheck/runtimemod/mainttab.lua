@@ -313,6 +313,18 @@ return function(H)
 			expect(#v.boxes == 1 and v.boxes[1].unit == sc.om.unit_number, "the other network's terminal: " .. line(v.boxes))
 			expect(says(o.status, "maint-tab.short-no-cpu") and says(o.tip, "circuit.maintainer-no-cpu"), "without a CPU: " .. line({ o.status, o.tip }))
 			remote.call(GUI, "stand_in_close_window", WHO, false)
+			--- issue #911: the lists fit the screen (1080p at 100 % and at 150 % UI scale: 720 GUI pixels)
+			local small = WHO .. "s"
+			for scale, height in pairs({ [1] = 360, [1.5] = 340 }) do
+				remote.call(GUI, "stand_in", small, { main = st.inv, index = 9903, gui = true, screen = { height = 1080, scale = scale } })
+				remote.call(GUI, "stand_in_open_entity", small, sc.term)
+				for _, list in ipairs({ "fork_me_mt_list", "fork_me_jobs", "fork_me_cells" }) do
+					local h = remote.call(GUI, "stand_in_scroll_height", small, list)
+					expect(h == height, "the height of " .. list .. " at scale " .. scale .. ": " .. tostring(h) .. ", expected " .. height)
+				end
+				remote.call(GUI, "stand_in_close_window", small, false)
+				remote.call(GUI, "stand_in_forget", small)
+			end
 			--- a maintainer that is gone, clicked before the next refresh
 			remote.call(GUI, "stand_in_open_entity", WHO, sc.term)
 			tab()
