@@ -40,7 +40,7 @@ local iterm = require("scripts.fork-me-ifaceterm")      -- (its Locate and its s
 local M = {}
 
 local PAGE = 8                                          -- maintainers per page
-local SLOT, STOCK, TARGET, BATCH, STATUS, CLEAR = 36, 62, 84, 62, 200, 24      -- the columns' widths
+local SLOT, STOCK, TARGET, BATCH, STATUS, CLEAR = 36, 62, 84, 62, 194, 24      -- the columns' widths
 local WIDTH = SLOT + STOCK + TARGET + BATCH + STATUS + CLEAR + 5 * 6
 local LISTED = 15                                       -- missing resources a tooltip names (a LocalisedString takes 20 parameters)
 local BELOW, PLAIN = { 1, 0.65, 0.25 }, { 1, 1, 1 }     -- the stock's colour below the target and otherwise
@@ -246,7 +246,7 @@ local function tool_button(parent, sprite, tooltip, tags)
 end
 
 --- the tab (once per window)
-local function build(tab)
+local function build(tab, player)
 	G.label(tab, "", WIDTH, nil, "fork_me_mt_info")
 	local bar = G.row(tab)
 	bar.add{ type = "checkbox", name = "fork_me_mt_below", state = false, caption = text("below"), tooltip = text("below-tooltip"),
@@ -263,7 +263,7 @@ local function build(tab)
 		cell(heads, text(h[1]), h[2], text(h[1] .. "-tooltip")).style.font = "default-semibold"
 	end
 	local scroll = tab.add{ type = "scroll-pane", name = "fork_me_mt_scroll", horizontal_scroll_policy = "never" }
-	scroll.style.maximal_height = 9 * 40
+	scroll.style.maximal_height = terminal.list_height(player)
 	scroll.style.minimal_width = WIDTH + 16                 -- (room for the scroll bar)
 	G.label(scroll, "", WIDTH, nil, "fork_me_mt_none")
 	scroll.add{ type = "flow", name = "fork_me_mt_list", direction = "vertical" }

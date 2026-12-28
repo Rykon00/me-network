@@ -683,10 +683,16 @@ end
 local JOB_GROUPS = { "attention", "player", "automation" }
 local AUTO_COLLAPSE = 10
 
+--- Issue #911: the largest height of the list of the Jobs, Cells and Level Maintainers tabs, by the player's screen: nine rows, or
+--- what is left of a smaller one. LIST_RESERVE: what the window has besides the list (measured in a client at 150 % UI scale:
+--- 330 pixels with the Level Maintainers tab, 30 more in the wireless terminal)
+local LIST_RESERVE = 380
+function M.list_height(player) return G.fit_height(player, LIST_RESERVE, 9 * 40, 4 * 40) end
+
 --- Issue #878: the jobs tab. Two filters above the list (their state is the player's, set at refresh); the list is a flow
 --- with a box per group (a heading with the number of jobs, the Automation group's fold button, the rows: one horizontal flow
 --- per job, M.job_row), updated in place by refresh_jobs.
-local function build_jobs(tab)
+local function build_jobs(tab, player)
 	G.label(tab, "", WIDTH, nil, "fork_me_jobs_info")
 	local filters = G.row(tab, "fork_me_jobs_filters")
 	filters.add{ type = "checkbox", name = "fork_me_jobs_show_auto", state = true, caption = { "fork-me-gui.jobs-show-automation" },
@@ -694,7 +700,7 @@ local function build_jobs(tab)
 	filters.add{ type = "checkbox", name = "fork_me_jobs_show_done", state = true, caption = { "fork-me-gui.jobs-show-finished" },
 		tooltip = { "fork-me-gui.jobs-show-finished-tooltip" }, tags = G.act("term_jobs_filter", { what = "done" }) }
 	local scroll = tab.add{ type = "scroll-pane", name = "fork_me_jobs_scroll", horizontal_scroll_policy = "never" }
-	scroll.style.maximal_height = 9 * 40
+	scroll.style.maximal_height = M.list_height(player)
 	scroll.style.minimal_width = WIDTH
 	local list = scroll.add{ type = "flow", name = "fork_me_jobs", direction = "vertical" }
 	for _, g in ipairs(JOB_GROUPS) do
@@ -709,10 +715,10 @@ local function build_jobs(tab)
 	end
 end
 
-local function build_cells(tab)
+local function build_cells(tab, player)
 	G.label(tab, { "fork-me-gui.cells-help" }, WIDTH)
 	local scroll = tab.add{ type = "scroll-pane", horizontal_scroll_policy = "never" }
-	scroll.style.maximal_height = 9 * 40
+	scroll.style.maximal_height = M.list_height(player)
 	scroll.style.minimal_width = WIDTH
 	scroll.add{ type = "table", name = "fork_me_cells", column_count = 2 }
 end
@@ -881,8 +887,8 @@ local function open(player, entity)
 	build_storage(tabs.fork_me_tab_storage)
 	if not chest then
 		build_crafting(tabs.fork_me_tab_crafting, player)
-		build_jobs(tabs.fork_me_tab_jobs)
-		build_cells(tabs.fork_me_tab_cells)
+		build_jobs(tabs.fork_me_tab_jobs, player)
+		build_cells(tabs.fork_me_tab_cells, player)
 		for _, name in ipairs(TABS) do
 			local def = M.extra_tabs[name]
 			if def then
