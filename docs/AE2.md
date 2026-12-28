@@ -293,7 +293,7 @@ as the game's crafting menu has: **All** and a tab for every item group the Stor
 the search, kind and quality filter, in the game's order; a tab shows only that group's items and fluids, the Crafting tab
 the craftable items whose product is in that group. The choice is yours for every terminal window, like the sort; while the
 chosen group has nothing to show, say during a search that finds nothing of it, the tabs show All, and the group comes back
-when it has something again. Not on the Jobs and Cells tabs), and four
+when it has something again. Not on the Jobs, Cells and Level Maintainers tabs), and five
 tabs (the Patterns tab is the **ME Pattern Terminal** since issue #130, below):
 
 * **Storage:** sort (by amount, by name, by quality: higher quality first, then name, then amount; by mod: the mod that adds
@@ -315,6 +315,15 @@ tabs (the Patterns tab is the **ME Pattern Terminal** since issue #130, below):
 * **Crafting:** every item and fluid a pattern can make, in the same grid (the picked one in yellow). Pick one,
   enter the amount: the plan preview lists the crafts and steps, and as slot buttons what is **missing** (red) and
   what is taken from storage. **Craft** starts the job (see **Autocrafting** below).
+  An item is there **once**, whatever the number of qualities the network has patterns for (issue #896; a fluid once per
+  temperature, as in Storage). Its **numbers** are sums over the qualities it can be crafted in: the large one what the network
+  holds of them, the other one what running jobs still craft; the tooltip lists both per quality. (A quality that is only in
+  storage and that no pattern makes does not count; the Storage tab has it.) The **quality drop-down** next to the amount offers
+  the qualities the network has a pattern for; with only one it is hidden. A click on an item picks normal quality, or the
+  lowest one when normal cannot be crafted. The window's quality filter hides the items that cannot be crafted in a quality
+  that passes it, the numbers and the tooltip then count only the qualities that pass, and a click picks from those; a picked
+  item whose quality no longer passes changes to one that does. In a game with qualities the CPU choice and **Craft** are in
+  a row of their own.
 * **Jobs:** the crafting jobs of the network with amount, progress bar, status and **Cancel**. Issue #878: oldest first; a
   new job is added at the bottom and a job keeps its place until it is gone, and the rows are updated where they are (the
   list does not scroll back, the Cancel button under the mouse stays its job's). Three groups with a heading and their
@@ -324,9 +333,34 @@ tabs (the Patterns tab is the **ME Pattern Terminal** since issue #130, below):
   The Automation group folds with its Show/Hide button and starts folded above 10 jobs. **Show automation jobs** and
   **Show finished jobs** (done or cancelled; a failed job and one done short stay under Needs attention) hide those jobs.
   The two switches and the group's fold are yours, in every terminal.
+  **Which machine a job waits for** (issue #904): the row starts with the machine's icon and name ("Chemical plant: none
+  free", a failed job "Failed: Chemical plant, none free"; issue #907), since it is one line cut with "…". Point at the
+  status for each step that waits (four, then "+N more"): what it makes, the crafts not started yet, the machine (the family a mod registered, e.g. Gregtorio's "Lathe" for every tier, else the machine that
+  is there), how many machines the network has for this pattern (one that stands at two providers counts once) and how many of
+  them are busy. All busy: build more of them next to a provider with the pattern. No machine, or one the job cannot use: the
+  reason is there instead (no machine next to the provider, pipes at a fluid box it uses, ...). A job that failed for want
+  of progress keeps these lines while it is listed, as they were when it failed. The Crafting CPU window shows the same.
 * **Cells:** the drives of the network, highest priority first, with their cells (number: fill in percent;
   yellow: partitioned). Click a drive for its window, a cell for its cell window; both have a **Back** button
   to the terminal and need only the terminal in reach.
+* **Level Maintainers** (issue #902): every ME Level Maintainer of the network, on every surface it spans, also those without
+  a resource, switched off or without power; the wireless terminal has the tab too. The line at the top counts them, their
+  resources and how many are below their target.
+  Each maintainer has a heading with its place and buttons: **+** adds a resource (the picker, or the item in your hand),
+  **Locate** (as in the ME Interface Terminal) and **Open**, its own window, where the conditions and circuit options are
+  (**Back** returns to the tab). Under it a row per resource: icon with quality, the **stock** as it is now (orange: below
+  the target), the amount to **keep**, the **batch** and the **status**. Click the icon for another resource, right click it or
+  use the cross to clear the row; the amounts count at once and take the same input as everywhere (5k, 64*5). An amount from the
+  circuit and the rows of "Craft what the circuit asks" are shown, not edited.
+  **Why is a target not reached?** The status is one short line; point at it for the whole reason: the crafting job with its
+  number, its progress and what it waits for; another job of the network that crafts the resource; what is missing, with
+  amounts; no pattern; no Crafting CPU that is free or big enough (and how many there are); the condition that switched the
+  maintainer off; no power or controller. When the last job for a row failed, the row has a warning sign and the tooltip says
+  "Last attempt failed: ..." with the reason, until the target is reached or the row gets another resource.
+  The search field filters by resource (its quality filter does not apply here). **Only below target** hides what is in stock;
+  it is yours, in every terminal. The maintainers are in the order they were built, eight to a page, and the list does not move
+  under you: a row that reaches its target stays until you change the filter, the search or the page, and a field you type in is
+  not rewritten before you press Enter.
 
 ## The ME windows
 
@@ -1865,6 +1899,12 @@ Terminal: it draws its power (8 kW) through the controller, so it needs no pole,
   comes at a chance keeps them (at least 1 of an item). An item with tags (a storage cell, a turret of Quality Turrets
   Reworked) is a row as its plain item: the stacks that carry no tags, label or description (issue #480); an encoded
   pattern, which always carries its tags, cannot be a row.
+* **All qualities** (issue #896, only in a game with qualities; also in the Ex terminal): the checkbox next to the recipe
+  button. The encoded pattern then holds for every quality you have unlocked, now or later, in one slot of a provider (see
+  "One pattern for all qualities" under "Rules for pattern machines"). The recipe has no quality of its own then: the
+  recipe chooser's goes back to normal (its tooltip says so), and with it the rows filled in that quality; a row you
+  set to another quality yourself stays. The pattern's tooltip starts with "All qualities" in yellow, and shows the rows in
+  normal quality.
 * **The two slots** are the block's inventory (what lies in them stays when the window closes, is saved, comes out
   when the block is mined and is spilled when it is destroyed; blueprints, copies and clones start empty). The
   **blank pattern slot** takes only blank patterns (a stack): click with blanks in your hand, or shift + click a stack
@@ -1877,7 +1917,7 @@ Terminal: it draws its power (8 kW) through the controller, so it needs no pole,
   already lying in the output slot is **encoded again in place**, without a blank. Your hand and your inventory are not
   searched for blanks. The line below the buttons shows how many blanks are in the slot and in the network.
 * **Load pattern** copies the encoded pattern in your hand, else the one in the output slot, into the editor (to
-  change it and encode it again).
+  change it and encode it again), with its "All qualities".
 * **Clear pattern** turns the encoded pattern in your hand, else the one in the output slot, back into a blank pattern
   (the blank of the output slot goes into the blank slot) (AE2: shift right click; a click on an item in the
   inventory cannot be caught by a mod, so it is this button).
@@ -1933,6 +1973,7 @@ to a page (the arrows beside the count turn the pages; on the left your inventor
   tooltip) or yellow (a blueprint's pattern waiting for an encoded or a blank pattern). **Click a pattern** to take it into your hand (shift +
   click: into your inventory; in remote view always into the inventory), **click a slot with an encoded pattern in your
   hand** to put it in (a pattern there is swapped into your hand). The tooltip shows what the pattern takes and makes.
+  A mark in the slot's corner tells a pattern for all qualities or of a higher quality from a normal one (issue #896).
 * **Each interface:** its config rows (items and fluids with their amounts), shown only; change them in its own window.
 * **Search:** what the patterns make, the interfaces' config rows and the providers' names, by the prototype name and by the
   name the game shows you (as the ME Terminal's search). **Filter:** all blocks, only the ME Interfaces, or only the
@@ -1970,7 +2011,7 @@ ingredient fits into a slot, and fluid boxes for the recipe's fluids without pip
   (items in its input and output, fluid in its boxes) goes **into the network** first; if the network cannot take
   all of it, the machine is not switched and the job waits. Nothing is lost on a switch.
 * **One machine, many patterns:** a machine works for one job at a time. A job that needs a machine that is busy with
-  another job (or another pattern) **waits** ("Waiting for a free machine") and takes it at the next step after it is
+  another job (or another pattern) **waits** ("Chemical plant: none free") and takes it at the next step after it is
   free. Jobs take turns: one job per tick (setting "Crafting jobs stepped per tick"), each one every 20 ticks at most.
 * **How much at once** (issue #557): a machine gets 16 crafts at a hand-over, or more when it is fast (its crafting speed
   with modules, quality and Acceleration Cards against the recipe's time): enough for two of the job's steps, as far as
@@ -2007,7 +2048,10 @@ A processing pattern has free inputs and outputs. The provider **pushes the inpu
   recipe researched and fitting boxes; an idle machine that has another recipe or none is **switched** to the
   pattern's recipe (what is left in it goes into the network first), a busy one is used when it is done. Any
   assembling machine works so, the Molecular Assembler and the machines of other mods (Gregtorio's tiers) alike; a
-  machine is switched between the patterns of its jobs one job at a time.
+  machine is switched between the patterns of its jobs one job at a time. A pattern names its recipe only as long as
+  every row is one of the recipe's ingredients or products: with a row changed to something else (an iron stick pattern
+  loaded and turned into one for gears) it counts as written by hand (next point). Other amounts and rows left out
+  (a byproduct) keep the recipe.
 * an **assembling machine with a recipe of its own**, for a processing pattern that names **no recipe** (written by
   hand): the inputs go into it like an inserter would put them, and the provider never changes the recipe. A machine
   without a recipe cannot take such a pattern (`no-recipe`).
@@ -2028,7 +2072,7 @@ the **chests** next to the provider, so that the inputs of two patterns never mi
   is empty.
 
 A job that waits for such a chest shows "Waiting for the chest of a provider in blocking mode to be emptied" and tries
-another machine or chest of the pattern meanwhile; like any wait, no progress at all for 5 minutes fails it. **Machines**
+another machine or chest of the pattern meanwhile; like any wait, no progress at all for 5 minutes fails it (a working machine is progress, see below). **Machines**
 are not affected: a machine next to a provider gets work only when it is idle and no job uses it, which blocks it already.
 A chest next to two providers that hold the same pattern follows the mode of the first of them in the pattern order.
 The mode goes with blueprints, settings paste and clones.
@@ -2092,6 +2136,10 @@ first one. Equal patterns in two providers are one pattern: its machines are poo
 * **Dedicate them to the network.** While a job runs the CPU puts ingredients into the machine
   and takes its products out, and crafting patterns change its recipe. Do not feed them with inserters, belts or
   pipes as well.
+* **Slow recipes** (issue #906): a job fails after 5 minutes without progress, and a machine that is crafting is progress,
+  for the job it works for and for a job that waits for this machine. So a craft or a batch may take longer than 5 minutes,
+  and a job may wait its turn as long as the machines work. A machine that stands still (no power, output full) does not
+  count.
 * A provider that is not connected to the network, or that touches no machine, makes no pattern; its patterns stay
   in it. ME Molecular Assemblers connect the network (issue #560), so a block of providers and assemblers needs no cable
   inside: one cable or ME block at its edge is enough. Two networks that touch through an assembler are one network (with two
@@ -2124,10 +2172,30 @@ first one. Equal patterns in two providers are one pattern: its machines are poo
   that quality, so a pattern of the gear recipe in uncommon makes uncommon gears from uncommon plates. A processing
   pattern's rows name items with their quality (the picker's quality row); "From recipe" fills them in the recipe's
   quality. The planner counts and takes every quality apart: an uncommon plate is never used for a normal one. The
-  terminal lists the craftable items with their quality, a level maintainer's row keeps an item in a quality, and "craft
+  terminal's Crafting tab has a quality choice for an item (issue #896, above), a level maintainer's row keeps an item in a quality, and "craft
   what the circuit asks" reads every quality's signal. Normal quality keeps the plain item name everywhere, so patterns,
   plans and jobs of older saves are unchanged. AE2-U's substitution flags (another variant of an ingredient may stand in)
   are not built: a Factorio machine takes its ingredients only in its recipe's quality.
+* **One pattern for all qualities** (issue #896; the checkbox **All qualities** of the ME Pattern Terminal). The pattern takes one
+  slot and stands for the pattern of **every quality the force has unlocked**, normal first; hidden qualities do not count.
+  A quality unlocked later counts without encoding the pattern again (at once when a technology unlocks it, within seconds
+  when a script does), one of another mod too, and one the force loses is gone.
+  * *Crafting pattern:* the same recipe in each quality, exactly what a pattern of that one quality is: both share their machines.
+  * *Processing pattern:* the item rows in **normal** quality follow the quality; a row in another quality and fluids stay as
+    they are, in every quality. The recipe the pattern names is set in that quality at an assembling machine; when the pattern
+    names none, a machine with a recipe set by hand works only for the quality of its recipe.
+  * **Only normal quality** is made when nothing on the input side or nothing on the output side follows: a recipe with fluid
+    ingredients only (the game gives normal products then, measured in 2.1.28: casting iron set to legendary gave normal
+    plates) and one with fluid products only (better ingredients would be wasted).
+  * *Items and fluids as products:* the pattern of a higher quality makes the fluid too, but it is **no source** of it: the
+    planner takes the normal one for the fluid, so no job uses better ingredients for it. The same goes for an output
+    row in another quality. What comes along goes into the network.
+  * *Order:* of providers with the same **priority**, the patterns of one quality come before those for all qualities, so a
+    machine set aside for one quality is used first; a provider with a higher priority still goes before both.
+  * The slot counts as usable when at least one quality has a machine; "Patterns the network cannot use" counts slots.
+  * Provider settings in blueprints, copy and paste, the ME Memory Card, **Load pattern** and the pattern terminal's import keep
+    the option. A slot with such a pattern has the game's any-quality mark in its corner (a pattern of one higher quality
+    has that quality's), and its tooltip says "All qualities" in yellow.
 * **Quality modules in a pattern's machine** (issue #842). A product that the machine makes in a higher quality than the
   pattern names (the pattern's row or recipe in normal, the machine's quality modules gave an uncommon one) counts for that
   row: the job's step is not left waiting for a normal item that never comes, whether the product is taken from the
@@ -2293,6 +2361,9 @@ when its network does.
    is reached again, it waits until the stock drops. A row with a batch starts the next batch when its job is done
    and the stock is still below the amount. The maintainer starts at most one job per check, so its rows start one
    after the other; the status line shows the most urgent row.
+
+The **Level Maintainers** tab of the ME Terminal lists every maintainer of the network, sets the same resources, amounts and
+batches, and says why a target is not reached (issue #902, see **ME Terminal**).
 
 What the window says:
 
@@ -2824,6 +2895,15 @@ kept in the tag `fork_me_pattern` of an encoded pattern item (`scripts/fork-me-p
 `normalize`, identity `id_of`, tooltip `description`, `encode`, `clear`). A crafting pattern's rows are copied from
 its recipe for the tooltip; the planner and the jobs read the recipe itself. The identity of a pattern is
 `c/<recipe>` or `p/<sorted inputs>><sorted outputs>`: equal patterns in several providers are one pattern.
+
+**Patterns for all qualities** (issue #896) carry `all_qualities = true` and no `quality`; their identity is `a/` and the one of
+the plain pattern. Only the slot knows such a pattern: `rebuild_patterns` puts the plain pattern of each quality
+(`patterns.in_quality`, identity as if encoded alone) into the network's table, so the planner, the jobs and the machines have
+no case for it. The scan records the qualities it was made with (`pat.quals`, the unlocked ones by `patterns.qualities`) and
+compares them, so a newly unlocked one makes the table anew; the made patterns are kept per pattern
+(`EXT.variants`, outside `storage`), so the kept plans see the same tables. The targets are scanned once per slot, and per
+quality only where a processing pattern's qualities can differ (`EXT.quality_targets`). A quality's pattern that is no
+source of an output (a fluid, a row of a fixed quality) is left out of that key's list only.
 
 **The machine line of the tooltip** (issue #850, asked for by Sunken): a crafting pattern and a processing pattern filled
 from a recipe name the machines of the recipe's categories (`patterns.machines_of`, cached per recipe for the load; the

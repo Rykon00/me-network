@@ -723,9 +723,11 @@ local VIEW = {
 	__index = function(v, k)
 		local e = rawget(v, "entity")
 		local x
-		if k == "recipe" then
-			local r = e.get_recipe()
-			x = r and r.name or false
+		if k == "recipe" or k == "rquality" then                  -- (issue #896: and the set recipe's quality)
+			local r, q = e.get_recipe()
+			rawset(v, "recipe", r and r.name or false)
+			rawset(v, "rquality", r and (q and q.name or "normal") or false)
+			return rawget(v, k)
 		elseif k == "input_slots" then
 			local inp = input_inventory(e)
 			x = inp and #inp or false
@@ -1216,6 +1218,112 @@ function EXT.pushed(s, t, pid, def, runs)
 	end
 end
 
+--- Issue #896: a pattern for all qualities (`all_qualities`, scripts/fork-me-patterns.lua) is one slot that stands for a
+--- plain pattern per quality the force has unlocked. Only this part of the module knows it: the scan notes with the slot
+--- which qualities those are (`quals`, their names joined) and rebuild_patterns puts the plain pattern of each into the
+--- network's table, so the planner, the jobs and the machines work with plain patterns as before. A quality unlocked later
+--- changes `quals` at the next scan of the provider (M.on_research asks for one at once).
+--- EXT.unlocked: the names of the qualities `force` has unlocked, joined with commas, normal first and always.
+function EXT.unlocked(force)
+	local names = {}
+	for i, q in ipairs(P.qualities()) do
+		if i == 1 or force.is_quality_unlocked(q) then names[#names + 1] = q end
+	end
+	return table.concat(names, ",")
+end
+
+--- The plain patterns of `def` (a normalized pattern for all qualities) in the qualities `quals` (EXT.unlocked), normal first:
+--- { { q, id, def, fixed (P.in_quality), same = its ingredients are normal's in another quality, so the same machines take
+--- it } }. Made once per definition and set of qualities (weak, per load, a pure function of both), so the caches per
+--- definition (def_facts, def_yield, ...) keep the plain patterns too.
+EXT.variant_cache = setmetatable({}, { __mode = "k" })
+function EXT.variants(def, quals)
+	local c = EXT.variant_cache[def]
+	if not c then
+		c = { by = {}, lists = {} }
+		EXT.variant_cache[def] = c
+	end
+	local list = c.lists[quals]
+	if not list then
+		list = {}
+		for q in quals:gmatch("[^,]+") do
+			local v = c.by[q]
+			if v == nil then
+				local d, fixed = P.in_quality(def, q)
+				v = d and { q = q, id = P.id_of(d), def = d, fixed = fixed, same = #d.inputs == #def.inputs } or false
+				c.by[q] = v
+			end
+			if v then list[#list + 1] = v end
+		end
+		c.lists[quals] = list
+	end
+	return list
+end
+
+--- the target entries of pattern `def` among the machines `around` a provider (their views), and the first reason of one
+--- that cannot
+function EXT.slot_targets(p, around, def)
+	local targets, reason, treason = {}, nil, nil
+	for _, v in ipairs(around) do
+		local t, r = target_for(v, def)
+		--- issue #629: a machine reached through tunnels only needs the tunnels of the pattern's ingredients. Issue
+		--- #650: asked only of a machine that takes the pattern otherwise, and its reason is named before any other
+		--- (an assembler that cannot craft the recipe at all said "fluid tunnel" for the chemical plant that can)
+		if t and v.via then
+			r = EXT.tunnel_problem(v, def)
+			if r then t, treason = nil, treason or r end
+		end
+		if t then t.prov = p.unit end          -- (issue #335: a chest's blocking mode; #429: every target's circuit lock)
+		if t then targets[#targets + 1] = t else reason = reason or r end
+	end
+	return targets, treason or reason
+end
+
+--- The targets of a pattern for all qualities per quality, where they are not `targets` (those of its normal pattern):
+--- { [quality] = target entries }, nil when every quality has the same. They differ for a processing pattern only: when a
+--- row of a fixed quality falls together with one that follows (other amounts per slot), and when the pattern names no
+--- recipe and an assembling machine has one set, which takes its ingredients in its own quality only.
+function EXT.quality_targets(p, around, def, quals, targets)
+	if def.kind ~= "processing" then return nil end
+	local by_hand, out = not def.recipe, nil
+	for _, v in ipairs(EXT.variants(def, quals)) do
+		local list = v.same and targets or EXT.slot_targets(p, around, v.def)
+		if by_hand then
+			local kept = {}
+			for _, t in ipairs(list) do
+				local ok = true
+				if t.mode == "push" then
+					for _, m in ipairs(around) do
+						if m.unit == t.unit then
+							ok = m.type ~= "assembling-machine" or m.rquality == v.q
+							break
+						end
+					end
+				end
+				if ok then kept[#kept + 1] = t end
+			end
+			if #kept < #list then list = kept end
+		end
+		if list ~= targets then
+			out = out or {}
+			out[v.q] = list
+		end
+	end
+	return out
+end
+
+--- whether the targets per quality are those of the last scan (`was`, `now`: EXT.quality_targets)
+function EXT.same_quality_targets(was, now)
+	if not (was and now) then return was == now end
+	for q, list in pairs(now) do
+		local old = was[q]
+		if not old or #old ~= #list then return false end
+		for i, t in ipairs(list) do if old[i].unit ~= t.unit then return false end end
+	end
+	for q in pairs(was) do if not now[q] then return false end end
+	return true
+end
+
 --- Scan a provider: the pattern in each slot, the machines next to it that can do it. The network's patterns are made
 --- again (dirty) when the scan found something else than the last one: the network, the priority, a slot's pattern, its
 --- reason or its machines. Issue #50, lever 6: compared with the last scan's records instead of a signature string
@@ -1229,6 +1337,7 @@ local function scan_provider(p)
 	local old_patterns, old_status = p.patterns or {}, p.status or {}
 	local same = p.net == net_id and p.scanned_priority == priority
 	local patterns, status = {}, {}
+	local quals                                  -- (issue #896: read once, by the first pattern for all qualities)
 	local around = {}
 	if net then
 		for i, m in ipairs(neighbors_of(e)) do around[i] = machine_view(m) end
@@ -1254,24 +1363,24 @@ local function scan_provider(p)
 					same = old_patterns[slot] == nil and was ~= nil and was.reason == "no-network"
 				end
 			else
-				local targets, reason, treason = {}, nil, nil
-				for _, v in ipairs(around) do
-					local t, r = target_for(v, def)
-					--- issue #629: a machine reached through tunnels only needs the tunnels of the pattern's ingredients. Issue
-					--- #650: asked only of a machine that takes the pattern otherwise, and its reason is named before any other
-					--- (an assembler that cannot craft the recipe at all said "fluid tunnel" for the chemical plant that can)
-					if t and v.via then
-						r = EXT.tunnel_problem(v, def)
-						if r then t, treason = nil, treason or r end
-					end
-					if t then t.prov = p.unit end          -- (issue #335: a chest's blocking mode; #429: every target's circuit lock)
-					if t then targets[#targets + 1] = t else reason = reason or r end
-				end
-				reason = treason or reason
-				patterns[slot] = { id = id, def = def, targets = targets, why = reason }
-				local ok = #targets > 0
-				status[slot] = { ok = ok, reason = not ok and (reason or "no-machine") or nil, machines = #targets }
+				local targets, reason = EXT.slot_targets(p, around, def)
+				local pat = { id = id, def = def, targets = targets, why = reason }
+				patterns[slot] = pat
+				local n = #targets
 				same = same and same_scan(old_patterns[slot], id, reason, targets)
+				if def.all_qualities then                         -- (issue #896: usable when one quality has a machine)
+					quals = quals or EXT.unlocked(e.force)
+					pat.quals = quals
+					pat.qtargets = EXT.quality_targets(p, around, def, quals, targets)
+					if pat.qtargets then
+						n = 0
+						for _, v in ipairs(EXT.variants(def, quals)) do n = math.max(n, #(pat.qtargets[v.q] or targets)) end
+						if n == 0 and #targets > 0 then reason = "quality" end
+					end
+					local old = old_patterns[slot]
+					same = same and old.quals == quals and EXT.same_quality_targets(old.qtargets, pat.qtargets)
+				end
+				status[slot] = { ok = n > 0, reason = n == 0 and (reason or "no-machine") or nil, machines = n }
 			end
 		elseif same then
 			same = old_status[slot] == nil
@@ -1331,52 +1440,97 @@ local function provider_order(s)
 	return list
 end
 
---- The patterns of each network: items[key] = { pattern id, ... } (preferred first), defs[id] = pattern,
---- targets[id] = { target entries } (each machine once), ignored = { total, [reason] } (pattern slots the network
---- cannot use).
-local function rebuild_patterns(s)
-	local patterns = {}
-	for _, p in ipairs(provider_order(s)) do
-		if p.net and p.entity.valid then
-			local net = patterns[p.net]
-			if not net then
-				net = { items = {}, defs = {}, targets = {}, ignored = { total = 0 }, seen = {}, prov = {} }
-				patterns[p.net] = net
-			end
-			for slot = 1, slots_of(p) do
-				local st = p.status[slot]
-				local pat = p.patterns[slot]
-				if st and not st.ok then
-					net.ignored.total = net.ignored.total + 1
-					net.ignored[st.reason] = (net.ignored[st.reason] or 0) + 1
-				elseif pat then
-					local id = pat.id
-					net.prov[id] = net.prov[id] or {}
-					if net.prov[id][#net.prov[id]] ~= p.unit then net.prov[id][#net.prov[id] + 1] = p.unit end
-					if not net.defs[id] then
-						net.defs[id] = pat.def
-						net.targets[id] = {}
-						net.seen[id] = {}
-						for _, product in pairs(P.products(pat.def)) do
-							local key = key_of(product)
-							local list = net.items[key] or {}
-							net.items[key] = list
-							local known = false
-							for _, r in pairs(list) do if r == id then known = true end end
-							if not known then list[#list + 1] = id end
-						end
-					end
-					for _, t in ipairs(pat.targets) do
-						if t.entity.valid and not net.seen[id][t.unit] then
-							net.seen[id][t.unit] = true
-							table.insert(net.targets[id], t)
-						end
-					end
-				end
+--- Pattern `def` (id `id`) of a slot of provider `unit` into a network's patterns, with the machines `targets` that make it.
+--- `fixed` (issue #896, a pattern for all qualities in another quality than normal): the outputs it is no source of, so the
+--- planner never uses better ingredients for a fluid or for a row of a fixed quality; an encoded pattern of that quality in
+--- another slot, which has the same id, is a source of all of them (`part`: the ids that lack some).
+function EXT.add_pattern(net, unit, id, def, targets, fixed)
+	net.prov[id] = net.prov[id] or {}
+	if net.prov[id][#net.prov[id]] ~= unit then net.prov[id][#net.prov[id] + 1] = unit end
+	local new = not net.defs[id]
+	if new then
+		net.defs[id] = def
+		net.targets[id] = {}
+		net.seen[id] = {}
+	end
+	if new or net.part[id] then
+		net.part[id] = nil
+		for _, product in pairs(P.products(def)) do
+			local key = key_of(product)
+			if fixed and fixed[key] then
+				net.part[id] = true
+			else
+				local list = net.items[key] or {}
+				net.items[key] = list
+				local known = false
+				for _, r in pairs(list) do if r == id then known = true end end
+				if not known then list[#list + 1] = id end
 			end
 		end
 	end
-	for _, net in pairs(patterns) do net.seen = nil end
+	for _, t in ipairs(targets) do
+		if t.entity.valid and not net.seen[id][t.unit] then
+			net.seen[id][t.unit] = true
+			--- (issue #896: the scan's entries are normal quality's; a processing pattern with a recipe has it switched to its own)
+			if t.recipe and t.quality ~= def.quality and def.recipe == t.recipe then
+				t = { entity = t.entity, unit = t.unit, mode = t.mode, recipe = t.recipe, quality = def.quality, prov = t.prov }
+			end
+			table.insert(net.targets[id], t)
+		end
+	end
+end
+
+--- The usable patterns of provider `p` into its network's: those of one quality (`all` false; the patterns the network cannot
+--- use are counted too), or those for all qualities (issue #896), each in every quality it was scanned with. Returns true
+--- when it has some of the other kind.
+function EXT.collect(patterns, p, all)
+	if not (p.net and p.entity.valid) then return false end
+	local net = patterns[p.net]
+	if not net then
+		net = { items = {}, defs = {}, targets = {}, ignored = { total = 0 }, seen = {}, prov = {}, part = {} }
+		patterns[p.net] = net
+	end
+	local other = false
+	for slot = 1, slots_of(p) do
+		local st = p.status[slot]
+		local pat = p.patterns[slot]
+		if st and not st.ok then
+			if not all then
+				net.ignored.total = net.ignored.total + 1
+				net.ignored[st.reason] = (net.ignored[st.reason] or 0) + 1
+			end
+		elseif pat and not pat.quals then
+			if not all then EXT.add_pattern(net, p.unit, pat.id, pat.def, pat.targets) end
+		elseif pat and not all then other = true
+		elseif pat then
+			for _, v in ipairs(EXT.variants(pat.def, pat.quals)) do
+				local targets = pat.qtargets and pat.qtargets[v.q] or pat.targets
+				if #targets > 0 then EXT.add_pattern(net, p.unit, v.id, v.def, targets, v.fixed) end
+			end
+		end
+	end
+	return other
+end
+
+--- The patterns of each network: items[key] = { pattern id, ... } (preferred first), defs[id] = pattern,
+--- targets[id] = { target entries } (each machine once), ignored = { total, [reason] } (pattern slots the network
+--- cannot use). Issue #896: among providers of one priority the patterns of one quality come before those for all
+--- qualities, so a dedicated machine is used first; a higher priority still goes before both.
+local function rebuild_patterns(s)
+	local patterns = {}
+	local order = provider_order(s)
+	local first, others = 1, false
+	for i, p in ipairs(order) do
+		others = EXT.collect(patterns, p, false) or others
+		local nxt = order[i + 1]
+		if not nxt or (nxt.priority or 0) ~= (p.priority or 0) then
+			if others then
+				for k = first, i do EXT.collect(patterns, order[k], true) end
+			end
+			first, others = i + 1, false
+		end
+	end
+	for _, net in pairs(patterns) do net.seen, net.part = nil, nil end
 	s.patterns = patterns
 	s.dirty = false
 end
@@ -2755,12 +2909,13 @@ end
 
 --- the machine was given work of another job or pattern that failed there: not used again by this job for it
 local function rejected(job, unit, pid)
-	return job.rejected ~= nil and job.rejected[unit .. "|" .. pid] == true
+	return job.rejected ~= nil and job.rejected[unit .. "|" .. pid] ~= nil
 end
 
-local function reject(job, unit, pid)
+--- `why`: the reason, a key of fork-me-pattern.status-* or "refused" (issue #904: M.collect_waits shows it; true in an older save)
+local function reject(job, unit, pid, why)
 	job.rejected = job.rejected or {}
-	job.rejected[unit .. "|" .. pid] = true
+	job.rejected[unit .. "|" .. pid] = why or true
 end
 
 --- Switch an idle machine to `recipe` (crafting patterns). What is left in it goes into the network first (items
@@ -2862,7 +3017,7 @@ local function find_crafter(s, net, job, step, targets)
 			if not EXT.open(s, t.prov) then locked = true                -- (issue #429: its provider's circuit lock)
 			elseif M.has_recipe(e, step.recipe, step.quality) then
 				local map, why = fluid_map(e, ingredients, products)
-				if not map then reject(job, t.unit, step.pid) job.problem = why
+				if not map then reject(job, t.unit, step.pid, why) job.problem = why
 				elseif machine_idle(e, ingredients, map) then return e, map, t end
 			else
 				others = others or {}
@@ -2876,7 +3031,7 @@ local function find_crafter(s, net, job, step, targets)
 		if e.crafting_progress == 0 and switch_recipe(net, e, step.recipe, step.quality) then
 			local map, why = fluid_map(e, ingredients, products)
 			if map then return e, map, t end
-			reject(job, t.unit, step.pid)
+			reject(job, t.unit, step.pid, why)
 			job.problem = why
 		end
 	end
@@ -2907,7 +3062,7 @@ local function find_pusher(s, net, job, step, targets)
 					others[#others + 1] = t
 				else
 					local map, why = fluid_map(e, ingredients, products, true)
-					if not map then reject(job, t.unit, step.pid) job.problem = why
+					if not map then reject(job, t.unit, step.pid, why) job.problem = why
 					elseif machine_idle(e, ingredients, map) then return e, "push", map, t end
 				end
 			end
@@ -2919,7 +3074,7 @@ local function find_pusher(s, net, job, step, targets)
 		if e.crafting_progress == 0 and switch_recipe(net, e, t.recipe, t.quality) then
 			local map, why = fluid_map(e, ingredients, products, true)
 			if map then return e, "push", map, t end
-			reject(job, t.unit, step.pid)
+			reject(job, t.unit, step.pid, why)
 			job.problem = why
 		end
 	end
@@ -3283,6 +3438,42 @@ function M.top_up(job, net, lease, step, s)
 	return true
 end
 
+--- Issue #906: does a machine work for the job? A step that hands out, collects or is credited nothing is no standstill while
+--- a machine of the job crafts (a batch, or one craft, of more than 5 minutes), nor while a machine that a waiting step could
+--- use crafts for another job. Looked at every WORK_CHECK steps without progress (STALL_STEPS is a multiple of it): the crafts
+--- finished and the progress of the running one against the last look, so a machine that stands still (no power, output full)
+--- does not count, whatever its progress. The last look is in `lease.seen` and `job.watch` (unit -> value).
+M.WORK_CHECK = 15
+function M.machines_work(s, job, net)
+	local works = false
+	for _, lease in ipairs(job.leases) do
+		local m = lease.machine
+		if m.valid then
+			local now = m.products_finished + m.crafting_progress
+			if lease.seen and lease.seen ~= now then works = true end
+			lease.seen = now
+		end
+	end
+	local was, watch = job.watch, nil
+	if not works and job.mwait and #job.mwait > 0 then
+		local targets_of = (ensure_patterns(s)[net.id] or NO_PATTERNS).targets
+		for _, i in ipairs(job.mwait) do
+			local step = job.steps[i]
+			for _, t in ipairs(step and step.issued < step.runs and targets_of[step.pid] or {}) do
+				local by, e = s.busy[t.unit], t.entity
+				if by and by ~= job.id and t.mode ~= "chest" and e.valid then
+					local now = e.products_finished + e.crafting_progress
+					if was and was[t.unit] and was[t.unit] ~= now then works = true end
+					watch = watch or {}
+					watch[t.unit] = now
+				end
+			end
+		end
+	end
+	job.watch = watch
+	return works
+end
+
 --- `work.ops`: machine interactions left for this job in this step (counted down)
 local function job_step(s, job, work)
 	if job.status == "queued" and not job.closing then return end
@@ -3406,6 +3597,7 @@ local function job_step(s, job, work)
 	local stamp, any = closed.stamp, true
 	local steps_n = #job.steps
 	local starve_held
+	local wait_n = 0                                    -- (issue #904: the steps noted in job.mwait in this visit)
 	while any and work.ops > 0 do
 		any = false
 		for k = 0, steps_n - 1 do
@@ -3444,6 +3636,7 @@ local function job_step(s, job, work)
 							for _, l in ipairs(job.leases) do if l.step == i then held = held + 1 end end
 							if not starve_held or held < starve_held then job.starve, starve_held = i, held end
 						end
+						if not chest then wait_n = M.note_wait(job, wait_n, i) end                       -- (issue #904)
 						waiting = waiting or chest or "machine"
 						break
 					end
@@ -3462,7 +3655,11 @@ local function job_step(s, job, work)
 						batch = M.out_runs(batch, products)             -- the products must fit into the output slots
 						batch = fluid_batch_limit(map, batch)
 						batch = M.even_batch(wanted, batch)                                                    -- (issue #870)
-						if batch <= 0 then waiting = waiting or "machine" break end
+						if batch <= 0 then
+							wait_n = M.note_wait(job, wait_n, i)
+							waiting = waiting or "machine"
+							break
+						end
 					end
 					local ok
 					if mode == "chest" then                        -- a full chest (the line is backed up): one run, else wait
@@ -3487,10 +3684,14 @@ local function job_step(s, job, work)
 						--- is stepped early when its machine runs out before the next step)
 						if ok then job.leases[#job.leases].prov = chest and chest.prov or nil end
 						if ok then M.note_early(job, machine, step, batch) end                              -- (issue #557)
-										if not ok and step.kind == "processing" then reject(job, machine.unit_number, step.pid) end
+										if not ok and step.kind == "processing" then reject(job, machine.unit_number, step.pid, "refused") end
 						if ok then EXT.handed(s, chest) end              -- (issue #429: a pulse lock after a hand-over into a machine)
 					end
-					if not ok then waiting = waiting or "machine" break end
+					if not ok then
+						wait_n = M.note_wait(job, wait_n, i)
+						waiting = waiting or "machine"
+						break
+					end
 					work.ops = work.ops - 1
 					progress = true
 					handed = true
@@ -3498,6 +3699,11 @@ local function job_step(s, job, work)
 				if handed then any = true else closed[i] = stamp end
 			end
 		end
+	end
+	--- (issue #904: the steps noted at an earlier visit go; not when the collections took every operation of this visit, so
+	--- that no step was looked at)
+	if job.mwait and (wait_n > 0 or work.ops > 0) then
+		for k = #job.mwait, wait_n + 1, -1 do job.mwait[k] = nil end
 	end
 	if not waiting then
 		for _, step in ipairs(job.steps) do
@@ -3585,8 +3791,11 @@ local function job_step(s, job, work)
 			end
 		end
 		job.idle = job.idle + 1
+		if job.idle % M.WORK_CHECK == 0 and M.machines_work(s, job, net) then job.idle = 0 end       -- (issue #906)
 		if job.idle > STALL_STEPS then
-			begin_closing(s, job, "failed", { "fork-me-craft.reason-stalled", job.wait and { "fork-me-craft.wait-" .. job.wait } or "" })
+			job.stalled = job.wait == "machine" and M.collect_waits(s, job) or nil      -- (issue #904: what the failed job shows)
+			begin_closing(s, job, "failed", { "fork-me-craft.reason-stalled",
+				job.stalled and M.wait_reason(job.stalled) or job.wait and { "fork-me-craft.wait-" .. job.wait } or "" })
 		end
 	end
 end
@@ -3747,6 +3956,18 @@ function M.craftable(net)
 	return keys, p.ignored
 end
 
+--- issue #902: has the network a pattern for `key` (a fluid: at any temperature)?
+function M.has_pattern(net, key)
+	local p = ensure_patterns(state())[net.id]
+	if not p then return false end
+	if p.items[key] then return true end
+	if is_fluid(key) then
+		local name = fluid_name(key)
+		for k in pairs(p.items) do if is_fluid(k) and fluid_name(k) == name then return true end end
+	end
+	return false
+end
+
 --- Sprite path, localised name and kind of a resource key (nil when the prototype is gone)
 function M.describe(key)
 	local proto = proto_of(key)
@@ -3788,6 +4009,13 @@ end
 function M.job_running(id)
 	local job = id and state().jobs[id]
 	return job ~= nil and (job.status == "queued" or job.status == "running")
+end
+
+--- issue #902: the status of job `id`, its reason and the tick it ended (no copy of the job); nil when it is no longer kept
+function M.job_end(id)
+	local job = id and state().jobs[id]
+	if not job then return nil end
+	return job.status, job.reason, job.tick_end
 end
 
 --- the id of an active job of the network that crafts `key`, nil if there is none
@@ -4208,6 +4436,155 @@ function M.jobs(net)
 	return out
 end
 
+--------------------------------------------------------------------------------
+--- Issue #904: which steps of a job wait for a free machine, and which machine. A visit of the job (job_step) only notes the
+--- indexes of these steps (`job.mwait`); the details below are collected when a window shows the job, and once when the job
+--- fails for want of progress (`job.stalled`: plain data and LocalisedStrings, kept as long as the job is listed). A job of an
+--- older save has neither and shows the text without a machine.
+--------------------------------------------------------------------------------
+
+M.WAIT_STEPS = 4                          -- steps with details, then "+N more"
+M.WAIT_NAMES = 3                          -- kinds of machines named per step
+
+--- step `i` waits for a machine, the (n + 1)th noted in this visit of the job; returns n + 1. The list is written in place.
+function M.note_wait(job, n, i)
+	local l = job.mwait
+	if not l then
+		l = {}
+		job.mwait = l
+	end
+	l[n + 1] = i
+	return n + 1
+end
+
+--- what a step makes: the output the plan wants of it (the job's own item first)
+function M.step_key(job, step)
+	local outputs = step.def.outputs or {}
+	local first
+	for _, r in ipairs(outputs) do
+		if waits_for(step, r.key) then
+			if r.key == job.item then return r.key end
+			first = first or r.key
+		end
+	end
+	return first or outputs[1] and outputs[1].key or job.item
+end
+
+--- why pattern `pid` has no machine in network `net`: what its provider says (fork-me-pattern.status-*), or "no-provider"
+function M.no_target_reason(s, net, pid)
+	local why = "no-provider"
+	for _, unit in ipairs(s.plist) do
+		local p = s.providers[unit]
+		if p and p.net == net.id then
+			for slot, pat in pairs(p.patterns or {}) do
+				local has = pat.id == pid
+				for _, v in ipairs(pat.quals and EXT.variants(pat.def, pat.quals) or {}) do has = has or v.id == pid end
+				local reason = has and (p.status[slot] and p.status[slot].reason or "no-machine")
+				if reason and reason ~= "no-machine" then return reason end         -- (a machine is there: that says more)
+				why = reason or why
+			end
+		end
+	end
+	return why
+end
+
+--- The steps of `job` that wait for a machine, in plan order: { more = steps left out, [n] = { step = index, key = what it
+--- makes, left = crafts not handed out yet, machines = { { entity = icon, name = LocalisedString } }, more = kinds left out,
+--- total, busy, rejected = machines, why = the reason of a rejected one or for having none, chests } }, or nil when none
+--- does. The machines are the pattern's targets in the network (each once, also with several providers).
+function M.collect_waits(s, job)
+	local net = job.mwait and #job.mwait > 0 and job_network(job)
+	if not net then return nil end
+	local targets_of = (ensure_patterns(s)[net.id] or NO_PATTERNS).targets
+	local order = {}
+	for _, i in ipairs(job.mwait) do
+		local step = job.steps[i]
+		if step and step.issued < step.runs then order[#order + 1] = i end
+	end
+	if #order == 0 then return nil end
+	table.sort(order)
+	local out = { more = math.max(0, #order - M.WAIT_STEPS) }
+	for n = 1, math.min(#order, M.WAIT_STEPS) do
+		local step = job.steps[order[n]]
+		local recipe = step.recipe or step.def.recipe
+		recipe = type(recipe) == "string" and prototypes.recipe[recipe] and recipe or nil
+		local w = { step = order[n], key = M.step_key(job, step), left = step.runs - step.issued, machines = {}, more = 0,
+			total = 0, busy = 0, rejected = 0, chests = 0 }
+		local ingredients = step_ingredients(step)
+		local seen = {}
+		local function name_it(m)
+			if seen[m.id] then return end
+			seen[m.id] = true
+			if #w.machines >= M.WAIT_NAMES then w.more = w.more + 1 return end
+			w.machines[#w.machines + 1] = { entity = m.entity, name = m.name }
+		end
+		local named = {}
+		for _, t in pairs(targets_of[step.pid] or {}) do
+			local e = t.entity
+			if e.valid then
+				if not named[e.name] then
+					named[e.name] = true
+					name_it(P.machine_label(e.name, recipe))
+				end
+				if t.mode == "chest" then
+					w.chests = w.chests + 1
+				else
+					w.total = w.total + 1
+					if rejected(job, t.unit, step.pid) then
+						w.rejected = w.rejected + 1
+						local why = job.rejected[t.unit .. "|" .. step.pid]
+						w.why = w.why or type(why) == "string" and why or job.problem
+					elseif s.busy[t.unit] or not machine_idle(e, ingredients) then
+						w.busy = w.busy + 1
+					end
+				end
+			end
+		end
+		if w.total + w.chests == 0 then w.why = M.no_target_reason(s, net, step.pid) end
+		if w.total + w.chests == 0 and recipe then             -- (none in the network: the machines that make the recipe)
+			for _, m in ipairs(P.machines_of(recipe)) do name_it({ id = m.entity, entity = m.entity, name = m.name }) end
+		end
+		out[n] = w
+	end
+	return out
+end
+
+--- for a window: the waiting steps of a job that waits for a machine now, or those a failed one waited for; nil else
+function M.wait_details(id)
+	local s = storage.fork_ae2
+	local job = s and s.jobs[id]
+	if not job then return nil end
+	if job.stalled then return job.stalled end
+	if job.status ~= "running" or job.closing or job.wait ~= "machine" then return nil end
+	return M.collect_waits(s, job)
+end
+
+--- the machines of a waiting step "Chemical plant, Lathe, +1 more", nil when none is known
+function M.wait_names(w)
+	if #w.machines == 0 then return nil end
+	local out = { "" }
+	for i, m in ipairs(w.machines) do out[#out + 1] = { "", i > 1 and ", " or "", m.name } end
+	if w.more > 0 then out[#out + 1] = { "", ", ", { "fork-me-pattern.tip-machines-more", w.more } } end
+	return out
+end
+
+--- the name of a resource key (the key itself when its prototype is gone) and its icon as rich text ("" then)
+function M.key_label(key)
+	local proto = proto_of(key)
+	if not proto then return key, "" end
+	if is_fluid(key) then return fluids.key_name(key), "[fluid=" .. fluid_name(key) .. "] " end
+	local name, q = N.parse_key(key)
+	return proto.localised_name, "[item=" .. name .. (q ~= "normal" and (",quality=" .. q) or "") .. "] "
+end
+
+--- why a job that waited for a machine failed: the first waiting step's machine and product
+function M.wait_reason(waits)
+	local w = waits[1]
+	local names, product = M.wait_names(w), (M.key_label(w.key))
+	if names then return { "fork-me-craft.stalled-machine", names, product } end
+	return { "fork-me-craft.stalled-machine-unknown", product }
+end
+
 --- Issue #544: what the network's active jobs (queued or running, not closing) are crafting, by resource key: { [key] =
 --- amount still to come: less what was handed out, issue #602 } (the terminal's second number on a slot)
 function M.crafting_amounts(net)
@@ -4590,12 +4967,13 @@ function M.record_slot(p, slot)
 	if raw then
 		local def, _, id = normalized(raw)
 		local st = p.status[slot]
-		return { kind = raw.kind, recipe = raw.recipe, inputs = def and def.inputs or raw.inputs,
-			outputs = def and def.outputs or raw.outputs, id = id, ok = st and st.ok or false,
+		return { kind = raw.kind, recipe = raw.recipe, quality = def and def.quality, all_qualities = def and def.all_qualities,
+			inputs = def and def.inputs or raw.inputs, outputs = def and def.outputs or raw.outputs, id = id, ok = st and st.ok or false,
 			reason = st and st.reason or nil, machines = st and st.machines or 0 }
 	end
 	local def = p.pending and p.pending[slot]
-	if def then return { pending = true, kind = def.kind, recipe = def.recipe, inputs = def.inputs, outputs = def.outputs } end
+	if def then return { pending = true, kind = def.kind, recipe = def.recipe, quality = def.quality, all_qualities = def.all_qualities,
+		inputs = def.inputs, outputs = def.outputs } end
 	return nil
 end
 
@@ -4627,12 +5005,14 @@ function M.provider_info(entity)
 		local st = p.status[slot]
 		if raw then
 			local def = P.normalize(raw)
-			slots[slot] = { kind = raw.kind, recipe = raw.recipe, inputs = def and def.inputs or raw.inputs,
+			slots[slot] = { kind = raw.kind, recipe = raw.recipe, quality = def and def.quality,
+				all_qualities = def and def.all_qualities, inputs = def and def.inputs or raw.inputs,
 				outputs = def and def.outputs or raw.outputs, id = def and P.id_of(def) or nil,
 				ok = st and st.ok or false, reason = st and st.reason or nil, machines = st and st.machines or 0 }
 		elseif p.pending and p.pending[slot] then
 			local def = p.pending[slot]
-			slots[slot] = { pending = true, kind = def.kind, recipe = def.recipe, inputs = def.inputs, outputs = def.outputs }
+			slots[slot] = { pending = true, kind = def.kind, recipe = def.recipe, quality = def.quality,
+				all_qualities = def.all_qualities, inputs = def.inputs, outputs = def.outputs }
 		end
 	end
 	local machines = {}
@@ -5149,6 +5529,20 @@ function M.rekey(old, new)
 	end
 end
 
+--- Issue #896: a technology that unlocks a quality was researched (or undone): the providers are scanned again before the
+--- patterns are read next, so patterns for all qualities take it at once. A quality unlocked any other way (a script) is
+--- found by the round robin rescan.
+function M.on_research(event)
+	local s = storage.fork_ae2
+	if not (s and event.research) then return end
+	for _, e in pairs(event.research.prototype.effects or {}) do
+		if e.type == "unlock-quality" then
+			s.graph_dirty, s.await = true, nil
+			return
+		end
+	end
+end
+
 function M.on_configuration_changed()
 	local s = state()
 	s.pattern_version = PATTERN_VERSION
@@ -5434,6 +5828,22 @@ remote.add_interface("gregtorio-me-autocraft", {
 	--- (tests, issue #870) the even size of a hand-over that a cap cut
 	even_batch = function(wanted, batch) return M.even_batch(wanted, batch) end,
 	cancel = function(id) return M.cancel(id) end,
+	--- issue #904: the steps of a job that wait for a machine (M.wait_details)
+	wait_details = function(id) return M.wait_details(id) end,
+	--- (tests, issue #904) set the steps without progress of a job (it fails after 900), and `forget` what an older save's job
+	--- does not have: the steps noted as waiting and a failed job's details; `refuse` (a reason): the job has refused every machine
+	--- of its steps for it (in a game a race: the provider's next scan no longer counts such a machine)
+	test_job = function(id, idle, forget, refuse)
+		local job = state().jobs[id]
+		if not job then return false end
+		if idle then job.idle = idle end
+		if forget then job.mwait, job.stalled = nil, nil end
+		local net = refuse and job_network(job)
+		for _, step in ipairs(net and job.steps or {}) do
+			for _, t in ipairs(ensure_patterns(state())[net.id].targets[step.pid] or {}) do reject(job, t.unit, step.pid, refuse) end
+		end
+		return true
+	end,
 	--- (tests, issue #704) the notes of what failed starts lacked: { [owner key] = the unit of the block that noted it }
 	missing_notes = function()
 		local out = {}
@@ -5488,6 +5898,7 @@ remote.add_interface("gregtorio-me-autocraft", {
 		return d and P.stack_def(d) or nil
 	end,
 	pattern_machines = function(recipe) return P.machines_of(recipe) end,
+	machine_label = function(entity_name, recipe) return P.machine_label(entity_name, recipe) end,   -- (issue #904)
 	take_pattern = function(provider, slot, target) return M.take_pattern(provider, slot, target) end,
 	provider_click = function(cursor, inventory, provider, slot, shift) return M.provider_click(cursor, inventory, provider, slot, shift) end,
 	--- issue #156: the card slots of a provider (the window's functions and the tests')

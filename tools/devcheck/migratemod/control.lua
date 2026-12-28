@@ -20,6 +20,7 @@ local LEGACY = require("legacy")
 local GREGTORIO = script.active_mods["gregtorio-continued"] ~= nil
 --- me-network issue #503: the stage of the helper's test items (settings.lua, data.lua)
 local ITEMS = settings.startup["zz-me-network-devcheck-migrate-items"].value
+if ITEMS == "kept" then ITEMS = "new" end   -- (replaced with `always`: the same must hold)
 
 local function place(s, fails, name, x, y, extra)
 	local def = { name = name, position = { x, y }, force = "player", raise_built = true }

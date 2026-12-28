@@ -5458,3 +5458,74 @@ cores):
 
 Regressions beyond the noise: 0. The 5000 p99 and the ticks over 5 ms lie within the spread of the rounds (the working
 copy's own rounds: 1.47 to 1.56 ms average); the allocation per tick is the same to the byte.
+
+## The kind of a machine's fluid box is read every time (issue #897)
+
+**What changed.** `T.box_kind` (is box `i` of a crafting machine an output?) kept its answer per entity name and index. The boxes
+follow the recipe, so the answer was wrong for the next machine of that name on another recipe. It now reads
+`get_fluid_box_prototype` every time, and `T.insert_fluid` / `T.extract_fluid` ask it last, only of a box that holds the fluid or
+has it as its filter and has room (or fluid to take): one read per filled box, none for a full machine.
+
+**Cost of a visit.** The bench scenes have no bus that fills a machine with fluid, so a throw-away mod measured it: one export bus
+with petroleum gas and water in front of a chemical plant on sulfur, `remote.call(IO, "step", bus)` 20 000 times per sample, 18
+samples per version in turns (three runs each), Factorio 2.1.28 headless on the maintainer's Windows machine:
+
+| one visit, µs: median (min to max) | main | #897 |
+|---|---|---|
+| both boxes full (nothing goes in) | 20.1 (19.2 to 25.0) | 19.2 (18.4 to 20.7) |
+| both boxes take 1 unit | 26.2 (24.6 to 28.8) | 25.4 (24.8 to 29.4) |
+
+No difference beyond the spread.
+
+**The whole mod.** `bench --check origin/main --sizes 100,1000,5000`, three rounds in turns, the same machine:
+
+| | main | #897 |
+|---|---|---|
+| 100: script avg / p99 ms | 0.128 / 1.00 | 0.115 / 0.96 |
+| 1000: script avg / p99 ms | 0.209 / 1.11 | 0.204 / 1.03 |
+| 5000: script avg / p99 ms | 0.625 / 2.00 | 0.633 / 2.04 |
+| 5000: ticks over 5 ms | 4 ± 1.5 | 7 ± 9 |
+| 5000: Lua alloc KB per tick | 53.72 | 53.72 |
+| every size: items/s, fluid/s, provider crafts/s, latencies, starved arrivals | | identical |
+
+Regressions beyond the noise: 0.
+
+## Patterns for all qualities (issue #896)
+
+**What changed.** A slot may hold one pattern for every unlocked quality. The scan of a provider still reads one pattern per slot;
+only when the network's patterns are made anew (a scan found a change) does such a slot give one pattern per quality. The made
+patterns are kept per pattern, so their tables (and the plans kept for them) stay the same between two rebuilds.
+
+**Many providers full of them.** `bench --patterns-only` (new scene `patterns`): 100 pattern providers with 9 crafting patterns
+and four ME Molecular Assemblers each (900 slots, 108 recipes, 400 machines), the five qualities of the game unlocked, once with
+patterns of normal quality ("plain") and once with patterns for all qualities ("all"), with two jobs and idle. 1800 ticks, median of
+three runs, Factorio 2.1.28 headless on a Ryzen 7 9800X3D (Windows 11, two other Factorio processes running). "Made anew":
+a provider's priority set and the list of craftable items read, mean of 20.
+
+| | main, plain | #896, plain | #896, all |
+|---|---|---|---|
+| craftable items | 108 | 108 | 540 |
+| jobs: script avg / p99 ms | 0.066 / 0.41 | 0.068 / 0.41 | 0.074 / 0.44 |
+| idle: script avg / p99 ms | 0.060 / 0.40 | 0.059 / 0.40 | 0.062 / 0.40 |
+| the network's patterns made anew, ms (jobs / idle) | 2.45 / 2.49 | 2.52 / 2.60 | 12.2 / 15.3 |
+| crafts per second | 120.0 | 120.0 | 120.0 |
+| mod heap alive after a collection, MB (jobs) | 25.0 | 25.1 | 37.9 |
+
+A running network costs the same with either kind: the rescan of the providers does not look at the qualities one by one. Making
+the patterns anew costs per craftable pattern what it did (five times the patterns, 4.8 to 5.9 times the time); it happens when a
+provider, a pattern or a machine next to one changes, not per tick.
+
+**Networks without such patterns.** `bench --check origin/main --sizes 100,1000,5000`, three rounds in turns, the same machine:
+
+| | main | #896 |
+|---|---|---|
+| 100: script avg / p99 ms | 0.101 / 0.81 | 0.103 / 0.81 |
+| 1000: script avg / p99 ms | 0.169 / 0.90 | 0.172 / 0.88 |
+| 5000: script avg / p99 ms | 0.476 / 1.39 | 0.481 / 1.41 |
+| 5000: ticks over 5 ms | 3 ± 1.5 | 4 ± 2 |
+| 5000: Lua alloc KB per tick | 53.72 | 53.72 |
+| 5000: mod heap alive kB | 59 910 | 59 940 |
+| every size: items/s, fluid/s, provider crafts/s, latencies, starved arrivals | | identical |
+
+Regressions beyond the noise: 0. `bench --compare-plans origin/main` (the planner scene: every recipe of the game as a processing
+pattern): 378 plans and provider scans, 0 differ.

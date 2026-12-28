@@ -1300,6 +1300,18 @@ local function pattern_number(d)
 end
 M.pattern_number = pattern_number
 
+--- Issue #896: what of a pattern's quality its slot button shows: the game's "any quality" icon in the upper left corner for
+--- a pattern for all qualities, the quality's own badge for a pattern of one (the slot looked like a normal one's).
+function M.pattern_badge(button, d)
+	if d.all_qualities then
+		local icon = button.add{ type = "sprite", name = "fork_me_all_qualities", sprite = "utility/any_quality",
+			ignored_by_interaction = true, resize_to_sprite = false }
+		icon.style.width, icon.style.height, icon.style.top_margin = 16, 16, 16
+	elseif d.quality and d.quality ~= "normal" and prototypes.quality[d.quality] then
+		button.quality = d.quality
+	end
+end
+
 --- the status line of a slot (LocalisedString)
 local function slot_status(d)
 	if d.pending then return { "fork-me-pattern.status-pending" } end
@@ -1325,8 +1337,8 @@ local function build_provider_slots(box, entity)
 		local d = info.slots[slot]
 		local tags = G.act("prov_slot", { slot = slot })
 		if d then
-			t.add{ type = "sprite-button", sprite = pattern_sprite(d), tooltip = slot_tooltip(d), tags = tags, number = pattern_number(d),
-				style = d.pending and "yellow_slot_button" or d.ok and "slot_button" or "red_slot_button" }
+			M.pattern_badge(t.add{ type = "sprite-button", sprite = pattern_sprite(d), tooltip = slot_tooltip(d), tags = tags,
+				number = pattern_number(d), style = d.pending and "yellow_slot_button" or d.ok and "slot_button" or "red_slot_button" }, d)
 		else
 			t.add{ type = "sprite-button", style = "slot_button", tooltip = { "fork-me-gui.provider-empty-tooltip" }, tags = tags }
 		end
@@ -1339,6 +1351,7 @@ local function build_provider_slots(box, entity)
 			local desc = first and type(first.key) == "string" and autocraft.describe(first.key)
 			name = { "fork-me-pattern.name-processing", desc and desc.localised_name or "?" }
 		end
+		if d and d.all_qualities then name = { "fork-me-pattern.name-all-qualities", name } end       -- (issue #896)
 		local l = t.add{ type = "label", caption = name }
 		l.style.width = 170
 		G.label(t, d and slot_status(d) or "", 200)
@@ -1709,11 +1722,11 @@ function M.refresh_crafting_cpu(player, frame)
 	local j = d.job
 	if j then
 		jobs[1] = { id = j.id, item = j.item, amount = j.amount, status = j.closing and (j.closing == "done" and "delivering" or "cancelling") or j.status,
-			wait = j.wait, done = j.done, total = j.total, bytes = j.bytes,
+			wait = j.wait, done = j.done, total = j.total, bytes = j.bytes, waits = autocraft.wait_details(j.id),   -- (issue #904)
 			active = not j.closing and (j.status == "queued" or j.status == "running") }
 	end
 	local t = G.find(frame, "fork_me_ccpu_job")
-	local sig = j and (j.id .. ":" .. tostring(jobs[1].status) .. ":" .. tostring(j.wait) .. ":" .. j.done) or "none"
+	local sig = j and terminal.job_sig(jobs[1]) or "none"
 	if t.tags.sig ~= sig then
 		t.tags = { sig = sig }
 		terminal.job_rows(t, jobs)
@@ -1750,9 +1763,11 @@ end
 
 local MAINT_ROWS = 5                    -- (issue #351: the rows of fork-me-circuit.lua's MAX_ROWS)
 
-local function open_maintainer(player, entity)
+local function open_maintainer(player, entity, opts)
 	local d = M.maintainer_data(entity)
-	local _, content = G.open_window(player, "maintainer", caption_of(entity), { unit = entity.unit_number })
+	local via = opts and opts.via                  -- (issue #902: opened from the ME Terminal's Level Maintainers tab)
+	local _, content = G.open_window(player, "maintainer", caption_of(entity), { unit = entity.unit_number, via = via })
+	G.back_button(content, via)
 	G.label(content, { "fork-me-circuit.maintainer-help" }, WIDTH)
 	--- issue #351: the rows (GTNH's level maintainer: 5 slots), each a resource, the amount to keep, a batch (at most this
 	--- much per job, 0 the whole difference), the amount from the circuit, and its stock and status
@@ -3480,13 +3495,48 @@ remote.add_interface("gregtorio-me-gui", {
 				fold = fold and type(fold.caption) == "table" and fold.caption[1] or nil, open = rows.visible ~= false, rows = {} }
 			for _, row in ipairs(rows.children) do
 				local c = row.children
-				g.rows[#g.rows + 1] = { id = row.tags.job, status = c[4].caption, value = c[3].value, cancel = c[5].visible ~= false,
+				g.rows[#g.rows + 1] = { id = row.tags.job, status = c[4].caption, status_tip = c[4].tooltip, value = c[3].value, cancel = c[5].visible ~= false,
 					cancel_id = c[5].tags.id, marked = rawget(row, "devcheck_mark") == true }
 				if mark then rawset(row, "devcheck_mark", true) end
 			end
 			out.groups[#out.groups + 1] = g
 		end
 		return out
+	end,
+	--- Issue #902 (tests): the terminal's Level Maintainers tab in the stand-in's open window: { info, page, below (the filter's
+	--- state), none (the line of an empty list is shown), boxes = { { unit, where, note, note_tip, add (shown), marked, rows = {
+	--- { id, sprite, stock, target, field (the target can be typed in), batch, status, tip, clear, marked } } } } }; `mark` as in
+	--- stand_in_jobs
+	stand_in_maintainers = function(name, mark)
+		local frame = G.window_of(stand_ins[name])
+		local list = frame and G.find(frame, "fork_me_mt_list")
+		if not list then return nil end
+		local out = { info = G.find(frame, "fork_me_mt_info").caption, page = G.find(frame, "fork_me_mt_page").caption,
+			below = G.find(frame, "fork_me_mt_below").state, none = G.find(frame, "fork_me_mt_none").visible ~= false, boxes = {} }
+		local function marked(el)
+			local was = rawget(el, "devcheck_mark") == true
+			if mark then rawset(el, "devcheck_mark", true) end
+			return was
+		end
+		for _, box in ipairs(list.children) do
+			local h = box.children[1].children
+			local b = { unit = box.tags.id, where = h[1].caption, note = h[2].caption, note_tip = h[2].tooltip, add = h[4].visible ~= false,
+				marked = marked(box), rows = {} }
+			for _, row in ipairs(box.children[2].children) do
+				local c = row.children
+				b.rows[#b.rows + 1] = { id = row.tags.id, sprite = c[1].children[1].sprite, quality = c[1].children[1].quality,
+					stock = c[2].caption, target = c[3].text or c[3].caption, field = c[3].type == "textfield",
+					batch = c[4].text or c[4].caption, status = c[5].caption, tip = c[5].tooltip, clear = c[6].visible ~= false,
+					marked = marked(row) }
+			end
+			out.boxes[#out.boxes + 1] = b
+		end
+		return out
+	end,
+	--- issue #902 (tests): the name and the unit of the stand-in's open window
+	stand_in_window = function(name)
+		local frame, window = G.window_of(stand_ins[name])
+		return window, frame and frame.tags.unit
 	end,
 	--- Task-Ingame #885 (tests): the window `window` (a registered name) opened for the stand-in on `entity` as the game's own
 	--- paths open it (G.open: a Wireless ME Terminal opens "terminal" on its access point) and refreshed once; whether it is open

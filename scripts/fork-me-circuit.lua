@@ -73,7 +73,7 @@ local is_fluid, fluid_name = autocraft.is_fluid, autocraft.fluid_name
 local function state()
 	local s = autocraft.state()
 	if not s.maintainers then
-		s.maintainers = {}   -- unit_number -> { entity, key, amount, circuit, job, status, stock, target, missing, retry }
+		s.maintainers = {}   -- unit_number -> { entity, key, amount, circuit, job, status, stock, target, missing, retry, rows, crows }
 		s.mlist = {}
 		s.mcursor = 1
 	end
@@ -226,27 +226,34 @@ local function rows_of(rec)
 	return rows
 end
 
+--- the amounts the signals on a maintainer's wires ask for: the keys (the MAX_CIRCUIT_ROWS largest, the largest first) and
+--- { key -> amount }
+local function signal_amounts(rec)
+	local amounts = {}
+	for _, w in pairs(WIRES) do
+		local cn = rec.entity.get_circuit_network(w)
+		for _, sg in pairs(cn and cn.signals or {}) do
+			local key = sg.count > 0 and key_of_signal(sg.signal)      -- (issue #352: every quality)
+			if key and is_fluid(key) then key = N.fluid_storage_key(key) end
+			if key then amounts[key] = (amounts[key] or 0) + sg.count end
+		end
+	end
+	local keys = {}
+	for k in pairs(amounts) do keys[#keys + 1] = k end
+	table.sort(keys, function(a, b) if amounts[a] ~= amounts[b] then return amounts[a] > amounts[b] end return a < b end)
+	for i = #keys, MAX_CIRCUIT_ROWS + 1, -1 do keys[i] = nil end
+	return keys, amounts
+end
+
 --- the rows a check looks at: those with a resource, or those of the signals on the wires
 local function active_rows(rec)
 	local out = {}
 	if rec.circuit_all then
-		local amounts = {}
-		for _, w in pairs(WIRES) do
-			local cn = rec.entity.get_circuit_network(w)
-			for _, sg in pairs(cn and cn.signals or {}) do
-				local key = sg.count > 0 and key_of_signal(sg.signal)      -- (issue #352: every quality)
-				if key and is_fluid(key) then key = N.fluid_storage_key(key) end
-				if key then amounts[key] = (amounts[key] or 0) + sg.count end
-			end
-		end
-		local keys = {}
-		for k in pairs(amounts) do keys[#keys + 1] = k end
-		table.sort(keys, function(a, b) if amounts[a] ~= amounts[b] then return amounts[a] > amounts[b] end return a < b end)
+		local keys, amounts = signal_amounts(rec)
 		local crows = rec.crows or {}
 		rec.crows = crows
 		local seen = {}
-		for i = 1, math.min(#keys, MAX_CIRCUIT_ROWS) do
-			local k = keys[i]
+		for _, k in ipairs(keys) do
 			local row = crows[k] or { key = k }
 			crows[k] = row
 			row.fixed = clamp_amount(k, amounts[k])
@@ -271,11 +278,29 @@ local function row_target(e, row)
 	return row.amount or 0
 end
 
+--- Issue #902: a job of the row that failed leaves its reason in the row: row.fail = { job, why = LocalisedString or nil, tick }.
+--- The job itself is let go at the next check and started anew, and its record is dropped some minutes later, so without this
+--- nothing says why the target is not reached. It goes when the target is reached or the row gets another resource. Nothing but
+--- the ME Terminal's Level Maintainers tab reads it.
+local function note_failure(row)
+	if not row.job or (row.fail and row.fail.job == row.job) then return end
+	local status, why, tick = autocraft.job_end(row.job)
+	if status == "failed" then row.fail = { job = row.job, why = why, tick = tick or game.tick } end
+end
+
+--- does the lamp's circuit or logistic condition switch the maintainer off? Only while a condition is switched on: a freshly
+--- wired lamp reads disabled until its next circuit update
+local function switched_off(e)
+	local cb = e.get_control_behavior()
+	return cb ~= nil and (cb.circuit_enable_disable or cb.connect_to_logistic_network) and cb.disabled or false
+end
+
 --- One row's check. `budget.starts`: job starts left in this tick. Sets row.status (a locale key suffix).
 local function row_step(e, net, row, budget)
 	local target = row_target(e, row)
 	local stock = stock_of(net, row.key)
 	row.stock, row.target = stock, target
+	if stock >= target then row.fail = nil end                    -- (issue #902: also while a job still runs)
 	if row.job then
 		local j = autocraft.job(row.job)
 		if j and (j.status == "queued" or j.status == "running") then row.status = "running" return end
@@ -321,11 +346,12 @@ local STATUS_RANK = { waiting = 1, running = 2, ["other-job"] = 3, ["no-cpu"] = 
 local function maintainer_step(rec, budget)
 	local e = rec.entity
 	rec.stock, rec.target, rec.waits = nil, nil, nil
+	--- (issue #902: before anything ends the check, so a job that failed while the maintainer is off or without power counts)
+	for _, row in ipairs(rows_of(rec)) do note_failure(row) end
+	for _, row in pairs(rec.crows or {}) do note_failure(row) end
 	local rows = active_rows(rec)
 	if #rows == 0 then rec.status = (rec.circuit_all and "circuit-none" or "no-target") return end
-	--- only while a condition is switched on: a freshly wired lamp reads disabled until its next circuit update
-	local cb = e.get_control_behavior()
-	if cb and (cb.circuit_enable_disable or cb.connect_to_logistic_network) and cb.disabled then
+	if switched_off(e) then
 		rec.status = "disabled"
 		return
 	end
@@ -368,7 +394,7 @@ function M.set_maintainer(entity, key, amount, circuit, row, batch)
 	local r = rows[row]
 	if key ~= nil then
 		local new = key and valid_key(key, true) or nil
-		if new ~= r.key then r.job, r.missing = nil, nil end
+		if new ~= r.key then r.job, r.missing, r.fail, r.status = nil, nil, nil, nil end
 		r.key = new
 	end
 	if amount ~= nil then r.amount = clamp_amount(r.key, amount) end
@@ -426,15 +452,76 @@ function M.get_maintainer(entity)
 	local rows, crows = {}, {}
 	for i, r in ipairs(rows_of(rec)) do
 		rows[i] = { key = r.key, amount = r.amount, circuit = r.circuit, batch = r.batch, status = r.status, job = r.job,
-			stock = r.stock, target = r.target, missing = r.missing }
+			stock = r.stock, target = r.target, missing = r.missing, fail = r.fail }
 	end
 	for k, r in pairs(rec.crows or {}) do
-		crows[#crows + 1] = { key = k, target = r.fixed, stock = r.stock, status = r.status, job = r.job }
+		crows[#crows + 1] = { key = k, target = r.fixed, stock = r.stock, status = r.status, job = r.job,
+			missing = r.missing, fail = r.fail }                            -- (issue #902: the reasons too)
 	end
 	table.sort(crows, function(a, b) return a.key < b.key end)
 	return { key = rec.key, amount = rec.amount, circuit = rec.circuit, status = status, job = rec.job,
 		stock = rec.stock, target = rec.target, missing = rec.missing, rows = rows, circuit_all = rec.circuit_all, crows = crows }
 end
+
+--------------------------------------------------------------------------------
+--- Issue #902: the maintainers of a network as the ME Terminal's Level Maintainers tab shows them
+--- (scripts/fork-me-mainttab.lua). Read only, and from the network as it is now: row.stock, row.target and row.status are
+--- those of the last check, and a parked maintainer is checked when its resource falls below the target only.
+--------------------------------------------------------------------------------
+
+--- Calls fn(unit, rec, id, row, stock, target) for every row with a resource of every maintainer of `net`, in a fixed order
+--- (the maintainers as they were built, their rows by number, the rows of signals by key), and fn(unit, rec) once for a
+--- maintainer without any. `id`: the row's number, or "c/<key>" for a signal's. `only` (unit -> true): those maintainers.
+--- The stock is what the cells hold, also while the network does not work.
+function M.scan(net, fn, only)
+	local s = storage.fork_ae2
+	local items = net.items
+	for _, unit in ipairs(s and s.mlist or {}) do
+		local rec = net.nodes[unit] and (not only or only[unit]) and s.maintainers[unit]
+		if rec and rec.entity.valid then
+			local any = false
+			if rec.circuit_all then
+				local keys, amounts = signal_amounts(rec)
+				table.sort(keys)
+				for _, key in ipairs(keys) do
+					any = true
+					fn(unit, rec, "c/" .. key, rec.crows and rec.crows[key] or { key = key }, items[key] or 0, clamp_amount(key, amounts[key]))
+				end
+			else
+				for i, row in ipairs(rows_of(rec)) do
+					if row.key then
+						any = true
+						fn(unit, rec, i, row, items[row.key] or 0, row_target(rec.entity, row))
+					end
+				end
+			end
+			if not any then fn(unit, rec) end
+		end
+	end
+end
+
+--- the statuses of a row that a check leaves and that say why nothing was started; the others are worked out anew
+local PASSING = { stocked = true, running = true, ["other-job"] = true, disabled = true, waiting = true, ["no-target"] = true,
+	["no-power"] = true, ["no-network"] = true, ["circuit-none"] = true }
+
+--- What a row does now: a status and the id of the job it waits for (its own: "running", another one: "other-job"). `why`:
+--- the reason the network does not work (nil: it works), `off`: the maintainer is switched off. "pending": below its target,
+--- the next check starts something or says why not.
+function M.row_state(net, row, stock, target, why, off)
+	if why then return why end
+	if off then return "disabled" end
+	if row.job and autocraft.job_running(row.job) then return "running", row.job end
+	if stock >= target then return "stocked" end
+	local other = autocraft.active_job_for(net, row.key)
+	if other then return "other-job", other end
+	local st = row.status
+	if not st or PASSING[st] or (st == "missing" and not row.missing) then return "pending" end
+	--- (a check looks for a free CPU first: a busy one must not hide that nothing can craft the resource)
+	if st == "no-cpu" and not autocraft.has_pattern(net, row.key) then return "no-pattern" end
+	return st
+end
+M.switched_off = switched_off
+M.MAX_ROWS = MAX_ROWS
 
 --------------------------------------------------------------------------------
 --- circuit interface
@@ -913,6 +1000,17 @@ end
 --- the windows' logic (the windows themselves: scripts/fork-me-windows.lua, issue #68 step R3)
 --------------------------------------------------------------------------------
 
+--- why a switched-off maintainer is off, as a LocalisedString (issue #651: the lamp's condition that switches it off, the
+--- circuit one first when both fail)
+function M.off_text(entity)
+	local cl, ll = M.levels(entity)
+	if cl ~= false and ll == false then
+		local net = entity.surface.find_logistic_network_by_position(entity.position, entity.force)
+		return { "fork-me-circuit.maintainer-" .. (net and "logistic-off" or "no-logistic-network") }
+	end
+	return { "fork-me-circuit.maintainer-disabled" }
+end
+
 --- the maintainer's status as a LocalisedString
 function M.maintainer_status(entity)
 	local rec = M.get_maintainer(entity)
@@ -926,12 +1024,7 @@ function M.maintainer_status(entity)
 	elseif st == "missing" and rec.missing then
 		return { "fork-me-circuit.maintainer-missing", autocraft.item_list(rec.missing, 6) }
 	elseif st == "disabled" then
-		--- issue #651: the lamp's condition that switches it off (the circuit one first when both fail)
-		local cl, ll = M.levels(entity)
-		if cl ~= false and ll == false then
-			local net = entity.surface.find_logistic_network_by_position(entity.position, entity.force)
-			return { "fork-me-circuit.maintainer-" .. (net and "logistic-off" or "no-logistic-network") }
-		end
+		return M.off_text(entity)
 	end
 	return { "fork-me-circuit.maintainer-" .. st, autocraft.MAX_TEXT }     -- (issue #750: "too-many" names the limit)
 end
@@ -1199,6 +1292,7 @@ function M.on_moved(source, destination)
 		if t and t.key == row.key then
 			t.job, t.status, t.missing, t.retry, t.noted, t.stock, t.target = row.job, row.status, row.missing, row.retry,
 				row.noted, row.stock, row.target
+			t.fail = row.fail                                 -- (issue #902: why the last job failed)
 			row.job, row.noted = nil, nil
 		end
 	end
@@ -1285,10 +1379,11 @@ function M.on_configuration_changed()
 						if i > 1 and i <= MAX_ROWS then
 							local k = valid_key(r.key, true)
 							rows[i] = { key = k, amount = clamp_amount(k, r.amount), circuit = r.circuit and true or false,
-								batch = r.batch, job = r.job }
+								batch = r.batch, job = r.job, fail = k == r.key and r.fail or nil }      -- (issue #902: fail)
 						elseif i == 1 then
 							rows[1].batch = r.batch
 							rows[1].job = r.job or rows[1].job
+							rows[1].fail = rows[1].key == r.key and r.fail or nil
 						end
 					end
 					rec.circuit_all = old.circuit_all

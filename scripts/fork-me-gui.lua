@@ -1201,6 +1201,19 @@ function M.open_entity(player, entity)
 	return true
 end
 
+--- The "Back" button: the window of the block `unit` that the open window came from. `M.back_hooks`: functions(player, via)
+--- asked first; one that opened something returns true (issue #902: the wireless terminal's window is not the one its access
+--- point opens on a click, and the access point is out of reach as a rule).
+M.back_hooks = {}
+function M.go_back(player, unit)
+	local via = M.entity_by_unit(unit)
+	if not (via and via.valid) then M.close_window(player, true) return end
+	for _, hook in ipairs(M.back_hooks) do
+		if hook(player, via) then return end
+	end
+	M.open_entity(player, via)
+end
+
 --- every GUI event of the mod (click, text, elem, checked, switch, selection, confirmed)
 function M.dispatch(event)
 	local el = event.element
@@ -1212,8 +1225,7 @@ function M.dispatch(event)
 		M.close_window(player, true)
 		return true
 	elseif act == "back" then                       -- back to the terminal a drive or cell window came from
-		local via = M.entity_by_unit(el.tags.via)
-		if via and via.valid then M.open_entity(player, via) else M.close_window(player, true) end
+		M.go_back(player, el.tags.via)
 		return true
 	elseif act == "block_slot" then                 -- issue #28: the block's slots
 		if event.name ~= defines.events.on_gui_click then return true end
@@ -1237,6 +1249,7 @@ end
 --- Issue #585 (tests): the handler of element `el`'s action called for `player` (a stand-in: dispatch looks the player up by
 --- index), as dispatch calls it. False when the element has no registered action.
 function M.run_action(event, player, el)
+	if el.tags and el.tags.fork_me_act == "back" then M.go_back(player, el.tags.via) return true end      -- (issue #902)
 	local fn = actions[el.tags and el.tags.fork_me_act]
 	if not fn then return false end
 	fn(event, player, el)

@@ -270,6 +270,24 @@ do
 	end
 end
 
+--- issue #906 (workprogress.lua): a machine of crafting speed 1 in a category of its own and two recipes of a minute
+do
+	local category = "zz-devcheck-906"
+	local m = table.deepcopy(data.raw["assembling-machine"]["assembling-machine-2"])
+	m.name = "zz-devcheck-906-machine"
+	m.crafting_categories = { category }
+	m.crafting_speed = 1
+	m.minable = nil
+	m.next_upgrade = nil
+	m.fast_replaceable_group = nil
+	local list = { { type = "recipe-category", name = category }, m }
+	for name, item in pairs({ on = "iron-gear-wheel", off = "copper-cable" }) do
+		list[#list + 1] = { type = "recipe", name = category .. "-" .. name, categories = { category }, enabled = true, energy_required = 60,
+			ingredients = { { type = "item", name = "iron-plate", amount = 1 } }, results = { { type = "item", name = item, amount = 1 } } }
+	end
+	data:extend(list)
+end
+
 --- issue #850, a family by recipe categories (the form Gregtorio Continued registers, Rykon00/Gregtorio#853): two machines,
 --- each of a category of its own (a "steam" and an "lv" one), and a recipe of both categories; the family names both
 --- categories, a category that does not exist (dropped by data-final-fixes.lua) and the lv machine as its icon. The recipe

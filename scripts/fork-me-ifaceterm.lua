@@ -318,7 +318,7 @@ function M.shift_in(entity, stack, opts, names)
 	return "no-free-slot"
 end
 
---- Locate: a highlight box around the block for `player` and its map marker in their chat
+--- Locate (also the ME Terminal's Level Maintainers tab's, issue #902): a highlight box around the block for `player` and its map marker in their chat
 function M.locate(player, e)
 	e.surface.create_entity{ name = "highlight-box", position = e.position, source = e, box_type = "copy",
 		render_player_index = player.index, blink_interval = 20, time_to_live = LOCATE_TICKS }
@@ -433,8 +433,8 @@ function M.build_entry(box, v, editing)
 		for slot, d in ipairs(v.slots) do
 			local tags = G.act("it_slot", { unit = v.unit, slot = slot })
 			if d then
-				t.add{ type = "sprite-button", sprite = W.pattern_sprite(d), tooltip = W.slot_tooltip(d), tags = tags, number = W.pattern_number(d),
-					style = M.slot_style(d), toggled = d.match == true }
+				W.pattern_badge(t.add{ type = "sprite-button", sprite = W.pattern_sprite(d), tooltip = W.slot_tooltip(d), tags = tags,
+					number = W.pattern_number(d), style = M.slot_style(d), toggled = d.match == true }, d)     -- (issue #896)
 			else
 				t.add{ type = "sprite-button", style = "slot_button", tooltip = { "fork-me-gui.provider-empty-tooltip" }, tags = tags }
 			end

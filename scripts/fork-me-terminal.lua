@@ -24,6 +24,7 @@
 ---   * Jobs tab: the crafting jobs of the network with progress and a cancel button.
 ---   * Cells tab: the drives of the network (higher priority first) with their cells; a click on a drive opens
 ---     the drive window, a click on a cell its cell window (scripts/fork-me-windows.lua; "Back" returns here).
+---   * Level Maintainers tab (issue #902): scripts/fork-me-mainttab.lua, which registers it (M.extra_tabs).
 ---   * Every window is refreshed once per second while it is open (scripts/fork-me-gui.lua, refresh_all); the
 ---     same step runs the slow step of the network module (drive lights, sweep for vanished members).
 ---   * Every GUI event of the mod is registered here and routed by scripts/fork-me-gui.lua (dispatch): the
@@ -586,7 +587,12 @@ end
 --- the window
 --------------------------------------------------------------------------------
 
-local TABS = { "storage", "crafting", "jobs", "cells" }
+--- (the open window's tab is kept by its number, st.tab: a new tab goes to the end)
+local TABS = { "storage", "crafting", "jobs", "cells", "maintainers" }
+--- Issue #902: tabs of modules that are loaded after this one: name -> { build = function(tab, player), opened = function(st) (the
+--- window was built), refresh = function(st, frame, net, index, why) (`net` nil: no network; `why`: the reason it does not
+--- work, nil: it works) }
+M.extra_tabs = {}
 local CHEST_TABS = { "storage" }                  -- issue #229: an ME Chest's terminal has its cell's grid only
 
 local function scroll_table(parent, name, columns, height)
@@ -629,10 +635,12 @@ end
 --- fewer than the 4 it had. CRAFT_RESERVE is what the window has besides the grid: its title bar, the network line, the
 --- search row, the tab headers, the tab's info line, the pick row, the plan's lines and three rows of the plan's grid.
 --- (issue #770, measured in a client at 150 % UI scale: the window is 461 pixels high besides the grid with a plan of one
---- row of slots and its CPU line, so 500 leaves room for a second row)
-local CRAFT_ROWS_MIN, CRAFT_ROWS_MAX, CRAFT_RESERVE = 4, 8, 500
+--- row of slots and its CPU line, so 500 leaves room for a second row; issue #896: 36 more for the row of the CPU and the
+--- Craft button, which a game with qualities has below the amount and the quality)
+local CRAFT_ROWS_MIN, CRAFT_ROWS_MAX, CRAFT_RESERVE, CRAFT_RESERVE_QUALITY = 4, 8, 500, 36
 function M.craft_rows(player)
-	return math.floor(G.fit_height(player, CRAFT_RESERVE, CRAFT_ROWS_MAX * 40, CRAFT_ROWS_MIN * 40) / 40)
+	local reserve = CRAFT_RESERVE + (#picker.qualities() > 1 and CRAFT_RESERVE_QUALITY or 0)
+	return math.floor(G.fit_height(player, reserve, CRAFT_ROWS_MAX * 40, CRAFT_ROWS_MIN * 40) / 40)
 end
 
 local function build_crafting(tab, player)
@@ -645,6 +653,17 @@ local function build_crafting(tab, player)
 	pick.add{ type = "empty-widget" }.style.horizontally_stretchable = true
 	pick.add{ type = "label", caption = { "fork-me-gui.amount" } }
 	G.number_field(pick, 1, G.act("term_amount"), 110, false, "fork_me_amount")    -- (issue #771: ten digits, the limit of #750)
+	--- issue #896: the quality of the picked item, of those it can be crafted in (M.quality_pick; hidden with fewer than two). A
+	--- drop-down scrolls, so any number of qualities fits; the CPU and the Craft button move to a row of their own, or the
+	--- window would grow wider than a small screen (#770)
+	if #picker.qualities() > 1 then
+		local quality = pick.add{ type = "drop-down", name = "fork_me_pick_quality", items = {},
+			tooltip = { "fork-me-craft.quality-pick-tooltip" }, tags = G.act("term_pick_quality", { keys = {} }) }
+		quality.style.width = 140
+		quality.visible = false
+		pick = G.row(tab, "fork_me_pick_row2")
+		pick.add{ type = "empty-widget" }.style.horizontally_stretchable = true
+	end
 	--- issue #350 (AE2-Unofficial's CPU choice in the confirm screen): automatic, or one of the CPUs that can take it now
 	local cpu_pick = pick.add{ type = "drop-down", name = "fork_me_cpu_pick", items = { { "fork-me-craft.cpu-auto" } }, selected_index = 1,
 		tooltip = { "fork-me-craft.cpu-pick-tooltip" }, tags = G.act("term_cpu", { ids = {} }) }
@@ -664,10 +683,16 @@ end
 local JOB_GROUPS = { "attention", "player", "automation" }
 local AUTO_COLLAPSE = 10
 
+--- Issue #911: the largest height of the list of the Jobs, Cells and Level Maintainers tabs, by the player's screen: nine rows, or
+--- what is left of a smaller one. LIST_RESERVE: what the window has besides the list (measured in a client at 150 % UI scale:
+--- 330 pixels with the Level Maintainers tab, 30 more in the wireless terminal)
+local LIST_RESERVE = 380
+function M.list_height(player) return G.fit_height(player, LIST_RESERVE, 9 * 40, 4 * 40) end
+
 --- Issue #878: the jobs tab. Two filters above the list (their state is the player's, set at refresh); the list is a flow
 --- with a box per group (a heading with the number of jobs, the Automation group's fold button, the rows: one horizontal flow
 --- per job, M.job_row), updated in place by refresh_jobs.
-local function build_jobs(tab)
+local function build_jobs(tab, player)
 	G.label(tab, "", WIDTH, nil, "fork_me_jobs_info")
 	local filters = G.row(tab, "fork_me_jobs_filters")
 	filters.add{ type = "checkbox", name = "fork_me_jobs_show_auto", state = true, caption = { "fork-me-gui.jobs-show-automation" },
@@ -675,7 +700,7 @@ local function build_jobs(tab)
 	filters.add{ type = "checkbox", name = "fork_me_jobs_show_done", state = true, caption = { "fork-me-gui.jobs-show-finished" },
 		tooltip = { "fork-me-gui.jobs-show-finished-tooltip" }, tags = G.act("term_jobs_filter", { what = "done" }) }
 	local scroll = tab.add{ type = "scroll-pane", name = "fork_me_jobs_scroll", horizontal_scroll_policy = "never" }
-	scroll.style.maximal_height = 9 * 40
+	scroll.style.maximal_height = M.list_height(player)
 	scroll.style.minimal_width = WIDTH
 	local list = scroll.add{ type = "flow", name = "fork_me_jobs", direction = "vertical" }
 	for _, g in ipairs(JOB_GROUPS) do
@@ -690,10 +715,10 @@ local function build_jobs(tab)
 	end
 end
 
-local function build_cells(tab)
+local function build_cells(tab, player)
 	G.label(tab, { "fork-me-gui.cells-help" }, WIDTH)
 	local scroll = tab.add{ type = "scroll-pane", horizontal_scroll_policy = "never" }
-	scroll.style.maximal_height = 9 * 40
+	scroll.style.maximal_height = M.list_height(player)
 	scroll.style.minimal_width = WIDTH
 	scroll.add{ type = "table", name = "fork_me_cells", column_count = 2 }
 end
@@ -862,8 +887,15 @@ local function open(player, entity)
 	build_storage(tabs.fork_me_tab_storage)
 	if not chest then
 		build_crafting(tabs.fork_me_tab_crafting, player)
-		build_jobs(tabs.fork_me_tab_jobs)
-		build_cells(tabs.fork_me_tab_cells)
+		build_jobs(tabs.fork_me_tab_jobs, player)
+		build_cells(tabs.fork_me_tab_cells, player)
+		for _, name in ipairs(TABS) do
+			local def = M.extra_tabs[name]
+			if def then
+				def.build(tabs["fork_me_tab_" .. name], player)
+				def.opened(st)
+			end
+		end
 	end
 	tabs.selected_tab_index = chest and 1 or st.tab or 1
 	M.sort_captions(content, p)
@@ -1003,58 +1035,167 @@ local function refresh_storage(player, st, frame, net)
 	end
 end
 
+--- Issue #896: what the network can craft, each item once whatever the number of qualities it can be crafted in (a fluid per
+--- temperature, as in the Storage tab): the keys of autocraft.craftable grouped by item, { { id = the item's name or the
+--- fluid's key, group = its item group, all = { every craftable key }, keys = { those that pass the quality filter } } }, both
+--- lists from the lowest quality up. An item with no key that passes the search and the filter is not in the list.
+--- `quality`: the filter { cmp, name } or nil; `index`: the player whose language the search takes.
+function M.craft_groups(keys, search, quality, index)
+	local filter, lower = Names.search(search)
+	local names = filter ~= "" and Names.names_of(index) or nil      -- (issue #295: the names the player sees)
+	local qcmp, qlevel = quality_test(quality)                     -- (issue #514)
+	local out, at = {}, {}
+	for _, key in ipairs(keys) do
+		local i = info_of(key)
+		local id = i.fluid and key or i.name
+		local g = at[id]
+		if g == nil then
+			local hit = filter == "" or Names.matches(names, i.fluid and "fluid" or "item", i.fluid and key:sub(7) or i.name, filter, lower)
+			g = { id = id, group = i.group, all = {}, keys = {}, hit = hit }
+			at[id] = g
+			out[#out + 1] = g
+		end
+		g.all[#g.all + 1] = key
+		if (g.hit or key:find(filter, 1, true)) and (not qcmp or quality_passes(i.level, qcmp, qlevel)) then
+			g.keys[#g.keys + 1] = key
+		end
+	end
+	local function by_quality(a, b)
+		local la, lb = info_of(a).level, info_of(b).level
+		if la ~= lb then return la < lb end
+		return a < b
+	end
+	local shown = {}
+	for _, g in ipairs(out) do
+		if #g.keys > 0 then
+			if #g.all > 1 then
+				table.sort(g.all, by_quality)
+				table.sort(g.keys, by_quality)
+			end
+			shown[#shown + 1] = g
+		end
+	end
+	return shown, #out, at
+end
+
+--- Issue #896: the key a click on an item of the Crafting tab picks, from the qualities `keys` that pass the quality filter
+--- (M.craft_groups): normal when it is one of them, else the lowest. So a filter that leaves one quality picks that one.
+function M.default_craft(keys)
+	for _, key in ipairs(keys) do
+		local i = info_of(key)
+		if i.fluid or i.quality == "normal" then return key end
+	end
+	return keys[1]
+end
+
+--- Issue #896: the tooltip of an item that can be crafted in several qualities: each with its stock and what jobs craft of it
+--- (at most CRAFT_LINES of them, then how many more)
+local CRAFT_LINES = 15
+function M.craft_breakdown(rows)
+	local text = { "", { "fork-me-craft.qualities" } }
+	for i = 1, math.min(#rows, CRAFT_LINES) do
+		local r = rows[i]
+		local q = info_of(r.key).quality
+		text[#text + 1] = { "", "\n[quality=" .. q .. "] ", prototypes.quality[q].localised_name, ": ", G.fmt(r.count),
+			r.crafting and { "fork-me-craft.qualities-crafting", G.fmt(r.crafting) } or "" }
+	end
+	if #rows > CRAFT_LINES then text[#text + 1] = { "", "\n", { "fork-me-craft.qualities-more", #rows - CRAFT_LINES } } end
+	return text
+end
+
+--- Issue #896: an entry of M.craft_groups as its button shows it: { key = the key of the button (the item in its one quality,
+--- or without a quality when it has several), craft = the key a click picks, count, crafting = the sums over the
+--- qualities in `keys` (nil: no job), rows = { { key, count, crafting } } per quality }
+function M.craft_entry(net, g, crafting)
+	local e = { key = #g.keys == 1 and g.keys[1] or g.id, craft = M.default_craft(g.keys), count = 0, rows = {} }
+	for i, key in ipairs(g.keys) do
+		local inf = info_of(key)
+		local n = inf.fluid and N.count_key(net, key) or N.count(net, inf.name, inf.quality)   -- (issue #352: its quality)
+		e.rows[i] = { key = key, count = n, crafting = crafting[key] }
+		e.count = e.count + n
+		if crafting[key] then e.crafting = (e.crafting or 0) + crafting[key] end
+	end
+	return e
+end
+
+--- Issue #896: the quality drop-down of the picked item: the qualities `keys` it can be crafted in (every one, whatever the
+--- filter says), `pick` selected (nothing when no pattern makes it any more); hidden with fewer than two
+function M.quality_pick(dd, keys, pick)
+	if not dd then return end
+	keys = keys or {}
+	dd.visible = #keys > 1
+	if #keys < 2 then return end
+	local sig = table.concat(keys, ",")
+	if dd.tags.sig ~= sig then
+		local items = {}
+		for i, key in ipairs(keys) do
+			local q = info_of(key).quality
+			items[i] = { "", "[quality=" .. q .. "] ", prototypes.quality[q].localised_name }
+		end
+		dd.items = items
+		local tags = dd.tags
+		tags.keys, tags.sig = keys, sig
+		dd.tags = tags
+	end
+	local sel = 0
+	for i, key in ipairs(keys) do if key == pick then sel = i end end
+	if dd.selected_index ~= sel then dd.selected_index = sel end
+end
+
 local function refresh_crafting(st, frame, net, index, chosen)
 	local total, free, _, slots = autocraft.cpu_summary(net)
 	local keys, ignored = autocraft.craftable(net)
-	G.find(frame, "fork_me_craft_info").caption = { "fork-me-craft.info", total, free, #keys, ignored.total or 0,
-		autocraft.ignored_list(ignored), slots }
-	local filter, lower = Names.search(st.filter)
-	local names = filter ~= "" and Names.names_of(index) or nil      -- (issue #295: the names the player sees)
-	local qcmp, qlevel = quality_test(st.quality)                  -- (issue #514)
 	local crafting = autocraft.crafting_amounts(net)               -- (issue #544: the second number, what jobs craft of it)
-	--- issue #848: the keys the search and the quality filter pass, then those of the chosen item group (its output's group)
-	local passed, present = {}, {}
-	for _, key in pairs(keys) do
-		local fluid = key:sub(1, 6) == "fluid/"
-		local name = fluid and key:sub(7) or N.parse_key(key)
-		if (filter == "" or key:find(filter, 1, true) or Names.matches(names, fluid and "fluid" or "item", name, filter, lower))
-			and (not qcmp or quality_passes(info_of(key).level, qcmp, qlevel)) then
-			passed[#passed + 1] = key
-			local g = info_of(key).group
-			if g then present[g] = true end
-		end
-	end
+	--- issue #848: the items the search and the quality filter pass, then those of the chosen item group (its output's group)
+	local passed, items, at = M.craft_groups(keys, st.filter, st.quality, index)
+	G.find(frame, "fork_me_craft_info").caption = { "fork-me-craft.info", total, free, items, ignored.total or 0,
+		autocraft.ignored_list(ignored), slots }
+	local present = {}
+	for _, g in ipairs(passed) do if g.group then present[g.group] = true end end
 	local group = chosen and present[chosen] and chosen or nil
 	M.refresh_groups(st, frame, M.group_list(present), group)
-	local shown, sig = {}, {}
-	for _, key in ipairs(passed) do
-		if (not group or info_of(key).group == group) and #shown < MAX_CRAFT_BUTTONS then
-			local d = autocraft.describe(key)
-			if d then
-				local count = d.fluid and N.count_key(net, key) or N.count(net, d.name, d.quality)   -- (issue #352: its quality)
-				shown[#shown + 1] = { key = key, craft = key, count = count, crafting = crafting[key] }
-				sig[#sig + 1] = key .. "=" .. count .. "+" .. (crafting[key] or 0)
-			end
+	--- issue #896: the item of the picked key (a key a caller set need not be craftable)
+	local pinfo = st.pick and info_of(st.pick)
+	local pid = pinfo and (pinfo.fluid and st.pick or pinfo.name)
+	local picked = pid and at[pid]
+	if st.requality then                                           -- (the quality filter changed: the pick follows it)
+		st.requality = nil
+		if picked and #picked.keys > 0 then
+			local passes = false
+			for _, key in ipairs(picked.keys) do if key == st.pick then passes = true end end
+			if not passes then st.pick = M.default_craft(picked.keys) end
 		end
 	end
-	sig = table.concat(sig, ",") .. "|" .. tostring(st.pick) .. "|" .. tostring(group)
+	local shown, sig = {}, {}
+	for _, g in ipairs(passed) do
+		if (not group or g.group == group) and #shown < MAX_CRAFT_BUTTONS then
+			local e = M.craft_entry(net, g, crafting)
+			e.picked = g.id == pid
+			shown[#shown + 1] = e
+			for _, r in ipairs(e.rows) do sig[#sig + 1] = r.key .. "=" .. r.count .. "+" .. (r.crafting or 0) end
+		end
+	end
+	sig = table.concat(sig, ",") .. "|" .. tostring(pid) .. "|" .. tostring(group)
 	if st.craft_shown ~= sig then
 		st.craft_shown = sig
 		local grid = G.find(frame, "fork_me_craft_grid")
 		grid.clear()
 		for _, c in ipairs(shown) do
 			local button = G.slot(grid, c.key, c.count, G.act("term_pick", { key = c.craft }),
-				c.craft == st.pick and "yellow_slot_button" or nil)
+				c.picked and "yellow_slot_button" or nil, #c.rows > 1 and M.craft_breakdown(c.rows) or nil)
 			if c.crafting then button.secondary_number = c.crafting end
 		end
 	end
+	local dd = G.find(frame, "fork_me_pick_quality")
+	M.quality_pick(dd, picked and picked.all, st.pick)
 	--- the picked resource: the plan preview
 	local pick, name = G.find(frame, "fork_me_pick"), G.find(frame, "fork_me_pick_name")
 	local plan_label, plan_grid, button = G.find(frame, "fork_me_plan"), G.find(frame, "fork_me_plan_grid"), G.find(frame, "fork_me_craft")
 	local d = st.pick and autocraft.describe(st.pick)
 	if not d then
 		pick.sprite = ""
-		name.caption = { "fork-me-gui.craft-pick" }
+		name.caption, name.tooltip = { "fork-me-gui.craft-pick" }, ""
+		name.style.maximal_width = 300
 		plan_label.caption = ""
 		plan_grid.visible = false
 		G.find(frame, "fork_me_plan_cpus").visible = false
@@ -1062,7 +1203,8 @@ local function refresh_crafting(st, frame, net, index, chosen)
 		return
 	end
 	pick.sprite = d.sprite
-	name.caption = d.localised_name
+	name.caption, name.tooltip = d.localised_name, d.localised_name
+	name.style.maximal_width = dd and dd.visible and 160 or 300     -- (issue #896: room for the quality)
 	local p = M.craft_preview(st.entity, st.pick, st.amount)
 	button.enabled = p.ok
 	--- issue #418 (AE2-Unofficial's "Merge"): the request joins a running job, automatically or on the CPU chosen
@@ -1174,11 +1316,72 @@ function M.plan_cpus(label, p)
 	label.visible = true
 end
 
+--- Issue #904: the icons of the machines a job waits for, before its status: a row's status is one line, cut with "…" (issue
+--- #887), so the machine is told at its start (issue #907: its name comes next, row_text)
+local function wait_icons(waits)
+	local out, seen, n = "", {}, 0
+	for _, w in ipairs(waits) do
+		for _, m in ipairs(w.machines) do
+			if not seen[m.entity] and n < 3 then
+				seen[m.entity] = true
+				n = n + 1
+				out = out .. "[entity=" .. m.entity .. "] "
+			end
+		end
+	end
+	return out
+end
+
+--- Issue #904: the status of a job that waits for a free machine names the machines of the first waiting step that has some
+--- (`j.waits`: autocraft.wait_details), else what the step makes
+local function wait_text(waits)
+	for _, w in ipairs(waits) do
+		local names = autocraft.wait_names(w)
+		if names then return { "", wait_icons(waits), { "fork-me-craft.wait-machine-named", names } } end
+	end
+	return { "fork-me-craft.wait-machine-for", (autocraft.key_label(waits[1].key)) }
+end
+
+--- Issue #904: the lines of the status tooltip, one block per waiting step: what it makes and the crafts not handed out yet,
+--- its machines and how many are busy, or why there is none
+function M.wait_lines(j)
+	local out = { "" }
+	if j.status ~= "running" then out[#out + 1] = { "", "\n", { "fork-me-craft.wait-when-failed" } } end
+	for _, w in ipairs(j.waits) do
+		local product, icon = autocraft.key_label(w.key)
+		local b = { "", "\n", { "fork-me-craft.wait-step", { "", icon, product }, w.left } }
+		local function add(line) b[#b + 1] = { "", "\n    ", line } end
+		local names = autocraft.wait_names(w)
+		local named = names and { "", w.machines[1] and "[entity=" .. w.machines[1].entity .. "] " or "", names }
+		if w.total + w.chests == 0 then
+			if named then add(named) end
+			add({ "fork-me-craft.wait-step-none", w.why == "no-provider" and { "fork-me-craft.wait-no-provider" }
+				or { "fork-me-pattern.status-" .. (w.why or "no-machine") } })
+		else
+			if w.total == 0 then add({ "fork-me-craft.wait-step-chests", named, w.chests })
+			elseif w.busy == w.total then add({ "fork-me-craft.wait-step-all-busy", named, w.total })
+			else add({ "fork-me-craft.wait-step-busy", named, w.total, w.busy }) end
+			if w.total > 0 and w.chests > 0 then add({ "fork-me-craft.wait-step-chests-too", w.chests }) end
+			if w.rejected > 0 then
+				add({ "fork-me-craft.wait-step-rejected", w.rejected, w.why == "refused" and { "fork-me-craft.wait-refused" }
+					or w.why and { "fork-me-pattern.status-" .. w.why } or { "fork-me-craft.wait-refused" } })
+			end
+			local idle = w.total - w.busy - w.rejected
+			if idle > 0 then add({ "fork-me-craft.wait-step-idle", idle }) end
+		end
+		out[#out + 1] = b
+	end
+	if j.waits.more > 0 then out[#out + 1] = { "", "\n", { "fork-me-craft.wait-more", j.waits.more } } end
+	return out
+end
+
 local function status_text(j)
 	if j.status == "running" then
+		if j.wait == "machine" and j.waits then return wait_text(j.waits) end
 		return j.wait and { "fork-me-craft.wait-" .. j.wait } or { "fork-me-craft.status-running" }
 	elseif j.status == "failed" then
-		return { "fork-me-craft.status-failed", j.reason or "" }
+		local text = { "fork-me-craft.status-failed", j.reason or "" }
+		return j.waits and { "", wait_icons(j.waits), text } or text
 	elseif j.status == "done" and j.reason then                -- (issue #842: done with less than asked for)
 		return { "fork-me-craft.status-done-short", j.reason }
 	elseif j.status == "queued" and j.wait == "cpu-bytes" and j.bytes then
@@ -1188,11 +1391,33 @@ local function status_text(j)
 end
 M.status_text = status_text
 
+--- Issue #907: the status in the row, cut with "…" after about 24 letters. The full text of a job that waits for a free machine
+--- (or failed at that) was cut before the machine's name, so there the row has a short text with the name at its start; the
+--- tooltip keeps the full one.
+local function row_text(j)
+	local waits = j.waits
+	if not waits or not (j.status == "failed" or (j.status == "running" and j.wait == "machine")) then return status_text(j) end
+	local key = j.status == "failed" and "fork-me-craft.row-failed-machine" or "fork-me-craft.row-wait-machine"
+	for _, w in ipairs(waits) do
+		local names = autocraft.wait_names(w)
+		if names then return { "", wait_icons(waits), { key, names } } end
+	end
+	return { key .. "-for", (autocraft.key_label(waits[1].key)) }
+end
+
 --- the signature of what a job's row shows that can change (M.job_row_update)
+--- (issue #904: the waiting steps with their machines too, not the crafts left: they change with the done runs as a rule, and a
+--- number that changes all the time would set the row anew every second)
 local function job_sig(j)
-	return j.id .. ":" .. j.status .. ":" .. tostring(j.wait) .. ":" .. j.done .. "/" .. j.total .. (j.reason and ":r" or "")
+	local waits = ""
+	for _, w in ipairs(j.waits or {}) do
+		waits = waits .. ":w" .. w.step .. "," .. w.total .. "," .. w.busy .. "," .. w.rejected .. "," .. w.chests .. "," .. tostring(w.why)
+		for _, m in ipairs(w.machines) do waits = waits .. "," .. m.entity end
+	end
+	return waits .. "/" .. j.id .. ":" .. j.status .. ":" .. tostring(j.wait) .. ":" .. j.done .. "/" .. j.total .. (j.reason and ":r" or "")
 		.. (j.active and ":a" or "")
 end
+M.job_sig = job_sig
 
 --- Issue #878: what of a job's row (M.job_row) can change, set on its elements in place: the done amount, the progress bar,
 --- the status and the Cancel button (shown while the job is queued or running). Nothing when its signature is the same.
@@ -1213,8 +1438,9 @@ function M.job_row_update(row, j)
 	bar.value = j.total > 0 and math.min(1, j.done / j.total) or 0
 	bar.tooltip = { "fork-me-gui.progress", j.done, j.total }
 	local text = status_text(j)
-	status.caption = text
-	status.tooltip = text                               -- (issue #887: the full status, the row cuts it with "…")
+	status.caption = row_text(j)
+	--- (issue #887: the full status, the row cuts it with "…" or has a shorter one; issue #904: and the steps that wait for a machine)
+	status.tooltip = j.waits and { "", text, M.wait_lines(j) } or text
 	cancel.visible = j.active == true
 end
 
@@ -1332,7 +1558,10 @@ local function refresh_jobs(st, frame, net, index)
 		local l = groups[g]
 		sig[#sig + 1] = g .. #l
 		if g ~= "automation" or open then
-			for _, j in ipairs(l) do sig[#sig + 1] = job_sig(j) end
+			for _, j in ipairs(l) do
+				j.waits = autocraft.wait_details(j.id)            -- (issue #904: for the jobs shown only)
+				sig[#sig + 1] = job_sig(j)
+			end
 		end
 	end
 	sig = table.concat(sig, ",")
@@ -1422,6 +1651,11 @@ function M.refresh(player, frame)
 		G.find(frame, "fork_me_grid").clear()
 		M.refresh_groups(st, frame, nil)                           -- (issue #848)
 		st.shown, st.craft_shown, st.jobs_shown, st.cells_shown, st.plan_shown = nil, nil, nil, nil, nil
+		if not st.chest then                                       -- (issue #902: a tab that also shows a network that does not work)
+			st.tab = tabs.selected_tab_index
+			local def = M.extra_tabs[TABS[st.tab or 1]]
+			if def then def.refresh(st, frame, N.network_of(entity), player.index, why) end
+		end
 		return true
 	end
 	if st.chest then
@@ -1436,7 +1670,9 @@ function M.refresh(player, frame)
 	elseif tab == "crafting" then refresh_crafting(st, frame, net, player.index, prefs(player.index).group)
 	else
 		M.refresh_groups(st, frame, nil)                           -- (issue #848: no group tabs on these tabs)
-		if tab == "jobs" then refresh_jobs(st, frame, net, player.index) else refresh_cells(st, frame, net) end
+		local def = M.extra_tabs[tab]
+		if def then def.refresh(st, frame, net, player.index)
+		elseif tab == "jobs" then refresh_jobs(st, frame, net, player.index) else refresh_cells(st, frame, net) end
 	end
 	return true
 end
@@ -1547,6 +1783,7 @@ local function set_quality(player, cmp, name)
 	local q = type(st.quality) == "table" and st.quality or {}
 	if cmp then name = q.name else cmp = q.cmp or "=" end
 	st.quality = (cmp ~= "=" or name) and { cmp = cmp, name = name } or nil
+	st.requality = true                                            -- (issue #896: the Crafting tab's pick follows it)
 	M.refresh(player)
 end
 
@@ -1693,6 +1930,16 @@ G.on("term_pick", function(event, player, el)
 	M.refresh(player)
 end)
 
+--- issue #896: the quality of the picked item
+G.on("term_pick_quality", function(event, player, el)
+	if event.name ~= defines.events.on_gui_selection_state_changed then return end
+	local st = st_of(player)
+	local key = el.tags.keys and el.tags.keys[el.selected_index]
+	if not (st and key) then return end
+	st.pick = key
+	M.refresh(player)
+end)
+
 G.on("term_amount", function(event, player, el)
 	local st = st_of(player)
 	if not st then return end
@@ -1828,6 +2075,24 @@ remote.add_interface("gregtorio-me-terminal", {
 	craft_preview = function(terminal, key, amount) return M.craft_preview(terminal, key, amount) end,
 	--- issue #844 (tests): the craft amount the crafting tab of player `index` (or a stand-in's) holds
 	player_amount = function(index) local st = state()[index] return st and st.amount end,
+	--- issue #896 (tests): the items of the Crafting tab for a search text and a quality filter { cmp, name }: { { key, craft,
+	--- count, crafting, rows, all = every craftable key of the item } } (M.craft_entry)
+	craft_list = function(terminal, filter, quality, index)
+		local net = network(terminal)
+		if not net then return {} end
+		local out, crafting = {}, autocraft.crafting_amounts(net)
+		for i, g in ipairs((M.craft_groups(autocraft.craftable(net), filter, quality, index))) do
+			out[i] = M.craft_entry(net, g, crafting)
+			out[i].all = g.all
+		end
+		return out
+	end,
+	--- issue #896 (tests): the entry of quality `name` in the quality filter's drop-down (1 is "Any quality")
+	quality_filter_index = function(name)
+		for i, q in ipairs(picker.qualities()) do if (type(q) == "table" and q.name or q) == name then return i + 1 end end
+	end,
+	--- issue #896 (tests): the key the crafting tab of player `index` (or a stand-in's) has picked
+	player_pick = function(index) local st = state()[index] return st and st.pick end,
 	start_craft = function(terminal, key, amount, cpu) return M.start_craft(terminal, key, amount, cpu) end,
 	cancel_job = function(id) return M.cancel_job(id) end,
 	jobs = function(terminal) return M.jobs(terminal) end,

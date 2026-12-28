@@ -185,25 +185,43 @@ M.limits = limits
 
 --- The pattern the editor describes, or nil and the reason ("no-recipe", "not-researched", "invalid", ...)
 function M.pattern_of(force, ed)
-	if ed.mode == "crafting" then return P.crafting(force, ed.recipe, ed.quality) end
+	if ed.mode == "crafting" then return P.crafting(force, ed.recipe, ed.quality, ed.all) end
 	local inputs, outputs = {}, {}
 	local max_in, max_out = limits(ed)
 	for i = 1, max_in do local r = ed.inputs[i] if r and r.key then inputs[#inputs + 1] = r end end
 	for i = 1, max_out do local r = ed.outputs[i] if r and r.key then outputs[#outputs + 1] = r end end
 	local recipe = ed.recipe and force.recipes[ed.recipe] and force.recipes[ed.recipe].enabled and ed.recipe or nil
-	return P.processing(inputs, outputs, recipe, recipe and ed.quality or nil)
+	return P.processing(inputs, outputs, recipe, recipe and ed.quality or nil, ed.all)
+end
+
+--- Issue #896: the "All qualities" checkbox of the editor (`ed.all`, nil: off). The recipe then has no quality of its own: it
+--- goes back to normal, and so do the rows of a processing pattern that were in the recipe's quality.
+function M.set_editor_all(ed, on)
+	ed.all = on and script.feature_flags.quality and true or nil
+	local q = ed.all and ed.quality
+	if not q then return end
+	ed.quality = nil
+	for _, rows in pairs({ ed.inputs, ed.outputs }) do
+		for _, r in pairs(rows) do
+			if r.key and not P.is_fluid(r.key) then
+				local name, own = N.parse_key(r.key)
+				if own == q then r.key = N.key_of(name, "normal") end
+			end
+		end
+	end
 end
 
 --- The recipe chooser: in crafting mode the pattern's recipe, in processing mode it fills the rows from the
 --- recipe. Issue #352: `quality` (nil: normal), a quality the force has unlocked; `recipe` may also be the chooser's value
---- { name, quality }. Returns true, or nil and the reason ("not-researched", "quality-locked", "too-many-rows").
+--- { name, quality }. Issue #896: a pattern for all qualities takes the recipe in normal, whatever quality was chosen.
+--- Returns true, or nil and the reason ("not-researched", "quality-locked", "too-many-rows").
 function M.set_editor_recipe(force, ed, recipe, quality)
 	if type(recipe) == "table" then recipe, quality = recipe.name, recipe.quality end
 	if recipe == nil then ed.recipe, ed.quality = nil, nil return true end
 	local r = force.recipes[recipe]
 	if not (r and r.enabled and prototypes.recipe[recipe]) then return nil, "not-researched" end
 	if type(quality) == "table" then quality = quality.name end
-	quality = quality ~= "normal" and quality or nil
+	quality = quality ~= "normal" and not ed.all and quality or nil
 	if quality and not (P.valid_quality(quality) and force.is_quality_unlocked(quality)) then return nil, "quality-locked" end
 	ed.recipe, ed.quality = recipe, quality
 	if ed.mode == "processing" then
@@ -228,6 +246,9 @@ function M.set_editor_row(ed, which, index, key, amount)
 	if key ~= nil then
 		if not P.valid_key(key) then return false end
 		row.key = key
+		--- a row the recipe does not have: the rows are no longer that recipe's, and the button shows none (P.normalize); the
+		--- quality stays known, for the rows "All qualities" sets back to normal (M.set_editor_all)
+		if ed.mode == "processing" and ed.recipe and not P.recipe_has(ed.recipe, which, key) then ed.recipe = nil end
 	end
 	if amount ~= nil then row.amount = math.max(0, tonumber(amount) or 0) end
 	rows[index] = row.key and row or nil
@@ -309,6 +330,7 @@ function M.load_pattern(entity, cursor, ed)
 		ed.mode = def.kind
 	end
 	ed.recipe, ed.quality = def.recipe, def.quality
+	ed.all = def.all_qualities and script.feature_flags.quality and true or nil          -- (issue #896)
 	ed.inputs, ed.outputs = {}, {}
 	local max_in, max_out = limits(ed)
 	for i, r in ipairs(def.inputs) do if i <= max_in then ed.inputs[i] = { key = r.key, amount = r.amount } end end
@@ -601,7 +623,12 @@ local function build_pattern_box(box, player, ed)
 	--- (issue #352: the recipe with its quality)
 	row.add{ type = "choose-elem-button", elem_type = "recipe-with-quality", style = "slot_button",
 		["recipe-with-quality"] = ed.recipe and { name = ed.recipe, quality = ed.quality or "normal" } or nil,
-		elem_filters = { { filter = "hidden", invert = true } }, tags = G.act("pat_recipe") }
+		elem_filters = { { filter = "hidden", invert = true } }, tags = G.act("pat_recipe"),
+		tooltip = ed.all and { "fork-me-pattern-terminal.all-recipe-tooltip" } or nil }
+	if script.feature_flags.quality then                                       -- (issue #896)
+		row.add{ type = "checkbox", name = "fork_me_pat_all", state = ed.all == true, caption = { "fork-me-pattern-terminal.all-qualities" },
+			tooltip = { "fork-me-pattern-terminal.all-qualities-tooltip" }, tags = G.act("pat_all") }
+	end
 	if ed.mode == "crafting" then
 		local def = ed.recipe and P.crafting(player.force, ed.recipe, ed.quality)
 		if not def then
@@ -706,7 +733,7 @@ function M.refresh(player, frame)
 	net_line.caption = net and { "fork-me-net.status-ok" } or { "fork-me-net.status-" .. why }
 	local ed = editor_for(u, entity)
 	--- the box is rebuilt when the mode, the recipe or a row's item changes (not the amounts: their fields keep the focus)
-	local sig = { ed.mode, tostring(ed.ex), tostring(ed.recipe), tostring(ed.quality) }
+	local sig = { ed.mode, tostring(ed.ex), tostring(ed.recipe), tostring(ed.quality), tostring(ed.all) }
 	local max_in, max_out = limits(ed)
 	for i = 1, max_in do sig[#sig + 1] = ed.inputs[i] and ed.inputs[i].key or "-" end
 	for i = 1, max_out do sig[#sig + 1] = ed.outputs[i] and ed.outputs[i].key or "-" end
@@ -799,6 +826,15 @@ G.on("pat_recipe", function(event, player, el)
 	M.refresh(player)
 end)
 
+--- issue #896: one pattern for every quality
+G.on("pat_all", function(event, player, el)
+	if event.name ~= defines.events.on_gui_checked_state_changed then return end
+	local ed = editor_of(player)
+	if not ed then return end
+	M.set_editor_all(ed, el.state)
+	M.refresh(player)
+end)
+
 --- issue #70: a click on a row's button opens the picker (items and fluids; issue #352: items with their quality), right
 --- click empties the row
 G.on("pat_row", function(event, player, el)
@@ -868,8 +904,8 @@ end)
 G.on("pat_clear", function(event, player)
 	local entity = window_entity(player)
 	if not entity then return end
-	local _, why = M.clear(entity, (G.hand(player)), player)
-	report(player, why)
+	local ok, why = M.clear(entity, (G.hand(player)), player)
+	if not ok then report(player, why) end                 -- (on success `why` is where the pattern was)
 	G.refresh_one(player)
 end)
 
@@ -918,8 +954,8 @@ G.on("pat_load", function(event, player)
 	local ed, u = editor_of(player)
 	local entity = window_entity(player)
 	if not (ed and entity) then return end
-	local _, why = M.load_pattern(entity, (G.hand(player)), ed)
-	report(player, why)
+	local ok, why = M.load_pattern(entity, (G.hand(player)), ed)
+	if not ok then report(player, why) end                 -- (on success `why` is where the pattern was)
 	u.shown = nil
 	G.refresh_one(player)
 end)
@@ -958,6 +994,8 @@ remote.add_interface("gregtorio-me-pattern-terminal", {
 		local ok, why = M.set_editor_recipe(force, ed, recipe, quality)
 		return ok, why, ed
 	end,
+	--- issue #896: the "All qualities" checkbox
+	set_editor_all = function(ed, on) M.set_editor_all(ed, on) return ed end,
 	set_editor_row = function(ed, which, index, key, amount) local ok = M.set_editor_row(ed, which, index, key, amount) return ok, ed end,
 	--- the Encode button; `back`: an inventory for shift + click
 	encode = function(entity, force, ed, back) return M.encode(entity, force, ed, back) end,

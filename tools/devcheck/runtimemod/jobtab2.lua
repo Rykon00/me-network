@@ -193,7 +193,10 @@ return function(H)
 				"no Crafting CPU window shows F with progress and Cancel: " .. line(found))
 			--- issue #887: one line per row (a wrapped status or name made rows three or four lines high), the full text
 			--- in the tooltip
-			expect(found and found.one_line and found.name_tip and found.status_tip == found.status,
+			--- (issue #907: while it waits for a machine the row has a short text, and the tooltip the full one with the steps)
+			local short = found and line(found.status):find("fork-me-craft.row-wait-machine", 1, true)
+			expect(found and found.one_line and found.name_tip and (short and line(found.status_tip):find("fork-me-craft.wait-machine-", 1, true)
+				or not short and line(found.status_tip) == line(found.status)),
 				"F's row is not one line with the full status as its tooltip: " .. line(found))
 			--- F fails: its machine is taken away
 			sc.m.destroy{ raise_destroy = true }

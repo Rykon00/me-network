@@ -1219,12 +1219,14 @@ local function new_cell(name)
 end
 
 --- Issue #115: is there an item of this name (of this key's name)? Per load: `prototypes.item[name]` makes a new object at
---- every call. The key cache is bounded (keys of items with tags are many).
+--- every call. The key cache is bounded (keys of items with tags are many). An item that its mod replaced for good
+--- (ME_NETWORK.replace_item with `always`, mod-data replaced_always) is none for the network, although the game has one of
+--- that name: everything stored under it becomes its replacement as for a removed item (issue #503).
 local item_known, key_known, key_known_n = {}, {}, 0
 local function item_exists(name)
 	local v = item_known[name]
 	if v == nil then
-		v = prototypes.item[name] ~= nil
+		v = prototypes.item[name] ~= nil and not (mod_data().replaced_always or {})[name]
 		item_known[name] = v
 	end
 	return v
@@ -1246,7 +1248,8 @@ M.key_item_exists = key_item_exists
 --- come back (cell tags, partitions, patterns, level maintainers, circuit filters).
 --- Issue #503: items another mod removed or renamed (ME_NETWORK.replace_item, mod-data "fork-me-network", replaced_items)
 --- are read as their replacement only while the old item no longer exists: a mod's JSON migration may rename an item it
---- keeps (Gregtorio's small lamp), and what the network stores of it keeps its name. A chain (a -> b in one update, b -> c
+--- keeps (Gregtorio's small lamp), and what the network stores of it keeps its name (unless replaced with `always`,
+--- item_exists). A chain (a -> b in one update, b -> c
 --- in a later one) is followed to its first item that exists.
 local alias_map                       -- { unified = { old -> new }, replaced = { old -> new } } (a table: the main chunk's locals are few)
 function M.alias(name)

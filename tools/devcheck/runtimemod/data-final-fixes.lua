@@ -292,6 +292,40 @@ do
 	end
 end
 
+--- me-network issue #897 (boxkind.lua): the chemical plant and the oil refinery under three names each, so no other scene's bus
+--- has visited a machine of that name, and recipes of the shape of the game's (one fluid ingredient and a fluid product, two
+--- fluid ingredients) in categories of their own. Only where the machines, the item and the fluids are there.
+do
+	local f = data.raw.fluid
+	local plant, refinery = data.raw["assembling-machine"]["chemical-plant"], data.raw["assembling-machine"]["oil-refinery"]
+	if plant and refinery and data.raw.item["iron-plate"] and f.water and f["crude-oil"] and f["heavy-oil"] and f["light-oil"]
+		and f["petroleum-gas"] then
+		local PRE = "zz-devcheck-897-"
+		for family, src in pairs({ plant = plant, refinery = refinery }) do
+			data:extend({ { type = "recipe-category", name = PRE .. family } })
+			for _, case in pairs({ "a", "b", "c" }) do
+				local m = table.deepcopy(src)
+				m.name = PRE .. family .. "-" .. case
+				m.localised_name = m.name
+				m.crafting_categories = { PRE .. family }
+				m.minable, m.next_upgrade, m.fast_replaceable_group, m.placeable_by = nil, nil, nil, nil
+				data:extend({ m })
+			end
+		end
+		local function fluid(name, amount) return { type = "fluid", name = name, amount = amount } end
+		local function recipe(family, shape, ingredients, results)
+			data:extend({ { type = "recipe", name = PRE .. family .. "-" .. shape, categories = { PRE .. family }, energy_required = 1,
+				enabled = false, ingredients = ingredients, results = results, icon = "__base__/graphics/icons/fluid/water.png",
+				subgroup = "intermediate-product" } })
+		end
+		recipe("plant", "one", { fluid("water", 100) }, { fluid("light-oil", 50) })
+		recipe("plant", "two", { fluid("water", 30), fluid("petroleum-gas", 30) }, { { type = "item", name = "iron-plate", amount = 2 } })
+		recipe("refinery", "one", { fluid("crude-oil", 100) }, { fluid("petroleum-gas", 45) })
+		recipe("refinery", "two", { fluid("water", 50), fluid("crude-oil", 100) },
+			{ fluid("heavy-oil", 25), fluid("light-oil", 45), fluid("petroleum-gas", 55) })
+	end
+end
+
 --- me-network issue #752: two recipes of a tenth of a second for an assembling machine 3: a plate from water (a crafting
 --- pattern with a fluid) and a stick from a plate (a processing pattern), so a machine works off a hand-over in about a
 --- second (feeding.lua). Only where the vanilla categories and items are there.
@@ -326,6 +360,24 @@ if data.raw["module-category"] and data.raw["module-category"]["quality"] and da
 	recipe("zz-devcheck-qu-cable", "copper-plate", 1, "copper-cable", "__base__/graphics/icons/copper-cable.png")
 	recipe("zz-devcheck-qu-circuit", "copper-cable", 2, "electronic-circuit", "__base__/graphics/icons/electronic-circuit.png")
 	recipe("zz-devcheck-qu-chest", "wood", 1, "wooden-chest", "__base__/graphics/icons/wooden-chest.png")
+end
+
+--- Issue #896 (allquality.lua): a recipe without an item ingredient and one with an item and a fluid product, for patterns of
+--- all qualities (the iron sticks are #842's above)
+if data.raw["module-category"] and data.raw["module-category"]["quality"] and data.raw["assembling-machine"]["assembling-machine-3"]
+	and data.raw.fluid["water"] and data.raw.fluid["crude-oil"] and data.raw.item["wooden-chest"] and data.raw.item["copper-cable"] then
+	data:extend({
+		{ type = "recipe", name = "zz-devcheck-aq-gear", categories = { "crafting" }, energy_required = 0.1, enabled = false,
+			ingredients = { { type = "item", name = "iron-plate", amount = 2 } }, results = { { type = "item", name = "iron-gear-wheel", amount = 1 } } },
+		{ type = "recipe", name = "zz-devcheck-aq-well", categories = { "crafting-with-fluid" }, energy_required = 0.1, enabled = false,
+			ingredients = { { type = "fluid", name = "water", amount = 10 } },
+			results = { { type = "item", name = "wooden-chest", amount = 1 } },
+			icon = "__base__/graphics/icons/wooden-chest.png", subgroup = "intermediate-product", allow_quality = true },
+		{ type = "recipe", name = "zz-devcheck-aq-mixed", categories = { "crafting-with-fluid" }, energy_required = 0.1, enabled = false,
+			ingredients = { { type = "item", name = "copper-plate", amount = 1 } },
+			results = { { type = "item", name = "copper-cable", amount = 1 }, { type = "fluid", name = "crude-oil", amount = 10 } },
+			icon = "__base__/graphics/icons/copper-cable.png", subgroup = "intermediate-product", allow_quality = true },
+	})
 end
 
 --- Issue #854 (preserve.lua): a quick recipe with an ingredient that spoils (Space Age's nutrients) for an assembling machine

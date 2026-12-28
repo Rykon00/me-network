@@ -1349,6 +1349,9 @@ outbox880 = require("outbox")({ me_place = me_place, power = power, me_report = 
 --- me-network Task-Ingame #882: a refinery with pipes, an unfiltered import bus, a Crafting Card, water (outbox2.lua)
 outbox882 = require("outbox2")({ me_place = me_place, power = power, me_report = me_report,
 	me_drive = function(...) return me_drive(...) end, me_connect = function(...) return me_connect(...) end })
+--- me-network issue #897: the kind of a machine's fluid box follows its recipe (boxkind.lua)
+boxkind897 = require("boxkind")({ me_place = me_place, power = power, me_report = me_report,
+	me_drive = function(...) return me_drive(...) end, me_connect = function(...) return me_connect(...) end })
 --- me-network issue #879: what a player stores by hand is no pattern output (byhand.lua)
 byhand879 = require("byhand")({ me_place = me_place, power = power, me_report = me_report,
 	me_drive = function(...) return me_drive(...) end, me_connect = function(...) return me_connect(...) end,
@@ -1362,6 +1365,23 @@ cellrobots890 = require("cellrobots")({ me_place = me_place, power = power, me_r
 	me_connect = function(...) return me_connect(...) end })
 --- me-network Task-Ingame #885: the jobs tab's progress, switches across windows, CPU window and a failed job (jobtab2.lua)
 jobtab885 = require("jobtab2")({ me_place = me_place, power = power, me_report = me_report,
+	me_drive = function(...) return me_drive(...) end, me_connect = function(...) return me_connect(...) end,
+	place_cpu = function(...) return place_cpu(...) end, give_patterns = function(...) return give_patterns(...) end })
+--- me-network issue #902: the terminal's Level Maintainers tab (mainttab.lua)
+mainttab902 = require("mainttab")({ me_place = me_place, power = power, me_report = me_report,
+	me_drive = function(...) return me_drive(...) end, me_connect = function(...) return me_connect(...) end,
+	place_cpu = function(...) return place_cpu(...) end, give_patterns = function(...) return give_patterns(...) end })
+--- me-network issue #906: a job whose machines are working does not fail for want of progress (workprogress.lua)
+workprogress906 = require("workprogress")({ me_place = me_place, power = power, me_report = me_report,
+	me_drive = function(...) return me_drive(...) end, me_connect = function(...) return me_connect(...) end,
+	place_cpu = function(...) return place_cpu(...) end, give_patterns = function(...) return give_patterns(...) end })
+--- me-network issue #904: which step of a job waits for a free machine, and which machine (waitmachine.lua)
+waitmachine904 = require("waitmachine")({ me_place = me_place, power = power, me_report = me_report,
+	me_drive = function(...) return me_drive(...) end, me_connect = function(...) return me_connect(...) end,
+	place_cpu = function(...) return place_cpu(...) end, give_patterns = function(...) return give_patterns(...) end })
+--- me-network issue #896: encoded patterns for all qualities (allquality.lua)
+allquality896 = require("allquality")({ me_place = me_place, power = power, me_report = me_report,
+	blueprint_round_trip = blueprint_round_trip,
 	me_drive = function(...) return me_drive(...) end, me_connect = function(...) return me_connect(...) end,
 	place_cpu = function(...) return place_cpu(...) end, give_patterns = function(...) return give_patterns(...) end })
 --- me-network issue #556: the ME Controller's buffer follows a draw above 6 MW (bigpower.lua)
@@ -1542,9 +1562,14 @@ local function tests_running()
 	fluidout827.running(check)
 	outbox880.running(check)
 	outbox882.running(check)
+	boxkind897.running(check)
 	byhand879.running(check)
 	jobtab878.running(check)
 	jobtab885.running(check)
+	mainttab902.running(check)
+	workprogress906.running(check)
+	waitmachine904.running(check)
+	allquality896.running(check)
 	cellrobots890.running(check)
 	asmnet560.running(check)
 	singfluid562.running(check)
@@ -2600,9 +2625,14 @@ script.on_nth_tick(10, function()
 	fluidout827.tick()
 	outbox880.tick()
 	outbox882.tick()
+	boxkind897.tick()
 	byhand879.tick()
 	jobtab878.tick()
 	jobtab885.tick()
+	mainttab902.tick()
+	workprogress906.tick()
+	waitmachine904.tick()
+	allquality896.tick()
 	cellrobots890.tick()
 	asmnet560.tick()
 	singfluid562.tick()
@@ -5663,9 +5693,14 @@ script.on_init(function()
 	for _, f in pairs(fluidout827.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(outbox880.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(outbox882.setup(s)) do fails[#fails + 1] = f end
+	for _, f in pairs(boxkind897.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(byhand879.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(jobtab878.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(jobtab885.setup(s)) do fails[#fails + 1] = f end
+	for _, f in pairs(mainttab902.setup(s)) do fails[#fails + 1] = f end
+	for _, f in pairs(workprogress906.setup(s)) do fails[#fails + 1] = f end
+	for _, f in pairs(waitmachine904.setup(s)) do fails[#fails + 1] = f end
+	for _, f in pairs(allquality896.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(cellrobots890.setup()) do fails[#fails + 1] = f end
 	for _, f in pairs(asmnet560.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(singfluid562.setup(s)) do fails[#fails + 1] = f end
