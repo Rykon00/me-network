@@ -1763,9 +1763,11 @@ end
 
 local MAINT_ROWS = 5                    -- (issue #351: the rows of fork-me-circuit.lua's MAX_ROWS)
 
-local function open_maintainer(player, entity)
+local function open_maintainer(player, entity, opts)
 	local d = M.maintainer_data(entity)
-	local _, content = G.open_window(player, "maintainer", caption_of(entity), { unit = entity.unit_number })
+	local via = opts and opts.via                  -- (issue #902: opened from the ME Terminal's Level Maintainers tab)
+	local _, content = G.open_window(player, "maintainer", caption_of(entity), { unit = entity.unit_number, via = via })
+	G.back_button(content, via)
 	G.label(content, { "fork-me-circuit.maintainer-help" }, WIDTH)
 	--- issue #351: the rows (GTNH's level maintainer: 5 slots), each a resource, the amount to keep, a batch (at most this
 	--- much per job, 0 the whole difference), the amount from the circuit, and its stock and status
@@ -3500,6 +3502,41 @@ remote.add_interface("gregtorio-me-gui", {
 			out.groups[#out.groups + 1] = g
 		end
 		return out
+	end,
+	--- Issue #902 (tests): the terminal's Level Maintainers tab in the stand-in's open window: { info, page, below (the filter's
+	--- state), none (the line of an empty list is shown), boxes = { { unit, where, note, note_tip, add (shown), marked, rows = {
+	--- { id, sprite, stock, target, field (the target can be typed in), batch, status, tip, clear, marked } } } } }; `mark` as in
+	--- stand_in_jobs
+	stand_in_maintainers = function(name, mark)
+		local frame = G.window_of(stand_ins[name])
+		local list = frame and G.find(frame, "fork_me_mt_list")
+		if not list then return nil end
+		local out = { info = G.find(frame, "fork_me_mt_info").caption, page = G.find(frame, "fork_me_mt_page").caption,
+			below = G.find(frame, "fork_me_mt_below").state, none = G.find(frame, "fork_me_mt_none").visible ~= false, boxes = {} }
+		local function marked(el)
+			local was = rawget(el, "devcheck_mark") == true
+			if mark then rawset(el, "devcheck_mark", true) end
+			return was
+		end
+		for _, box in ipairs(list.children) do
+			local h = box.children[1].children
+			local b = { unit = box.tags.id, where = h[1].caption, note = h[2].caption, note_tip = h[2].tooltip, add = h[4].visible ~= false,
+				marked = marked(box), rows = {} }
+			for _, row in ipairs(box.children[2].children) do
+				local c = row.children
+				b.rows[#b.rows + 1] = { id = row.tags.id, sprite = c[1].children[1].sprite, quality = c[1].children[1].quality,
+					stock = c[2].caption, target = c[3].text or c[3].caption, field = c[3].type == "textfield",
+					batch = c[4].text or c[4].caption, status = c[5].caption, tip = c[5].tooltip, clear = c[6].visible ~= false,
+					marked = marked(row) }
+			end
+			out.boxes[#out.boxes + 1] = b
+		end
+		return out
+	end,
+	--- issue #902 (tests): the name and the unit of the stand-in's open window
+	stand_in_window = function(name)
+		local frame, window = G.window_of(stand_ins[name])
+		return window, frame and frame.tags.unit
 	end,
 	--- Task-Ingame #885 (tests): the window `window` (a registered name) opened for the stand-in on `entity` as the game's own
 	--- paths open it (G.open: a Wireless ME Terminal opens "terminal" on its access point) and refreshed once; whether it is open

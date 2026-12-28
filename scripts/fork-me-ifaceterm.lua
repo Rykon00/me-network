@@ -318,7 +318,7 @@ function M.shift_in(entity, stack, opts, names)
 	return "no-free-slot"
 end
 
---- Locate: a highlight box around the block for `player` and its map marker in their chat
+--- Locate (also the ME Terminal's Level Maintainers tab's, issue #902): a highlight box around the block for `player` and its map marker in their chat
 function M.locate(player, e)
 	e.surface.create_entity{ name = "highlight-box", position = e.position, source = e, box_type = "copy",
 		render_player_index = player.index, blink_interval = 20, time_to_live = LOCATE_TICKS }

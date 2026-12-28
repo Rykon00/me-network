@@ -3956,6 +3956,18 @@ function M.craftable(net)
 	return keys, p.ignored
 end
 
+--- issue #902: has the network a pattern for `key` (a fluid: at any temperature)?
+function M.has_pattern(net, key)
+	local p = ensure_patterns(state())[net.id]
+	if not p then return false end
+	if p.items[key] then return true end
+	if is_fluid(key) then
+		local name = fluid_name(key)
+		for k in pairs(p.items) do if is_fluid(k) and fluid_name(k) == name then return true end end
+	end
+	return false
+end
+
 --- Sprite path, localised name and kind of a resource key (nil when the prototype is gone)
 function M.describe(key)
 	local proto = proto_of(key)
@@ -3997,6 +4009,13 @@ end
 function M.job_running(id)
 	local job = id and state().jobs[id]
 	return job ~= nil and (job.status == "queued" or job.status == "running")
+end
+
+--- issue #902: the status of job `id`, its reason and the tick it ended (no copy of the job); nil when it is no longer kept
+function M.job_end(id)
+	local job = id and state().jobs[id]
+	if not job then return nil end
+	return job.status, job.reason, job.tick_end
 end
 
 --- the id of an active job of the network that crafts `key`, nil if there is none

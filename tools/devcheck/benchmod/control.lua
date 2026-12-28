@@ -2461,6 +2461,15 @@ local function engine_profile(b)
 		time_it("window: terminal craft preview (100)", 20, function() return remote.call(TERM, "craft_preview", term, job_key, 100) end, out)
 		time_it("window: terminal jobs", 20, function() return remote.call(TERM, "jobs", term) end, out)
 		time_it("window: terminal cells", 20, function() return remote.call(TERM, "cells", term) end, out)
+		--- issue #902: a refresh of the Level Maintainers tab, without its elements (a version before #902 has none: skipped)
+		if remote.interfaces["me-network-maintainer-tab"] then
+			local function view(...) return remote.call("me-network-maintainer-tab", "view", term, ...) end
+			local v = view(1)
+			log("DEVCHECK-BENCH-MAINTTAB maintainers " .. v.maintainers .. ", resources " .. v.resources .. ", pages " .. v.pages)
+			time_it("window: terminal level maintainers", 20, function() return view(1) end, out)
+			time_it("window: terminal level maintainers, search", 20, function() return view(1, "iron") end, out)
+			time_it("window: terminal level maintainers, only below target", 20, function() return view(1, nil, true) end, out)
+		end
 	end
 	local one = {}
 	for _, rec in ipairs(b.slots) do

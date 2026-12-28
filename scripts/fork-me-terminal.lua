@@ -24,6 +24,7 @@
 ---   * Jobs tab: the crafting jobs of the network with progress and a cancel button.
 ---   * Cells tab: the drives of the network (higher priority first) with their cells; a click on a drive opens
 ---     the drive window, a click on a cell its cell window (scripts/fork-me-windows.lua; "Back" returns here).
+---   * Level Maintainers tab (issue #902): scripts/fork-me-mainttab.lua, which registers it (M.extra_tabs).
 ---   * Every window is refreshed once per second while it is open (scripts/fork-me-gui.lua, refresh_all); the
 ---     same step runs the slow step of the network module (drive lights, sweep for vanished members).
 ---   * Every GUI event of the mod is registered here and routed by scripts/fork-me-gui.lua (dispatch): the
@@ -586,7 +587,12 @@ end
 --- the window
 --------------------------------------------------------------------------------
 
-local TABS = { "storage", "crafting", "jobs", "cells" }
+--- (the open window's tab is kept by its number, st.tab: a new tab goes to the end)
+local TABS = { "storage", "crafting", "jobs", "cells", "maintainers" }
+--- Issue #902: tabs of modules that are loaded after this one: name -> { build = function(tab, player), opened = function(st) (the
+--- window was built), refresh = function(st, frame, net, index, why) (`net` nil: no network; `why`: the reason it does not
+--- work, nil: it works) }
+M.extra_tabs = {}
 local CHEST_TABS = { "storage" }                  -- issue #229: an ME Chest's terminal has its cell's grid only
 
 local function scroll_table(parent, name, columns, height)
@@ -877,6 +883,13 @@ local function open(player, entity)
 		build_crafting(tabs.fork_me_tab_crafting, player)
 		build_jobs(tabs.fork_me_tab_jobs)
 		build_cells(tabs.fork_me_tab_cells)
+		for _, name in ipairs(TABS) do
+			local def = M.extra_tabs[name]
+			if def then
+				def.build(tabs["fork_me_tab_" .. name], player)
+				def.opened(st)
+			end
+		end
 	end
 	tabs.selected_tab_index = chest and 1 or st.tab or 1
 	M.sort_captions(content, p)
@@ -1632,6 +1645,11 @@ function M.refresh(player, frame)
 		G.find(frame, "fork_me_grid").clear()
 		M.refresh_groups(st, frame, nil)                           -- (issue #848)
 		st.shown, st.craft_shown, st.jobs_shown, st.cells_shown, st.plan_shown = nil, nil, nil, nil, nil
+		if not st.chest then                                       -- (issue #902: a tab that also shows a network that does not work)
+			st.tab = tabs.selected_tab_index
+			local def = M.extra_tabs[TABS[st.tab or 1]]
+			if def then def.refresh(st, frame, N.network_of(entity), player.index, why) end
+		end
 		return true
 	end
 	if st.chest then
@@ -1646,7 +1664,9 @@ function M.refresh(player, frame)
 	elseif tab == "crafting" then refresh_crafting(st, frame, net, player.index, prefs(player.index).group)
 	else
 		M.refresh_groups(st, frame, nil)                           -- (issue #848: no group tabs on these tabs)
-		if tab == "jobs" then refresh_jobs(st, frame, net, player.index) else refresh_cells(st, frame, net) end
+		local def = M.extra_tabs[tab]
+		if def then def.refresh(st, frame, net, player.index)
+		elseif tab == "jobs" then refresh_jobs(st, frame, net, player.index) else refresh_cells(st, frame, net) end
 	end
 	return true
 end
