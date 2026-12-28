@@ -2023,7 +2023,10 @@ A processing pattern has free inputs and outputs. The provider **pushes the inpu
   recipe researched and fitting boxes; an idle machine that has another recipe or none is **switched** to the
   pattern's recipe (what is left in it goes into the network first), a busy one is used when it is done. Any
   assembling machine works so, the Molecular Assembler and the machines of other mods (Gregtorio's tiers) alike; a
-  machine is switched between the patterns of its jobs one job at a time.
+  machine is switched between the patterns of its jobs one job at a time. A pattern names its recipe only as long as
+  every row is one of the recipe's ingredients or products: with a row changed to something else (an iron stick pattern
+  loaded and turned into one for gears) it counts as written by hand (next point). Other amounts and rows left out
+  (a byproduct) keep the recipe.
 * an **assembling machine with a recipe of its own**, for a processing pattern that names **no recipe** (written by
   hand): the inputs go into it like an inserter would put them, and the provider never changes the recipe. A machine
   without a recipe cannot take such a pattern (`no-recipe`).
