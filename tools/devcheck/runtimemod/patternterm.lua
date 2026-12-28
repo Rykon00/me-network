@@ -16,7 +16,7 @@
 --- * a clone has empty slots; mining returns what the slots hold into the mined buffer; destroying spills it where the block stood
 --- * without power the window says why ("no-power": encode and fetching refuse) and the screen is the dark picture (variation 1),
 ---   with the power back it is lit again
---- * the ME Terminal has four tabs, none of them the patterns
+--- * the ME Terminal has five tabs, none of them the patterns
 --- Loaded by control.lua: require("patternterm")(H) returns { setup, tick, running } like lab.lua.
 
 local NET, TERM, PT, AC = "gregtorio-me-network", "gregtorio-me-terminal", "gregtorio-me-pattern-terminal", "gregtorio-me-autocraft"
@@ -348,13 +348,13 @@ return function(H)
 		if st.phase == "tabs" then
 			local tabs = remote.call(TERM, "tabs")
 			local names = table.concat(tabs, ",")
-			expect(#tabs == 4 and names == "storage,crafting,jobs,cells", "the ME Terminal's tabs: " .. names)
+			expect(#tabs == 5 and names == "storage,crafting,jobs,cells,maintainers", "the ME Terminal's tabs: " .. names)
 			st.hand.destroy()
 			st.inv.destroy()
 			return finish("the block joins the network (+8 kW, no pole, walkable, a lit screen); a crafting and a processing pattern; blank from the slot, "
 				.. "else the network, never the inventory; encoded again in place without a blank; shift into the inventory; the slots' clicks and shift + click; "
 				.. "load and clear from the hand or the output slot; a clone empty, mined into the buffer, destroyed spilled; dark and refusing without power; "
-				.. "the ME Terminal has four tabs")
+				.. "the ME Terminal has five tabs")
 		end
 	end
 

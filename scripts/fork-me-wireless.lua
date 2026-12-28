@@ -283,6 +283,14 @@ function M.use_rate(src, d, r)
 	return (src.kind == "module" and n.module_use or n.item_use) * (1 + (d or 0) / math.max(1, r or 1))
 end
 
+--- Issue #902: "Back" in a window opened through the wireless terminal (a drive, a cell, a level maintainer) returns to the
+--- wireless window; it did nothing, as the access point is out of the player's reach
+G.back_hooks[#G.back_hooks + 1] = function(player, via)
+	if via.name ~= AP or not G.reachable(player, via) then return false end
+	G.open(player_state(player).mode == "pattern" and "pattern-terminal" or "terminal", player, via)
+	return true
+end
+
 --- the refresh of a wireless window (G.refresh_hooks): pay the energy since the last refresh; out of range, empty or no longer
 --- linked: the window closes with the reason
 G.refresh_hooks[#G.refresh_hooks + 1] = function(player, frame)

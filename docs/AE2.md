@@ -293,7 +293,7 @@ as the game's crafting menu has: **All** and a tab for every item group the Stor
 the search, kind and quality filter, in the game's order; a tab shows only that group's items and fluids, the Crafting tab
 the craftable items whose product is in that group. The choice is yours for every terminal window, like the sort; while the
 chosen group has nothing to show, say during a search that finds nothing of it, the tabs show All, and the group comes back
-when it has something again. Not on the Jobs and Cells tabs), and four
+when it has something again. Not on the Jobs, Cells and Level Maintainers tabs), and five
 tabs (the Patterns tab is the **ME Pattern Terminal** since issue #130, below):
 
 * **Storage:** sort (by amount, by name, by quality: higher quality first, then name, then amount; by mod: the mod that adds
@@ -343,6 +343,24 @@ tabs (the Patterns tab is the **ME Pattern Terminal** since issue #130, below):
 * **Cells:** the drives of the network, highest priority first, with their cells (number: fill in percent;
   yellow: partitioned). Click a drive for its window, a cell for its cell window; both have a **Back** button
   to the terminal and need only the terminal in reach.
+* **Level Maintainers** (issue #902): every ME Level Maintainer of the network, on every surface it spans, also those without
+  a resource, switched off or without power; the wireless terminal has the tab too. The line at the top counts them, their
+  resources and how many are below their target.
+  Each maintainer has a heading with its place and buttons: **+** adds a resource (the picker, or the item in your hand),
+  **Locate** (as in the ME Interface Terminal) and **Open**, its own window, where the conditions and circuit options are
+  (**Back** returns to the tab). Under it a row per resource: icon with quality, the **stock** as it is now (orange: below
+  the target), the amount to **keep**, the **batch** and the **status**. Click the icon for another resource, right click it or
+  use the cross to clear the row; the amounts count at once and take the same input as everywhere (5k, 64*5). An amount from the
+  circuit and the rows of "Craft what the circuit asks" are shown, not edited.
+  **Why is a target not reached?** The status is one short line; point at it for the whole reason: the crafting job with its
+  number, its progress and what it waits for; another job of the network that crafts the resource; what is missing, with
+  amounts; no pattern; no Crafting CPU that is free or big enough (and how many there are); the condition that switched the
+  maintainer off; no power or controller. When the last job for a row failed, the row has a warning sign and the tooltip says
+  "Last attempt failed: ..." with the reason, until the target is reached or the row gets another resource.
+  The search field filters by resource (its quality filter does not apply here). **Only below target** hides what is in stock;
+  it is yours, in every terminal. The maintainers are in the order they were built, eight to a page, and the list does not move
+  under you: a row that reaches its target stays until you change the filter, the search or the page, and a field you type in is
+  not rewritten before you press Enter.
 
 ## The ME windows
 
@@ -2343,6 +2361,9 @@ when its network does.
    is reached again, it waits until the stock drops. A row with a batch starts the next batch when its job is done
    and the stock is still below the amount. The maintainer starts at most one job per check, so its rows start one
    after the other; the status line shows the most urgent row.
+
+The **Level Maintainers** tab of the ME Terminal lists every maintainer of the network, sets the same resources, amounts and
+batches, and says why a target is not reached (issue #902, see **ME Terminal**).
 
 What the window says:
 
