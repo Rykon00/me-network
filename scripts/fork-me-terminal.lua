@@ -1298,7 +1298,7 @@ function M.plan_cpus(label, p)
 end
 
 --- Issue #904: the icons of the machines a job waits for, before its status: a row's status is one line, cut with "…" (issue
---- #887), so the machine is told at its start even where its name is cut
+--- #887), so the machine is told at its start (issue #907: its name comes next, row_text)
 local function wait_icons(waits)
 	local out, seen, n = "", {}, 0
 	for _, w in ipairs(waits) do
@@ -1372,6 +1372,20 @@ local function status_text(j)
 end
 M.status_text = status_text
 
+--- Issue #907: the status in the row, cut with "…" after about 24 letters. The full text of a job that waits for a free machine
+--- (or failed at that) was cut before the machine's name, so there the row has a short text with the name at its start; the
+--- tooltip keeps the full one.
+local function row_text(j)
+	local waits = j.waits
+	if not waits or not (j.status == "failed" or (j.status == "running" and j.wait == "machine")) then return status_text(j) end
+	local key = j.status == "failed" and "fork-me-craft.row-failed-machine" or "fork-me-craft.row-wait-machine"
+	for _, w in ipairs(waits) do
+		local names = autocraft.wait_names(w)
+		if names then return { "", wait_icons(waits), { key, names } } end
+	end
+	return { key .. "-for", (autocraft.key_label(waits[1].key)) }
+end
+
 --- the signature of what a job's row shows that can change (M.job_row_update)
 --- (issue #904: the waiting steps with their machines too, not the crafts left: they change with the done runs as a rule, and a
 --- number that changes all the time would set the row anew every second)
@@ -1405,8 +1419,8 @@ function M.job_row_update(row, j)
 	bar.value = j.total > 0 and math.min(1, j.done / j.total) or 0
 	bar.tooltip = { "fork-me-gui.progress", j.done, j.total }
 	local text = status_text(j)
-	status.caption = text
-	--- (issue #887: the full status, the row cuts it with "…"; issue #904: and the steps that wait for a machine)
+	status.caption = row_text(j)
+	--- (issue #887: the full status, the row cuts it with "…" or has a shorter one; issue #904: and the steps that wait for a machine)
 	status.tooltip = j.waits and { "", text, M.wait_lines(j) } or text
 	cancel.visible = j.active == true
 end
