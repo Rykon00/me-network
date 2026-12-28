@@ -1367,6 +1367,7 @@ RUNTIME_TESTS = (
     ("BYHAND", "Items stored by hand are no pattern outputs (issue #879)"),
     ("JOBTAB", "ME Terminal jobs tab with many jobs (issue #878)"),
     ("JOBTAB2", "ME Terminal jobs tab: progress, switches, CPU window, failed job (Task-Ingame #885)"),
+    ("WORKPROGRESS", "Crafting jobs: machines that are working are progress (issue #906)"),
     ("WAITMACHINE", "Crafting jobs: which step waits for a free machine, and which machine (issue #904)"),
     ("CELLROBOTS", "Storage cells by construction robots (issue #890)"),
     ("ASMNET", "ME Molecular Assembler carries the network (issue #560)"),
