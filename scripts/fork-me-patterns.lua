@@ -534,6 +534,24 @@ function M.machines_of(recipe_name)
 	return out
 end
 
+--- Issue #904: how the machine `entity_name` is named for recipe `recipe_name` (nil: a processing pattern without one):
+--- { id, entity = name shown as its icon, name = LocalisedString }: its family as above, else the machine itself (the machine
+--- is there, so another one of its fast_replaceable_group would be the wrong name)
+function M.machine_label(entity_name, recipe_name)
+	machine_facts()
+	local proto = prototypes.entity[entity_name]
+	local recipe = recipe_name and prototypes.recipe[recipe_name]
+	local family
+	for _, category in pairs(recipe and recipe.categories or {}) do
+		if (proto.crafting_categories or {})[category] then family = family or machine_cache.category_family[category] end
+	end
+	family = family or machine_cache.family_of[entity_name]
+	local f = family and machine_cache.families[family]
+	if not f then return { id = entity_name, entity = entity_name, name = proto.localised_name } end
+	return { id = "family:" .. family, name = f.localised_name or proto.localised_name,
+		entity = type(f.icon_entity) == "string" and prototypes.entity[f.icon_entity] and f.icon_entity or entity_name }
+end
+
 --- the tooltip line of the machines of a recipe ("\nMachine: [entity=...] Lathe"), or nil when no machine makes it
 function M.machine_line(recipe_name)
 	local list = M.machines_of(recipe_name)
