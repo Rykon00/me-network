@@ -143,6 +143,20 @@ return function(H)
 			local now = remote.call(PT, "player_editor", INDEX)
 			expect(now and now.all, "the checkbox does not reach the editor: " .. line(now))
 			remote.call(GUI, "stand_in_check", WHO, "fork_me_pat_all", false)
+			--- issue #900: "Load pattern" and "Clear pattern" give a message only when they refuse
+			local function click(act) return remote.call(GUI, "stand_in_act", WHO, act) end
+			local function texts() return remote.call(GUI, "stand_in_texts", WHO) end
+			for i, act in ipairs({ "pat_load", "pat_clear" }) do
+				local clicked = click(act)
+				local said = texts()
+				expect(clicked and #said == i and said[i][1] == "fork-me-net.error-no-pattern-in-hand", act .. " without a pattern says " .. line(said))
+			end
+			remote.call(PT, "encode", sc.pterm, force, ed)
+			expect(slots[2].valid_for_read and click("pat_load") and #texts() == 2, "Load pattern worked and says " .. line(texts()))
+			now = remote.call(PT, "player_editor", INDEX)
+			expect(now and now.recipe == R_STICK and now.all, "Load pattern in the window: " .. line(now))
+			expect(click("pat_clear") and not slots[2].valid_for_read and #texts() == 2, "Clear pattern worked and says " .. line(texts()))
+			slots[1].clear()
 			remote.call(GUI, "stand_in_close_window", WHO, false)
 		end
 		remote.call(GUI, "stand_in_forget", WHO)

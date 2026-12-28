@@ -901,8 +901,8 @@ end)
 G.on("pat_clear", function(event, player)
 	local entity = window_entity(player)
 	if not entity then return end
-	local _, why = M.clear(entity, (G.hand(player)), player)
-	report(player, why)
+	local ok, why = M.clear(entity, (G.hand(player)), player)
+	if not ok then report(player, why) end                 -- (on success `why` is where the pattern was)
 	G.refresh_one(player)
 end)
 
@@ -951,8 +951,8 @@ G.on("pat_load", function(event, player)
 	local ed, u = editor_of(player)
 	local entity = window_entity(player)
 	if not (ed and entity) then return end
-	local _, why = M.load_pattern(entity, (G.hand(player)), ed)
-	report(player, why)
+	local ok, why = M.load_pattern(entity, (G.hand(player)), ed)
+	if not ok then report(player, why) end                 -- (on success `why` is where the pattern was)
 	u.shown = nil
 	G.refresh_one(player)
 end)
