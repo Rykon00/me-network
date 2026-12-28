@@ -2909,12 +2909,13 @@ end
 
 --- the machine was given work of another job or pattern that failed there: not used again by this job for it
 local function rejected(job, unit, pid)
-	return job.rejected ~= nil and job.rejected[unit .. "|" .. pid] == true
+	return job.rejected ~= nil and job.rejected[unit .. "|" .. pid] ~= nil
 end
 
-local function reject(job, unit, pid)
+--- `why`: the reason, a key of fork-me-pattern.status-* or "refused" (issue #904: M.collect_waits shows it; true in an older save)
+local function reject(job, unit, pid, why)
 	job.rejected = job.rejected or {}
-	job.rejected[unit .. "|" .. pid] = true
+	job.rejected[unit .. "|" .. pid] = why or true
 end
 
 --- Switch an idle machine to `recipe` (crafting patterns). What is left in it goes into the network first (items
@@ -3016,7 +3017,7 @@ local function find_crafter(s, net, job, step, targets)
 			if not EXT.open(s, t.prov) then locked = true                -- (issue #429: its provider's circuit lock)
 			elseif M.has_recipe(e, step.recipe, step.quality) then
 				local map, why = fluid_map(e, ingredients, products)
-				if not map then reject(job, t.unit, step.pid) job.problem = why
+				if not map then reject(job, t.unit, step.pid, why) job.problem = why
 				elseif machine_idle(e, ingredients, map) then return e, map, t end
 			else
 				others = others or {}
@@ -3030,7 +3031,7 @@ local function find_crafter(s, net, job, step, targets)
 		if e.crafting_progress == 0 and switch_recipe(net, e, step.recipe, step.quality) then
 			local map, why = fluid_map(e, ingredients, products)
 			if map then return e, map, t end
-			reject(job, t.unit, step.pid)
+			reject(job, t.unit, step.pid, why)
 			job.problem = why
 		end
 	end
@@ -3061,7 +3062,7 @@ local function find_pusher(s, net, job, step, targets)
 					others[#others + 1] = t
 				else
 					local map, why = fluid_map(e, ingredients, products, true)
-					if not map then reject(job, t.unit, step.pid) job.problem = why
+					if not map then reject(job, t.unit, step.pid, why) job.problem = why
 					elseif machine_idle(e, ingredients, map) then return e, "push", map, t end
 				end
 			end
@@ -3073,7 +3074,7 @@ local function find_pusher(s, net, job, step, targets)
 		if e.crafting_progress == 0 and switch_recipe(net, e, t.recipe, t.quality) then
 			local map, why = fluid_map(e, ingredients, products, true)
 			if map then return e, "push", map, t end
-			reject(job, t.unit, step.pid)
+			reject(job, t.unit, step.pid, why)
 			job.problem = why
 		end
 	end
@@ -3560,6 +3561,7 @@ local function job_step(s, job, work)
 	local stamp, any = closed.stamp, true
 	local steps_n = #job.steps
 	local starve_held
+	local wait_n = 0                                    -- (issue #904: the steps noted in job.mwait in this visit)
 	while any and work.ops > 0 do
 		any = false
 		for k = 0, steps_n - 1 do
@@ -3598,6 +3600,7 @@ local function job_step(s, job, work)
 							for _, l in ipairs(job.leases) do if l.step == i then held = held + 1 end end
 							if not starve_held or held < starve_held then job.starve, starve_held = i, held end
 						end
+						if not chest then wait_n = M.note_wait(job, wait_n, i) end                       -- (issue #904)
 						waiting = waiting or chest or "machine"
 						break
 					end
@@ -3616,7 +3619,11 @@ local function job_step(s, job, work)
 						batch = M.out_runs(batch, products)             -- the products must fit into the output slots
 						batch = fluid_batch_limit(map, batch)
 						batch = M.even_batch(wanted, batch)                                                    -- (issue #870)
-						if batch <= 0 then waiting = waiting or "machine" break end
+						if batch <= 0 then
+							wait_n = M.note_wait(job, wait_n, i)
+							waiting = waiting or "machine"
+							break
+						end
 					end
 					local ok
 					if mode == "chest" then                        -- a full chest (the line is backed up): one run, else wait
@@ -3641,10 +3648,14 @@ local function job_step(s, job, work)
 						--- is stepped early when its machine runs out before the next step)
 						if ok then job.leases[#job.leases].prov = chest and chest.prov or nil end
 						if ok then M.note_early(job, machine, step, batch) end                              -- (issue #557)
-										if not ok and step.kind == "processing" then reject(job, machine.unit_number, step.pid) end
+										if not ok and step.kind == "processing" then reject(job, machine.unit_number, step.pid, "refused") end
 						if ok then EXT.handed(s, chest) end              -- (issue #429: a pulse lock after a hand-over into a machine)
 					end
-					if not ok then waiting = waiting or "machine" break end
+					if not ok then
+						wait_n = M.note_wait(job, wait_n, i)
+						waiting = waiting or "machine"
+						break
+					end
 					work.ops = work.ops - 1
 					progress = true
 					handed = true
@@ -3652,6 +3663,11 @@ local function job_step(s, job, work)
 				if handed then any = true else closed[i] = stamp end
 			end
 		end
+	end
+	--- (issue #904: the steps noted at an earlier visit go; not when the collections took every operation of this visit, so
+	--- that no step was looked at)
+	if job.mwait and (wait_n > 0 or work.ops > 0) then
+		for k = #job.mwait, wait_n + 1, -1 do job.mwait[k] = nil end
 	end
 	if not waiting then
 		for _, step in ipairs(job.steps) do
@@ -3740,7 +3756,9 @@ local function job_step(s, job, work)
 		end
 		job.idle = job.idle + 1
 		if job.idle > STALL_STEPS then
-			begin_closing(s, job, "failed", { "fork-me-craft.reason-stalled", job.wait and { "fork-me-craft.wait-" .. job.wait } or "" })
+			job.stalled = job.wait == "machine" and M.collect_waits(s, job) or nil      -- (issue #904: what the failed job shows)
+			begin_closing(s, job, "failed", { "fork-me-craft.reason-stalled",
+				job.stalled and M.wait_reason(job.stalled) or job.wait and { "fork-me-craft.wait-" .. job.wait } or "" })
 		end
 	end
 end
@@ -4360,6 +4378,155 @@ function M.jobs(net)
 	for _, id in pairs(s.finished) do add(id) end
 	table.sort(out, function(a, b) return a.id < b.id end)
 	return out
+end
+
+--------------------------------------------------------------------------------
+--- Issue #904: which steps of a job wait for a free machine, and which machine. A visit of the job (job_step) only notes the
+--- indexes of these steps (`job.mwait`); the details below are collected when a window shows the job, and once when the job
+--- fails for want of progress (`job.stalled`: plain data and LocalisedStrings, kept as long as the job is listed). A job of an
+--- older save has neither and shows the text without a machine.
+--------------------------------------------------------------------------------
+
+M.WAIT_STEPS = 4                          -- steps with details, then "+N more"
+M.WAIT_NAMES = 3                          -- kinds of machines named per step
+
+--- step `i` waits for a machine, the (n + 1)th noted in this visit of the job; returns n + 1. The list is written in place.
+function M.note_wait(job, n, i)
+	local l = job.mwait
+	if not l then
+		l = {}
+		job.mwait = l
+	end
+	l[n + 1] = i
+	return n + 1
+end
+
+--- what a step makes: the output the plan wants of it (the job's own item first)
+function M.step_key(job, step)
+	local outputs = step.def.outputs or {}
+	local first
+	for _, r in ipairs(outputs) do
+		if waits_for(step, r.key) then
+			if r.key == job.item then return r.key end
+			first = first or r.key
+		end
+	end
+	return first or outputs[1] and outputs[1].key or job.item
+end
+
+--- why pattern `pid` has no machine in network `net`: what its provider says (fork-me-pattern.status-*), or "no-provider"
+function M.no_target_reason(s, net, pid)
+	local why = "no-provider"
+	for _, unit in ipairs(s.plist) do
+		local p = s.providers[unit]
+		if p and p.net == net.id then
+			for slot, pat in pairs(p.patterns or {}) do
+				local has = pat.id == pid
+				for _, v in ipairs(pat.quals and EXT.variants(pat.def, pat.quals) or {}) do has = has or v.id == pid end
+				local reason = has and (p.status[slot] and p.status[slot].reason or "no-machine")
+				if reason and reason ~= "no-machine" then return reason end         -- (a machine is there: that says more)
+				why = reason or why
+			end
+		end
+	end
+	return why
+end
+
+--- The steps of `job` that wait for a machine, in plan order: { more = steps left out, [n] = { step = index, key = what it
+--- makes, left = crafts not handed out yet, machines = { { entity = icon, name = LocalisedString } }, more = kinds left out,
+--- total, busy, rejected = machines, why = the reason of a rejected one or for having none, chests } }, or nil when none
+--- does. The machines are the pattern's targets in the network (each once, also with several providers).
+function M.collect_waits(s, job)
+	local net = job.mwait and #job.mwait > 0 and job_network(job)
+	if not net then return nil end
+	local targets_of = (ensure_patterns(s)[net.id] or NO_PATTERNS).targets
+	local order = {}
+	for _, i in ipairs(job.mwait) do
+		local step = job.steps[i]
+		if step and step.issued < step.runs then order[#order + 1] = i end
+	end
+	if #order == 0 then return nil end
+	table.sort(order)
+	local out = { more = math.max(0, #order - M.WAIT_STEPS) }
+	for n = 1, math.min(#order, M.WAIT_STEPS) do
+		local step = job.steps[order[n]]
+		local recipe = step.recipe or step.def.recipe
+		recipe = type(recipe) == "string" and prototypes.recipe[recipe] and recipe or nil
+		local w = { step = order[n], key = M.step_key(job, step), left = step.runs - step.issued, machines = {}, more = 0,
+			total = 0, busy = 0, rejected = 0, chests = 0 }
+		local ingredients = step_ingredients(step)
+		local seen = {}
+		local function name_it(m)
+			if seen[m.id] then return end
+			seen[m.id] = true
+			if #w.machines >= M.WAIT_NAMES then w.more = w.more + 1 return end
+			w.machines[#w.machines + 1] = { entity = m.entity, name = m.name }
+		end
+		local named = {}
+		for _, t in pairs(targets_of[step.pid] or {}) do
+			local e = t.entity
+			if e.valid then
+				if not named[e.name] then
+					named[e.name] = true
+					name_it(P.machine_label(e.name, recipe))
+				end
+				if t.mode == "chest" then
+					w.chests = w.chests + 1
+				else
+					w.total = w.total + 1
+					if rejected(job, t.unit, step.pid) then
+						w.rejected = w.rejected + 1
+						local why = job.rejected[t.unit .. "|" .. step.pid]
+						w.why = w.why or type(why) == "string" and why or job.problem
+					elseif s.busy[t.unit] or not machine_idle(e, ingredients) then
+						w.busy = w.busy + 1
+					end
+				end
+			end
+		end
+		if w.total + w.chests == 0 then w.why = M.no_target_reason(s, net, step.pid) end
+		if w.total + w.chests == 0 and recipe then             -- (none in the network: the machines that make the recipe)
+			for _, m in ipairs(P.machines_of(recipe)) do name_it({ id = m.entity, entity = m.entity, name = m.name }) end
+		end
+		out[n] = w
+	end
+	return out
+end
+
+--- for a window: the waiting steps of a job that waits for a machine now, or those a failed one waited for; nil else
+function M.wait_details(id)
+	local s = storage.fork_ae2
+	local job = s and s.jobs[id]
+	if not job then return nil end
+	if job.stalled then return job.stalled end
+	if job.status ~= "running" or job.closing or job.wait ~= "machine" then return nil end
+	return M.collect_waits(s, job)
+end
+
+--- the machines of a waiting step "Chemical plant, Lathe, +1 more", nil when none is known
+function M.wait_names(w)
+	if #w.machines == 0 then return nil end
+	local out = { "" }
+	for i, m in ipairs(w.machines) do out[#out + 1] = { "", i > 1 and ", " or "", m.name } end
+	if w.more > 0 then out[#out + 1] = { "", ", ", { "fork-me-pattern.tip-machines-more", w.more } } end
+	return out
+end
+
+--- the name of a resource key (the key itself when its prototype is gone) and its icon as rich text ("" then)
+function M.key_label(key)
+	local proto = proto_of(key)
+	if not proto then return key, "" end
+	if is_fluid(key) then return fluids.key_name(key), "[fluid=" .. fluid_name(key) .. "] " end
+	local name, q = N.parse_key(key)
+	return proto.localised_name, "[item=" .. name .. (q ~= "normal" and (",quality=" .. q) or "") .. "] "
+end
+
+--- why a job that waited for a machine failed: the first waiting step's machine and product
+function M.wait_reason(waits)
+	local w = waits[1]
+	local names, product = M.wait_names(w), (M.key_label(w.key))
+	if names then return { "fork-me-craft.stalled-machine", names, product } end
+	return { "fork-me-craft.stalled-machine-unknown", product }
 end
 
 --- Issue #544: what the network's active jobs (queued or running, not closing) are crafting, by resource key: { [key] =
@@ -5605,6 +5772,22 @@ remote.add_interface("gregtorio-me-autocraft", {
 	--- (tests, issue #870) the even size of a hand-over that a cap cut
 	even_batch = function(wanted, batch) return M.even_batch(wanted, batch) end,
 	cancel = function(id) return M.cancel(id) end,
+	--- issue #904: the steps of a job that wait for a machine (M.wait_details)
+	wait_details = function(id) return M.wait_details(id) end,
+	--- (tests, issue #904) set the steps without progress of a job (it fails after 900), and `forget` what an older save's job
+	--- does not have: the steps noted as waiting and a failed job's details; `refuse` (a reason): the job has refused every machine
+	--- of its steps for it (in a game a race: the provider's next scan no longer counts such a machine)
+	test_job = function(id, idle, forget, refuse)
+		local job = state().jobs[id]
+		if not job then return false end
+		if idle then job.idle = idle end
+		if forget then job.mwait, job.stalled = nil, nil end
+		local net = refuse and job_network(job)
+		for _, step in ipairs(net and job.steps or {}) do
+			for _, t in ipairs(ensure_patterns(state())[net.id].targets[step.pid] or {}) do reject(job, t.unit, step.pid, refuse) end
+		end
+		return true
+	end,
 	--- (tests, issue #704) the notes of what failed starts lacked: { [owner key] = the unit of the block that noted it }
 	missing_notes = function()
 		local out = {}
@@ -5659,6 +5842,7 @@ remote.add_interface("gregtorio-me-autocraft", {
 		return d and P.stack_def(d) or nil
 	end,
 	pattern_machines = function(recipe) return P.machines_of(recipe) end,
+	machine_label = function(entity_name, recipe) return P.machine_label(entity_name, recipe) end,   -- (issue #904)
 	take_pattern = function(provider, slot, target) return M.take_pattern(provider, slot, target) end,
 	provider_click = function(cursor, inventory, provider, slot, shift) return M.provider_click(cursor, inventory, provider, slot, shift) end,
 	--- issue #156: the card slots of a provider (the window's functions and the tests')

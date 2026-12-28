@@ -1297,11 +1297,72 @@ function M.plan_cpus(label, p)
 	label.visible = true
 end
 
+--- Issue #904: the icons of the machines a job waits for, before its status: a row's status is one line, cut with "…" (issue
+--- #887), so the machine is told at its start even where its name is cut
+local function wait_icons(waits)
+	local out, seen, n = "", {}, 0
+	for _, w in ipairs(waits) do
+		for _, m in ipairs(w.machines) do
+			if not seen[m.entity] and n < 3 then
+				seen[m.entity] = true
+				n = n + 1
+				out = out .. "[entity=" .. m.entity .. "] "
+			end
+		end
+	end
+	return out
+end
+
+--- Issue #904: the status of a job that waits for a free machine names the machines of the first waiting step that has some
+--- (`j.waits`: autocraft.wait_details), else what the step makes
+local function wait_text(waits)
+	for _, w in ipairs(waits) do
+		local names = autocraft.wait_names(w)
+		if names then return { "", wait_icons(waits), { "fork-me-craft.wait-machine-named", names } } end
+	end
+	return { "fork-me-craft.wait-machine-for", (autocraft.key_label(waits[1].key)) }
+end
+
+--- Issue #904: the lines of the status tooltip, one block per waiting step: what it makes and the crafts not handed out yet,
+--- its machines and how many are busy, or why there is none
+function M.wait_lines(j)
+	local out = { "" }
+	if j.status ~= "running" then out[#out + 1] = { "", "\n", { "fork-me-craft.wait-when-failed" } } end
+	for _, w in ipairs(j.waits) do
+		local product, icon = autocraft.key_label(w.key)
+		local b = { "", "\n", { "fork-me-craft.wait-step", { "", icon, product }, w.left } }
+		local function add(line) b[#b + 1] = { "", "\n    ", line } end
+		local names = autocraft.wait_names(w)
+		local named = names and { "", w.machines[1] and "[entity=" .. w.machines[1].entity .. "] " or "", names }
+		if w.total + w.chests == 0 then
+			if named then add(named) end
+			add({ "fork-me-craft.wait-step-none", w.why == "no-provider" and { "fork-me-craft.wait-no-provider" }
+				or { "fork-me-pattern.status-" .. (w.why or "no-machine") } })
+		else
+			if w.total == 0 then add({ "fork-me-craft.wait-step-chests", named, w.chests })
+			elseif w.busy == w.total then add({ "fork-me-craft.wait-step-all-busy", named, w.total })
+			else add({ "fork-me-craft.wait-step-busy", named, w.total, w.busy }) end
+			if w.total > 0 and w.chests > 0 then add({ "fork-me-craft.wait-step-chests-too", w.chests }) end
+			if w.rejected > 0 then
+				add({ "fork-me-craft.wait-step-rejected", w.rejected, w.why == "refused" and { "fork-me-craft.wait-refused" }
+					or w.why and { "fork-me-pattern.status-" .. w.why } or { "fork-me-craft.wait-refused" } })
+			end
+			local idle = w.total - w.busy - w.rejected
+			if idle > 0 then add({ "fork-me-craft.wait-step-idle", idle }) end
+		end
+		out[#out + 1] = b
+	end
+	if j.waits.more > 0 then out[#out + 1] = { "", "\n", { "fork-me-craft.wait-more", j.waits.more } } end
+	return out
+end
+
 local function status_text(j)
 	if j.status == "running" then
+		if j.wait == "machine" and j.waits then return wait_text(j.waits) end
 		return j.wait and { "fork-me-craft.wait-" .. j.wait } or { "fork-me-craft.status-running" }
 	elseif j.status == "failed" then
-		return { "fork-me-craft.status-failed", j.reason or "" }
+		local text = { "fork-me-craft.status-failed", j.reason or "" }
+		return j.waits and { "", wait_icons(j.waits), text } or text
 	elseif j.status == "done" and j.reason then                -- (issue #842: done with less than asked for)
 		return { "fork-me-craft.status-done-short", j.reason }
 	elseif j.status == "queued" and j.wait == "cpu-bytes" and j.bytes then
@@ -1312,10 +1373,18 @@ end
 M.status_text = status_text
 
 --- the signature of what a job's row shows that can change (M.job_row_update)
+--- (issue #904: the waiting steps with their machines too, not the crafts left: they change with the done runs as a rule, and a
+--- number that changes all the time would set the row anew every second)
 local function job_sig(j)
-	return j.id .. ":" .. j.status .. ":" .. tostring(j.wait) .. ":" .. j.done .. "/" .. j.total .. (j.reason and ":r" or "")
+	local waits = ""
+	for _, w in ipairs(j.waits or {}) do
+		waits = waits .. ":w" .. w.step .. "," .. w.total .. "," .. w.busy .. "," .. w.rejected .. "," .. w.chests .. "," .. tostring(w.why)
+		for _, m in ipairs(w.machines) do waits = waits .. "," .. m.entity end
+	end
+	return waits .. "/" .. j.id .. ":" .. j.status .. ":" .. tostring(j.wait) .. ":" .. j.done .. "/" .. j.total .. (j.reason and ":r" or "")
 		.. (j.active and ":a" or "")
 end
+M.job_sig = job_sig
 
 --- Issue #878: what of a job's row (M.job_row) can change, set on its elements in place: the done amount, the progress bar,
 --- the status and the Cancel button (shown while the job is queued or running). Nothing when its signature is the same.
@@ -1337,7 +1406,8 @@ function M.job_row_update(row, j)
 	bar.tooltip = { "fork-me-gui.progress", j.done, j.total }
 	local text = status_text(j)
 	status.caption = text
-	status.tooltip = text                               -- (issue #887: the full status, the row cuts it with "…")
+	--- (issue #887: the full status, the row cuts it with "…"; issue #904: and the steps that wait for a machine)
+	status.tooltip = j.waits and { "", text, M.wait_lines(j) } or text
 	cancel.visible = j.active == true
 end
 
@@ -1455,7 +1525,10 @@ local function refresh_jobs(st, frame, net, index)
 		local l = groups[g]
 		sig[#sig + 1] = g .. #l
 		if g ~= "automation" or open then
-			for _, j in ipairs(l) do sig[#sig + 1] = job_sig(j) end
+			for _, j in ipairs(l) do
+				j.waits = autocraft.wait_details(j.id)            -- (issue #904: for the jobs shown only)
+				sig[#sig + 1] = job_sig(j)
+			end
 		end
 	end
 	sig = table.concat(sig, ",")

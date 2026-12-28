@@ -333,6 +333,13 @@ tabs (the Patterns tab is the **ME Pattern Terminal** since issue #130, below):
   The Automation group folds with its Show/Hide button and starts folded above 10 jobs. **Show automation jobs** and
   **Show finished jobs** (done or cancelled; a failed job and one done short stay under Needs attention) hide those jobs.
   The two switches and the group's fold are yours, in every terminal.
+  **Which machine a job waits for** (issue #904): "Waiting for a free machine" names the machine, its icon first since the
+  row is one line cut with "…". Point at the status for each step that waits (four, then "+N more"): what it makes, the crafts
+  not started yet, the machine (the family a mod registered, e.g. Gregtorio's "Lathe" for every tier, else the machine that
+  is there), how many machines the network has for this pattern (one that stands at two providers counts once) and how many of
+  them are busy. All busy: build more of them next to a provider with the pattern. No machine, or one the job cannot use: the
+  reason is there instead (no machine next to the provider, pipes at a fluid box it uses, ...). A job that failed for want
+  of progress keeps these lines while it is listed, as they were when it failed. The Crafting CPU window shows the same.
 * **Cells:** the drives of the network, highest priority first, with their cells (number: fill in percent;
   yellow: partitioned). Click a drive for its window, a cell for its cell window; both have a **Back** button
   to the terminal and need only the terminal in reach.
@@ -1986,7 +1993,7 @@ ingredient fits into a slot, and fluid boxes for the recipe's fluids without pip
   (items in its input and output, fluid in its boxes) goes **into the network** first; if the network cannot take
   all of it, the machine is not switched and the job waits. Nothing is lost on a switch.
 * **One machine, many patterns:** a machine works for one job at a time. A job that needs a machine that is busy with
-  another job (or another pattern) **waits** ("Waiting for a free machine") and takes it at the next step after it is
+  another job (or another pattern) **waits** ("Waiting for a free machine: ...", with the machine) and takes it at the next step after it is
   free. Jobs take turns: one job per tick (setting "Crafting jobs stepped per tick"), each one every 20 ticks at most.
 * **How much at once** (issue #557): a machine gets 16 crafts at a hand-over, or more when it is fast (its crafting speed
   with modules, quality and Acceleration Cards against the recipe's time): enough for two of the job's steps, as far as

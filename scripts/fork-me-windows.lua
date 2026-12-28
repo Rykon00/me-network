@@ -1722,11 +1722,11 @@ function M.refresh_crafting_cpu(player, frame)
 	local j = d.job
 	if j then
 		jobs[1] = { id = j.id, item = j.item, amount = j.amount, status = j.closing and (j.closing == "done" and "delivering" or "cancelling") or j.status,
-			wait = j.wait, done = j.done, total = j.total, bytes = j.bytes,
+			wait = j.wait, done = j.done, total = j.total, bytes = j.bytes, waits = autocraft.wait_details(j.id),   -- (issue #904)
 			active = not j.closing and (j.status == "queued" or j.status == "running") }
 	end
 	local t = G.find(frame, "fork_me_ccpu_job")
-	local sig = j and (j.id .. ":" .. tostring(jobs[1].status) .. ":" .. tostring(j.wait) .. ":" .. j.done) or "none"
+	local sig = j and terminal.job_sig(jobs[1]) or "none"
 	if t.tags.sig ~= sig then
 		t.tags = { sig = sig }
 		terminal.job_rows(t, jobs)
@@ -3493,7 +3493,7 @@ remote.add_interface("gregtorio-me-gui", {
 				fold = fold and type(fold.caption) == "table" and fold.caption[1] or nil, open = rows.visible ~= false, rows = {} }
 			for _, row in ipairs(rows.children) do
 				local c = row.children
-				g.rows[#g.rows + 1] = { id = row.tags.job, status = c[4].caption, value = c[3].value, cancel = c[5].visible ~= false,
+				g.rows[#g.rows + 1] = { id = row.tags.job, status = c[4].caption, status_tip = c[4].tooltip, value = c[3].value, cancel = c[5].visible ~= false,
 					cancel_id = c[5].tags.id, marked = rawget(row, "devcheck_mark") == true }
 				if mark then rawset(row, "devcheck_mark", true) end
 			end
