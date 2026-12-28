@@ -110,6 +110,32 @@ local function recipe_lists(proto, q)
 	return list(proto.ingredients, function(e) return e.amount end), list(proto.products, expected, true)
 end
 
+--- Is the item or fluid of row `key` an ingredient (`which` "inputs") or a product ("outputs") of `recipe`? By name only: its
+--- quality, a fluid's temperature and the amount do not matter. The names are kept per load.
+local recipe_names = {}
+function M.recipe_has(recipe, which, key)
+	local names = recipe_names[recipe]
+	if not names then
+		local proto = prototypes.recipe[recipe]
+		if not proto then return false end
+		names = { inputs = {}, outputs = {} }
+		for _, e in pairs(proto.ingredients) do names.inputs[e.type .. "/" .. e.name] = true end
+		for _, e in pairs(proto.products) do names.outputs[e.type .. "/" .. e.name] = true end
+		recipe_names[recipe] = names
+	end
+	if is_fluid(key) then return names[which]["fluid/" .. fluid_name(key)] == true end
+	return names[which]["item/" .. N.parse_key(aliased(key))] == true
+end
+
+--- Can a processing pattern with these rows be made by its recipe? A machine is switched to the recipe a pattern names, so one
+--- whose rows were changed by hand to something else must not name it any more: the machine would make the old recipe and
+--- the job wait forever (found with issue #900). Other amounts and rows left out (a byproduct) still fit.
+local function rows_fit(recipe, inputs, outputs)
+	for _, r in ipairs(inputs) do if not M.recipe_has(recipe, "inputs", r.key) then return false end end
+	for _, r in ipairs(outputs) do if not M.recipe_has(recipe, "outputs", r.key) then return false end end
+	return true
+end
+
 --- A clean copy of a list of { key, amount }: valid keys, positive amounts (items whole), each key once, at most
 --- `max` rows. Returns nil when the list is empty or a row is invalid. Issue #159: a fluid key is a filter key of the
 --- inputs ("fluid/<name>": any temperature, "fluid/<name>@<degrees>": that one), and a storage key of the outputs
@@ -162,7 +188,9 @@ function M.normalize(def)
 		local outputs = clean_list(def.outputs, M.MAX_ROWS, true)
 		if not (inputs and outputs) then return nil, "invalid" end
 		local out = { kind = "processing", inputs = inputs, outputs = outputs }
-		if type(def.recipe) == "string" and prototypes.recipe[def.recipe] then out.recipe = def.recipe end   -- where it came from
+		if type(def.recipe) == "string" and prototypes.recipe[def.recipe] and rows_fit(def.recipe, inputs, outputs) then
+			out.recipe = def.recipe                                                                                    -- where it came from
+		end
 		if def.all_qualities == true then out.all_qualities = true                                                    -- (#896)
 		elseif out.recipe and def.quality ~= "normal" and valid_quality(def.quality) then out.quality = def.quality end   -- (#352)
 		return out

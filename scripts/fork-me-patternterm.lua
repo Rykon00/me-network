@@ -246,6 +246,9 @@ function M.set_editor_row(ed, which, index, key, amount)
 	if key ~= nil then
 		if not P.valid_key(key) then return false end
 		row.key = key
+		--- a row the recipe does not have: the rows are no longer that recipe's, and the button shows none (P.normalize); the
+		--- quality stays known, for the rows "All qualities" sets back to normal (M.set_editor_all)
+		if ed.mode == "processing" and ed.recipe and not P.recipe_has(ed.recipe, which, key) then ed.recipe = nil end
 	end
 	if amount ~= nil then row.amount = math.max(0, tonumber(amount) or 0) end
 	rows[index] = row.key and row or nil

@@ -367,6 +367,8 @@ end
 if data.raw["module-category"] and data.raw["module-category"]["quality"] and data.raw["assembling-machine"]["assembling-machine-3"]
 	and data.raw.fluid["water"] and data.raw.fluid["crude-oil"] and data.raw.item["wooden-chest"] and data.raw.item["copper-cable"] then
 	data:extend({
+		{ type = "recipe", name = "zz-devcheck-aq-gear", categories = { "crafting" }, energy_required = 0.1, enabled = false,
+			ingredients = { { type = "item", name = "iron-plate", amount = 2 } }, results = { { type = "item", name = "iron-gear-wheel", amount = 1 } } },
 		{ type = "recipe", name = "zz-devcheck-aq-well", categories = { "crafting-with-fluid" }, energy_required = 0.1, enabled = false,
 			ingredients = { { type = "fluid", name = "water", amount = 10 } },
 			results = { { type = "item", name = "wooden-chest", amount = 1 } },

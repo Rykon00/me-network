@@ -9,6 +9,8 @@
 ---     machine after that), so the loaded game ends them too;
 ---   * W, two slots: a recipe without an item ingredient (water -> wooden chest) is craftable in normal only, and one with an
 ---     item and a fluid product (1 copper plate -> 1 copper cable, crude oil) is a source of the oil in normal only;
+---   * E, a processing pattern of gears that still names the stick recipe (loaded from it, the rows changed by hand): the machine
+---     keeps the gear recipe set on it, and the job of gears ends;
 ---   * a quality the force has not unlocked is not craftable, one a script unlocks is after the round robin rescan, one a
 ---     technology unlocks at once, both without encoding again;
 ---   * the editor (the checkbox, the recipe's quality, encode, load, clear), settings paste, a blueprint, a level maintainer
@@ -26,6 +28,7 @@ local WHO, INDEX = "allquality896", 9896
 local Q = "uncommon"
 local STICK, BRICK = "iron-stick", "stone-brick"
 local R_STICK, R_WELL, R_MIXED = "zz-devcheck-qu-stick", "zz-devcheck-aq-well", "zz-devcheck-aq-mixed"
+local R_GEAR, GEAR, GEARS = "zz-devcheck-aq-gear", "iron-gear-wheel", 3
 local WELL, CABLE, OIL = "wooden-chest", "copper-cable", "fluid/crude-oil"
 local STOCK, STICKS, BRICKS = 50, 6, 2
 local BRICK_PATTERN = { kind = "processing", inputs = { { key = "stone", amount = 1 }, { key = "coal@" .. Q, amount = 1 } },
@@ -67,7 +70,7 @@ return function(H)
 		if ctrl then
 			local force = ctrl.force
 			force.unlock_quality(Q)
-			for _, r in ipairs({ R_STICK, R_WELL, R_MIXED }) do force.recipes[r].enabled = true end
+			for _, r in ipairs({ R_STICK, R_WELL, R_MIXED, R_GEAR }) do force.recipes[r].enabled = true end
 		end
 		local function provider(name, x, machine, defs)
 			local p = me_place(s, fails, what, "me-pattern-provider", BX + x, BY + 10.5)
@@ -82,6 +85,9 @@ return function(H)
 		provider("W", 29.5, "assembling-machine-3", { { kind = "crafting", recipe = R_WELL, all_qualities = true },
 			{ kind = "crafting", recipe = R_MIXED, all_qualities = true } })
 		provider("D", 34.5, nil, {})                                       -- (the settings paste's destination)
+		provider("E", 39.5, "assembling-machine-3", { { kind = "processing", recipe = R_STICK, inputs = { { key = "iron-plate", amount = 2 } },
+			outputs = { { key = GEAR, amount = 1 } } } })
+		if sc.E_machine then sc.E_machine.set_recipe(R_GEAR) end
 		H.me_connect(fails, what, members)
 		storage.allquality896_scene = sc
 		return fails
@@ -110,6 +116,19 @@ return function(H)
 		def = remote.call(PT, "pattern_of", force, pe)
 		expect(def and def.all_qualities and def.inputs[1].key == "iron-plate" and def.outputs[1].key == STICK and def.inputs[2]
 			and (not prototypes.quality.rare or def.inputs[2].key == "coal@rare"), "processing rows with the option: " .. line({ why, def }))
+		--- the recipe a processing pattern names: kept with other amounts and without a row, gone with a row that is not the recipe's
+		pe = remote.call(PT, "new_editor")
+		pe.mode = "processing"
+		ok, why, pe = remote.call(PT, "set_editor_recipe", force, pe, R_MIXED)
+		ok, pe = remote.call(PT, "set_editor_row", pe, "inputs", 1, nil, 4)
+		for i, row in pairs(pe.outputs) do if row.key == OIL then ok, pe = remote.call(PT, "set_editor_row", pe, "outputs", i, false) end end
+		def = remote.call(PT, "pattern_of", force, pe)
+		expect(def and def.recipe == R_MIXED and def.inputs[1].amount == 4 and #def.outputs == 1, "other amounts, no byproduct: " .. line(def))
+		ok, pe = remote.call(PT, "set_editor_row", pe, "inputs", 1, "copper-plate@" .. Q)
+		expect(pe.recipe == R_MIXED, "a row in another quality takes the editor's recipe away")
+		ok, pe = remote.call(PT, "set_editor_row", pe, "outputs", 1, GEAR)
+		def = remote.call(PT, "pattern_of", force, pe)
+		expect(pe.recipe == nil and def and def.recipe == nil, "a product the recipe does not have: " .. line({ pe.recipe, def }))
 		--- encode, load, clear through the block
 		local slots = remote.call(PT, "inventory", sc.pterm)
 		local where = remote.call(PT, "encode", sc.pterm, force, ed)
@@ -239,10 +258,10 @@ return function(H)
 			me_report("ALLQUALITY", "Encoded patterns for all qualities", problems, note or ("one slot crafts normal and uncommon with "
 				.. "their own ingredients, a row of a fixed quality, no better quality from fluids and none for them, the fixed "
 				.. "pattern first, a quality unlocked later (" .. tostring(st.note) .. "), editor, paste, blueprint, maintainer, "
-				.. "jobs over a save, one entry per item in the Crafting tab (tick " .. tick .. ")"))
+				.. "jobs over a save, one entry per item in the Crafting tab, a changed pattern without its old recipe (tick " .. tick .. ")"))
 		end
 		if not usable() then return finish("no quality mod or no test recipes: nothing to check") end
-		for _, n in ipairs({ "ctrl", "term", "pterm", "maint", "G", "F", "P", "W", "D", "G_machine", "F_machine", "P_machine" }) do
+		for _, n in ipairs({ "ctrl", "term", "pterm", "maint", "G", "F", "P", "W", "D", "E", "G_machine", "F_machine", "P_machine", "E_machine" }) do
 			if not (sc and sc[n] and sc[n].valid) then expect(false, "missing: " .. n) end
 		end
 		if #problems > 0 and not st.started then return finish() end
@@ -329,6 +348,11 @@ return function(H)
 		--- P: the test is the machine behind the chest, after the save
 		local inv = sc.P_machine.get_inventory(defines.inventory.chest)
 		if tick >= RETURN then
+			if not st.jobs.gear and not st.ended.gear then           -- (late: a CPU is free, and #752's busy machines are measured)
+				local job, why = remote.call(AC, "start", sc.ctrl, GEAR, GEARS)
+				expect(job ~= nil, "the job gear did not start: " .. tostring(why))
+				st.jobs.gear, st.ended.gear = job, job == nil or nil
+			end
 			for _, q in ipairs({ "normal", Q }) do
 				local n = inv.get_item_count{ name = "stone", quality = q }
 				if n > 0 and inv.get_item_count{ name = "coal", quality = Q } >= n then
@@ -343,8 +367,8 @@ return function(H)
 		end
 		expect(inv.get_item_count{ name = "coal", quality = "normal" } == 0, "normal coal for a row of uncommon coal")
 
-		for _, name in ipairs({ "stick", "stick_q", "brick", "brick_q" }) do
-			if not st.ended[name] then
+		for _, name in ipairs({ "stick", "stick_q", "brick", "brick_q", "gear" }) do
+			if st.jobs[name] and not st.ended[name] then
 				local j = remote.call(AC, "job", st.jobs[name]) or {}
 				if j.status == "done" or j.status == "failed" or j.status == "cancelled" or not j.status then
 					st.ended[name] = true
@@ -357,16 +381,18 @@ return function(H)
 				.. ", maintainer " .. line(st.maint) .. ": " .. count(STICK, Q))
 			return finish()
 		end
-		for _, name in ipairs({ "stick", "stick_q", "brick", "brick_q" }) do if not st.ended[name] then return end end
+		for _, name in ipairs({ "stick", "stick_q", "brick", "brick_q", "gear" }) do if not st.ended[name] then return end end
 
 		if not st.maint then
 			st.maint = true
 			local got = { count(STICK), count(STICK, Q), count(BRICK), count(BRICK, Q), count("iron-plate"), count("iron-plate", Q),
 				count("stone"), count("stone", Q), count("coal"), count("coal", Q) }
-			local want = { STICKS, STICKS, BRICKS, BRICKS, STOCK - STICKS, STOCK - STICKS, STOCK - BRICKS, STOCK - BRICKS, STOCK,
+			local want = { STICKS, STICKS, BRICKS, BRICKS, STOCK - STICKS - 2 * GEARS, STOCK - STICKS, STOCK - BRICKS, STOCK - BRICKS, STOCK,
 				STOCK - 2 * BRICKS }
 			expect(line(got) == line(want), "the network after the jobs (sticks, bricks, plates, stone, coal; normal, uncommon): "
 				.. line(got) .. ", expected " .. line(want))
+			local set = sc.E_machine.get_recipe()
+			expect(count(GEAR) == GEARS and set and set.name == R_GEAR, "gears " .. count(GEAR) .. ", their machine's recipe " .. tostring(set and set.name))
 			tab_checks(sc, expect)
 			--- settings paste: a blank of the network becomes the same pattern
 			local blanks = count("me-blank-pattern")
