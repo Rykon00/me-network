@@ -115,6 +115,33 @@ do
 	for _, p in pairs(g("d", 14.4)) do data:extend({ p }) end
 end
 
+--- me-network issue #918 (fluidfloor.lua): a machine with one fluid input and one fluid output, and small recipes with whole
+--- amounts of fluid: 200 water (or steam of any temperature) + an iron plate -> a token; an iron plate -> 100 water (or steam)
+do
+	local m = table.deepcopy(data.raw["assembling-machine"]["assembling-machine-2"])
+	m.name = "zz-devcheck-918-machine"
+	m.crafting_categories = { "zz-devcheck-918" }
+	m.minable = nil
+	m.next_upgrade = nil
+	m.fast_replaceable_group = nil
+	local icon = "__base__/graphics/icons/iron-gear-wheel.png"
+	local function r(name, ingredients, results)
+		return { type = "recipe", name = "zz-devcheck-918-" .. name, categories = { "zz-devcheck-918" }, energy_required = 0.5,
+			enabled = true, icon = icon, subgroup = "intermediate-product", ingredients = ingredients, results = results }
+	end
+	local plate = { type = "item", name = "iron-plate", amount = 1 }
+	local token = { { type = "item", name = "zz-devcheck-918-token", amount = 1 } }
+	data:extend({ { type = "recipe-category", name = "zz-devcheck-918" }, m,
+		{ type = "item", name = "zz-devcheck-918-token", icon = icon, stack_size = 50, subgroup = "intermediate-product" },
+		r("use-water", { plate, { type = "fluid", name = "water", amount = 200 } }, token),
+		r("use-steam", { plate, { type = "fluid", name = "steam", amount = 200 } }, token),
+		{ type = "recipe", name = "zz-devcheck-918-use-grid", categories = { "zz-devcheck-918" }, energy_required = 0.05,
+			enabled = true, icon = icon, subgroup = "intermediate-product", results = token,
+			ingredients = { plate, { type = "fluid", name = "water", amount = math.ceil(14.4 * 16777216) / 16777216 } } },
+		r("make-water", { plate }, { { type = "fluid", name = "water", amount = 100 } }),
+		r("make-steam", { plate }, { { type = "fluid", name = "steam", amount = 100 } }) })
+end
+
 --- issue #158 (providers.lua): a machine with a fixed recipe and a second recipe of its category
 do
 	local m = table.deepcopy(data.raw["assembling-machine"]["assembling-machine-2"])

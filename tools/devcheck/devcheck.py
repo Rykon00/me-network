@@ -1360,6 +1360,7 @@ RUNTIME_TESTS = (
     ("SHARE", "ME export buses sharing a scarce item (issue #836)"),
     ("BIGFLUID", "Fluid above the prototype's box (issue #821)"),
     ("FLUIDPAIR", "Two fluid products of different amounts (issue #861)"),
+    ("FLUIDFLOOR", "Crafting jobs never hand out less fluid than needed and lose none (issue #918)"),
     ("FLUIDOUT", "A job on a machine with a full fluid output (issue #827)"),
     ("OUTBOX", "No bus fills a machine's fluid output box (issue #880)"),
     ("OUTBOX2", "A refinery with pipes, an unfiltered import bus, a Crafting Card, water (Task-Ingame #882)"),
