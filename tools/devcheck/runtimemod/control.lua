@@ -1341,6 +1341,8 @@ share836 = require("sharebus")({ me_place = me_place, power = power, me_report =
 bigfluid821 = require("bigfluid")({ me_place = me_place, power = power, me_report = me_report })
 --- me-network issue #861: a crafting pattern of two fluid products of different amounts (fluidpair.lua)
 fluidpair861 = require("fluidpair")({ me_place = me_place, power = power, me_report = me_report })
+--- me-network issue #918: jobs hand out the full amount of a fluid and lose none of it (fluidfloor.lua)
+fluidfloor918 = require("fluidfloor")({ me_place = me_place, power = power, me_report = me_report })
 --- me-network issue #827: a job on a machine whose fluid output fills (fluidout.lua)
 fluidout827 = require("fluidout")({ me_place = me_place, power = power, me_report = me_report })
 --- me-network issue #880: no bus fills a machine's fluid output box (outbox.lua)
@@ -1563,6 +1565,7 @@ local function tests_running()
 	share836.running(check)
 	bigfluid821.running(check)
 	fluidpair861.running(check)
+	fluidfloor918.running(check)
 	fluidout827.running(check)
 	outbox880.running(check)
 	outbox882.running(check)
@@ -2627,6 +2630,7 @@ script.on_nth_tick(10, function()
 	share836.tick()
 	bigfluid821.tick()
 	fluidpair861.tick()
+	fluidfloor918.tick()
 	fluidout827.tick()
 	outbox880.tick()
 	outbox882.tick()
@@ -5696,6 +5700,7 @@ script.on_init(function()
 	for _, f in pairs(share836.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(bigfluid821.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(fluidpair861.setup(s)) do fails[#fails + 1] = f end
+	for _, f in pairs(fluidfloor918.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(fluidout827.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(outbox880.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(outbox882.setup(s)) do fails[#fails + 1] = f end

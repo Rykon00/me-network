@@ -78,8 +78,10 @@ local MAX_FLUID_AMOUNT = 2147483647 -- fluid units per order
 M.MAX_AMOUNT, M.MAX_FLUID_AMOUNT = MAX_AMOUNT, MAX_FLUID_AMOUNT
 M.MAX_TEXT = "2,147,483,647"        -- the limit as the messages name it
 --- (issue #352: every quality is planned and crafted; an item key carries its quality, "name@rare", normal the plain name)
-local FLUID_MARGIN = 0.01       -- extra fluid reserved per job and fluid (fixed point rounding)
-local FLUID_EPS = 1e-6
+--- (issue #918: the margin lies on the engine's grid (FIXED). It was 0.01, of which a fluid box takes 0.009999990463: every
+--- hand-over left 1e-8 in the job's pool, which dropped it)
+local FLUID_MARGIN = 1 / 128    -- extra fluid reserved per job and fluid (fixed point rounding)
+local FLUID_EPS = 1e-6          -- what a hand-over may lack (issue #918: the machine gets the full amount all the same)
 local FIXED = 16777216          -- fluid amounts are fixed point with 24 fractional bits
 local SLOTS = 9                 -- pattern slots of a provider without cards (AE2)
 local MAX_SLOTS = 36            -- with three Pattern Capacity Cards (issue #156: 9 more each)
@@ -188,6 +190,31 @@ M.key_of, M.is_fluid, M.fluid_name = key_of, is_fluid, fluid_name
 --- the smallest fixed point amount that is not below `amount` (what a machine consumes per craft)
 local function fixed_up(amount)
 	return math.ceil(amount * FIXED) / FIXED
+end
+
+--- Issue #918: what may be lacking of a need of fluid, `amount` per run (or of a yield): FLUID_EPS, never as much as a tiny
+--- `amount` itself. The planner, a job's step and the hand-overs all use it, so what the plan counts as enough is handed
+--- out: the engine is exact (199.99999994 of 200 is a fluid ingredient shortage for ever), and a hand-over that lacks no
+--- more than this sets the box to the full amount. `runs` (a job step's): the plan reserves `amount` for each of them, the
+--- machine takes it rounded up to the grid (a pattern of 14.4: 4e-8 more per run), so that rounding may be lacking as well.
+function M.fluid_slack(amount, runs)
+	return math.min(FLUID_EPS + (fixed_up(amount) - amount) * (runs or 0), amount / 2)
+end
+
+--- Issue #918: `count` of fluid `key` out of the network for a job, with the margin when there is that much. A rest that the
+--- storage would drop as nothing (below FLUID_EPS) comes along: it goes back with what the job has left over.
+function M.take_fluid(net, key, count)
+	local want = count + FLUID_MARGIN
+	local rest = (net.items[key] or 0) - want
+	if rest > 0 and rest <= 2 * FLUID_EPS then want = want + rest end
+	return fluids.remove_key(net, key, want)
+end
+
+--- Issue #918: the runs of `per` fluid that `have` is enough for, when `slack` (nil: nothing) may be lacking in all
+function M.fluid_runs(have, per, slack)
+	local n = math.floor(have / per)
+	if (n + 1) * per <= have + (slack or 0) then return n + 1 end
+	return n
 end
 
 --------------------------------------------------------------------------------
@@ -482,7 +509,7 @@ local function fluid_map(machine, ingredients, products, outputs_optional)
 			if connected(fb, index) then return nil, "fluid-pipes" end
 			--- issue #159: `flex` (with `lo`, `hi`): any temperature of the fluid in that range may go in
 			local flex, lo, hi = ing_flex(ing)
-			inputs[#inputs + 1] = { key = key_of(ing), name = ing.name, amount = fixed_up(ing.amount), index = index, capacity = capacity,
+			inputs[#inputs + 1] = { key = key_of(ing), name = ing.name, amount = fixed_up(ing.amount), raw = ing.amount, index = index, capacity = capacity,
 				flex = flex, lo = lo, hi = hi }
 		end
 	end
@@ -1811,7 +1838,8 @@ local function apply_pattern(ctx, pid, key, count, path, depth)
 	local def = ctx.patterns.defs[pid]
 	local yield, exact = def_yield(def, key)
 	if yield <= 0 then add_missing(ctx, key, count) return end
-	local runs = math.ceil(count / yield - 1e-9)
+	--- (issue #918: a fluid's tolerance is an amount, the one the hand-over covers, not a share of the yield)
+	local runs = is_fluid(key) and math.ceil((count - M.fluid_slack(yield)) / yield) or math.ceil(count / yield - 1e-9)
 	local inputs = def_inputs(def)
 	for i = 1, #inputs do
 		local ing = inputs[i]
@@ -1903,7 +1931,7 @@ function need(ctx, key, count, path, depth, top, flex)
 			count = count - t
 		end
 		ctx.logn = n
-		if count <= 1e-9 then return end
+		if count <= 1e-9 or count <= FLUID_EPS and is_fluid(key) then return end   -- (issue #918: as the hand-over takes it)
 		if flex and ctx.usable then
 			local list = N.fluid_keys(ctx.net, flex[1])
 			--- (a kept plan is made anew when the fluid gets a temperature it did not have: kept_valid)
@@ -1911,7 +1939,7 @@ function need(ctx, key, count, path, depth, top, flex)
 			for _, k in ipairs(list) do
 				if k ~= key and flex_fits(k, flex[1], flex[2], flex[3]) then
 					count = take_stock(ctx, k, count)
-					if count <= 1e-9 then return end
+					if count <= FLUID_EPS then return end
 				end
 			end
 		end
@@ -2452,7 +2480,9 @@ end
 
 local function pool_add(job, key, count)
 	local now = (job.pool[key] or 0) + count
-	if now > -FLUID_EPS and now < FLUID_EPS then now = 0 end     -- fixed point remainders of fluids
+	--- (noise of the sums only. Issue #918: a remainder of a fluid below FLUID_EPS stays and goes back into the network with
+	--- the rest: dropped, it was missing there, a little with every job)
+	if now > -FLUID_EPS and now < 1e-9 then now = 0 end
 	job.pool[key] = now
 end
 
@@ -2808,7 +2838,8 @@ local function start_lease(s, job, step_index, machine, batch, map)
 	for _, ing in pairs(ingredients) do               -- never hand out more than the pool holds
 		if ing.type == "item" and not N.item_exists(ing.name) then return false end   -- (issue #503: an item no longer there)
 		local per = ing.type == "fluid" and fixed_up(ing.amount) or ing.amount
-		if ing_pool(job, ing) + FLUID_EPS < per * batch then return false end
+		local slack = ing.type == "fluid" and M.fluid_slack(ing.amount, step.runs) or 0
+		if ing_pool(job, ing) + slack < per * batch then return false end
 	end
 	local given = {}
 	local function undo()
@@ -2846,7 +2877,13 @@ local function start_lease(s, job, step_index, machine, batch, map)
 			if left <= 0 then break end
 		end
 		local amount = give - math.max(0, left)
-		fb[i.index] = amount > 0 and { name = i.name, amount = amount, temperature = heat / amount } or nil
+		local temperature = amount > 0 and heat / amount or nil
+		--- issue #918: the pool lacks a remainder of the fixed point sums: the machine gets the full amount all the same (the
+		--- engine rounds down and starts no craft with less)
+		if amount > 0 and amount < need_amount and need_amount - amount <= M.fluid_slack(i.raw or i.amount, step.runs) then
+			amount = need_amount
+		end
+		fb[i.index] = amount > 0 and { name = i.name, amount = amount, temperature = temperature } or nil
 		local now = fb[i.index]
 		local got = (now and now.name == i.name) and now.amount or 0
 		local rest = got
@@ -2858,7 +2895,7 @@ local function start_lease(s, job, step_index, machine, batch, map)
 				rest = rest - n
 			end
 		end
-		if got + FLUID_EPS < need_amount then undo() return false end
+		if got < need_amount then undo() return false end              -- (issue #918: never less than the crafts need)
 	end
 	for _, ing in pairs(ingredients) do
 		if ing.type == "item" then
@@ -2880,6 +2917,9 @@ local function start_lease(s, job, step_index, machine, batch, map)
 		for _, g in pairs(given) do
 			local k = g.lkey or g.key                          -- (a fluid counts for its input's key: issue #159)
 			lease.given[k] = (lease.given[k] or 0) + g.got
+		end
+		for _, i in pairs(map.inputs) do                       -- (issue #918: the remainder the pool lacked was given too)
+			lease.given[i.key] = math.max(lease.given[i.key] or 0, i.amount * batch)
 		end
 		s.await = nil
 	end
@@ -3097,7 +3137,7 @@ end
 --- crafts per hand-over that fit into the machine's fluid boxes
 local function fluid_batch_limit(map, batch)
 	for _, i in pairs(map.inputs) do
-		batch = math.min(batch, math.floor(i.capacity / i.amount + 1e-9))
+		batch = math.min(batch, M.fluid_runs(i.capacity, i.amount))      -- (issue #918: all of it must fit)
 	end
 	for _, o in pairs(map.outputs) do
 		local runs = M.box_runs(map, o)
@@ -3352,7 +3392,8 @@ function M.top_up(job, net, lease, step, s)
 		local f = i.index <= #fb and fb[i.index] or nil
 		if f and f.amount > 0 and f.name ~= i.name then return false end
 		local _, have = pool_keys(job, i.key, i.name, i.flex, i.lo, i.hi)
-		add = math.min(add, math.floor((i.capacity - (f and f.amount or 0)) / i.amount + 1e-9), math.floor(have / i.amount + 1e-9))
+		add = math.min(add, M.fluid_runs(i.capacity - (f and f.amount or 0), i.amount),
+			M.fluid_runs(have, i.amount, M.fluid_slack(i.raw or i.amount, step.runs)))
 	end
 	if add > 0 then add = M.slot_runs(add, ingredients, rate, recipe, inp) end   -- (issue #815: what the input slots still take)
 	--- (the item products of what it holds then must fit the output slots: issue #815, M.out_runs. A processing lease
@@ -3379,14 +3420,13 @@ function M.top_up(job, net, lease, step, s)
 			update_done(job)
 		end
 	end
-	--- the hand-over; `given`: { key, got, name, quality } of an item, { key, got, index, lkey } of a fluid
+	--- the hand-over; `given`: { key, got, name, quality } of an item, { key, got, index, lkey, was } of a fluid (`was`: what
+	--- the box held)
 	local given = {}
 	local function undo()
 		for _, g in ipairs(given) do
 			if g.index then
-				local f = fb[g.index]
-				local rest = f and f.amount - g.got or 0
-				fb[g.index] = rest > FLUID_EPS and { name = f.name, amount = rest, temperature = f.temperature } or nil
+				fb[g.index] = g.was                          -- (issue #918: what it held before, to the last grid step)
 			elseif g.got > 0 then
 				inp.remove{ name = g.name, count = g.got, quality = g.quality }
 			end
@@ -3421,10 +3461,16 @@ function M.top_up(job, net, lease, step, s)
 				heat = heat + n * N.fluid_temperature(k)
 				rest = rest - n
 			end
-			if rest <= FLUID_EPS then break end
+			if rest <= 0 then break end
 		end
 		local amount = need_amount - math.max(0, rest)
-		if amount > 0 then fb[i.index] = { name = i.name, amount = cur + amount, temperature = heat / (cur + amount) } end
+		if amount > 0 then
+			local temperature = heat / (cur + amount)
+			if amount < need_amount and need_amount - amount <= M.fluid_slack(i.raw or i.amount, step.runs) then
+				amount = need_amount                                  -- (issue #918, as start_lease)
+			end
+			fb[i.index] = { name = i.name, amount = cur + amount, temperature = temperature }
+		end
 		local now = fb[i.index]
 		local got = math.max(0, ((now and now.name == i.name) and now.amount or 0) - cur)
 		local share = got
@@ -3432,11 +3478,14 @@ function M.top_up(job, net, lease, step, s)
 			local n = math.min(share, part[2])
 			if n > 0 then
 				pool_add(job, part[1], -n)
-				note({ key = part[1], got = n, index = i.index, lkey = i.key })
+				note({ key = part[1], got = n, index = i.index, lkey = i.key, was = f })
 				share = share - n
 			end
 		end
-		if got + FLUID_EPS < need_amount then undo() return false end
+		if processing and share > 0 and got >= need_amount then           -- (issue #918: the remainder the pool lacked)
+			lease.given[i.key] = (lease.given[i.key] or 0) + share
+		end
+		if got < need_amount then undo() return false end
 	end
 	for _, ing in pairs(ingredients) do
 		if ing.type == "item" then
@@ -3634,7 +3683,9 @@ local function job_step(s, job, work)
 					--- known; one stack per item ingredient, as it was here, left no run of a pattern with more than that)
 					for _, ing in pairs(ingredients) do
 						local per = ing.type == "fluid" and fixed_up(ing.amount) or ing.amount
-						batch = math.min(batch, math.floor(ing_pool(job, ing) / per + 1e-9))
+						local pool = ing_pool(job, ing)
+						batch = math.min(batch, ing.type == "fluid" and M.fluid_runs(pool, per, M.fluid_slack(ing.amount, step.runs))
+							or math.floor(pool / per + 1e-9))
 						if ing.type == "item" and not stack_size_of(ing.name) then batch = 0 end   -- (an item no longer there)
 					end
 					if batch <= 0 then waiting = waiting or "ingredients" break end
@@ -4218,7 +4269,7 @@ function M.start(entity, key, amount, owner, want, waker)
 	for k, count in pairs(plan.reserve) do
 		local removed
 		if is_fluid(k) then
-			removed = fluids.remove_key(net, k, count + FLUID_MARGIN)   -- a little extra covers fixed point rounding
+			removed = M.take_fluid(net, k, count)   -- a little extra covers fixed point rounding
 		else
 			local name, q = N.parse_key(k)
 			removed = N.extract(net, name, q, count)
@@ -4365,7 +4416,7 @@ function M.merge(s, net, job, amount, plan)
 	local pool, taken = job.pool, {}
 	for k, count in pairs(plan.reserve) do
 		local removed
-		if is_fluid(k) then removed = fluids.remove_key(net, k, count + FLUID_MARGIN)
+		if is_fluid(k) then removed = M.take_fluid(net, k, count)
 		else
 			local name, q = N.parse_key(k)
 			removed = N.extract(net, name, q, count)
