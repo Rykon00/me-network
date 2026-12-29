@@ -5529,3 +5529,38 @@ provider, a pattern or a machine next to one changes, not per tick.
 
 Regressions beyond the noise: 0. `bench --compare-plans origin/main` (the planner scene: every recipe of the game as a processing
 pattern): 378 plans and provider scans, 0 differ.
+
+## A look at a working machine is no operation (issue #915)
+
+**What changed.** A crafting job's step counted every machine it looked at as one of its operations (6 for a CPU without
+co-processors), also one that was still working. Now only collecting, topping up and handing over count. So such a job holds more
+machines and looks at more of them; a step looks at 64 at least (`M.MIN_LOOKS`) or as many as it has operations, in turn when the
+job has more.
+
+**One job step.** The scene of the runtime test JOBLOOKS (a CPU without co-processors, 80 machines with a recipe of 10 minutes at 40
+providers), each step timed with a `LuaProfiler` in a throw-away copy; one run, Factorio 2.1.28 headless on a Ryzen 7 9800X3D
+(Windows 11, other Factorio processes running):
+
+| | ms |
+|---|---|
+| a step that hands out 6 crafts, 0 to 12 machines at work | 0.43 to 0.48 |
+| a step that hands out 6 crafts, 42 to 48 machines at work | 0.53 |
+| a step with all 80 at work: 64 looks, and a search among 80 busy machines | 0.46 to 0.49 |
+
+About 2 to 3 µs per look, so the 64 looks are about 0.15 to 0.2 ms of a step (every 20 ticks). Main used 6 of the 80 machines and stood still there;
+now the job has given work to all 80 after 280 ticks.
+
+**The whole mod.** `bench --check origin/main --sizes 100,1000,5000`, three rounds in turns, the same machine (the jobs of this scene
+have a CPU with three co-processors):
+
+| | main | #915 |
+|---|---|---|
+| 100: script avg / p99 ms | 0.098 / 0.77 | 0.099 / 0.77 |
+| 1000: script avg / p99 ms | 0.163 / 0.85 | 0.163 / 0.85 |
+| 5000: script avg / p99 ms | 0.435 / 1.28 | 0.440 / 1.27 |
+| 5000: ticks over 5 ms | 1 ± 1 | 4 ± 1.5 |
+| 5000: Lua alloc KB per tick | 53.71 | 53.71 |
+| every size: items/s, fluid/s, provider crafts/s, latencies, starved arrivals | | identical |
+
+Regressions beyond the noise: 0. (Main is 8199bda, with #917 and #918. The ticks over 5 ms are a few of 3600 and came out as 4 and 6
+in an earlier run against ead671a.)

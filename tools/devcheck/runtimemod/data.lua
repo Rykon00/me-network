@@ -363,6 +363,26 @@ do
 	data:extend(list)
 end
 
+--- issue #915 (joblooks.lua): a machine of one tile without power, and a recipe of 10 minutes whose product fills the output slot:
+--- one craft per hand-over
+do
+	local category = "zz-devcheck-915"
+	local m = table.deepcopy(data.raw["assembling-machine"]["assembling-machine-1"])
+	m.name = category .. "-machine"
+	m.crafting_categories = { category }
+	m.crafting_speed = 1
+	m.energy_source = { type = "void" }
+	m.collision_box, m.selection_box = { { -0.3, -0.3 }, { 0.3, 0.3 } }, { { -0.5, -0.5 }, { 0.5, 0.5 } }
+	m.fluid_boxes = nil
+	m.minable = nil
+	m.next_upgrade = nil
+	m.fast_replaceable_group = nil
+	data:extend({ { type = "recipe-category", name = category }, m,
+		{ type = "item", name = category .. "-item", icon = "__base__/graphics/icons/iron-plate.png", stack_size = 1 },
+		{ type = "recipe", name = category .. "-recipe", categories = { category }, enabled = true, energy_required = 600,
+			ingredients = { { type = "item", name = "iron-plate", amount = 1 } }, results = { { type = "item", name = category .. "-item", amount = 1 } } } })
+end
+
 --- issue #850, a family by recipe categories (the form Gregtorio Continued registers, Rykon00/Gregtorio#853): two machines,
 --- each of a category of its own (a "steam" and an "lv" one), and a recipe of both categories; the family names both
 --- categories, a category that does not exist (dropped by data-final-fixes.lua) and the lv machine as its icon. The recipe
