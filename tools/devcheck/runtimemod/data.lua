@@ -383,6 +383,21 @@ do
 			ingredients = { { type = "item", name = "iron-plate", amount = 1 } }, results = { { type = "item", name = category .. "-item", amount = 1 } } } })
 end
 
+--- issue #916 (waitlack.lua): a machine with fluid boxes, without power, and a recipe that takes 50 water
+do
+	local category = "zz-devcheck-916"
+	local m = table.deepcopy(data.raw["assembling-machine"]["chemical-plant"])
+	m.name = category .. "-machine"
+	m.crafting_categories = { category }
+	m.energy_source = { type = "void" }
+	m.minable = nil
+	m.next_upgrade = nil
+	m.fast_replaceable_group = nil
+	data:extend({ { type = "recipe-category", name = category }, m,
+		{ type = "recipe", name = category .. "-recipe", categories = { category }, enabled = true, energy_required = 600,
+			ingredients = { { type = "fluid", name = "water", amount = 50 } }, results = { { type = "item", name = "iron-gear-wheel", amount = 1 } } } })
+end
+
 --- issue #850, a family by recipe categories (the form Gregtorio Continued registers, Rykon00/Gregtorio#853): two machines,
 --- each of a category of its own (a "steam" and an "lv" one), and a recipe of both categories; the family names both
 --- categories, a category that does not exist (dropped by data-final-fixes.lua) and the lv machine as its icon. The recipe

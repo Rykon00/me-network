@@ -5564,3 +5564,31 @@ have a CPU with three co-processors):
 
 Regressions beyond the noise: 0. (Main is 8199bda, with #917 and #918. The ticks over 5 ms are a few of 3600 and came out as 4 and 6
 in an earlier run against ead671a.)
+
+## Which ingredient a job waits for (issue #916)
+
+**What changed.** A step of a crafting job that hands out nothing and has steps waiting for ingredients now decides whether one of these
+ingredients is really lacking or the job is making it (`M.lack_wait`): one pass over the job's steps, one over the ingredients of the waiting ones. The
+details for the windows are collected only when a window shows the job.
+
+**One call**, on a made-up chain of steps with three ingredients and three products each, every step but the first waiting and nothing
+lacking (the longest way), mean of 1000 calls, Factorio 2.1.28 headless on a Ryzen 7 9800X3D (Windows 11):
+
+| steps | µs |
+|---|---|
+| 2 | 2 |
+| 10 | 17 |
+| 40 | 70 |
+
+At most once per job and step (every 20 ticks).
+
+**The whole mod.** `bench --check` against the branch of #915, size 5000, five rounds in turns, the same machine:
+
+| | #915 | #916 |
+|---|---|---|
+| script avg / p99 ms | 0.442 / 1.32 | 0.450 / 1.31 |
+| ticks over 5 ms | 2 ± 1 | 3 ± 1.5 |
+| Lua alloc KB per tick | 53.71 | 53.71 |
+| items/s, fluid/s, provider crafts/s, latencies, starved arrivals | | identical |
+
+Regressions beyond the noise: 0.
