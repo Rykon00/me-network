@@ -1,4 +1,9 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.7.16
+  Bugfixes:
+    - Processing patterns: a pattern with a fluid ingredient now works at a furnace that has an input fluid box (issue #917, reported by Sunken). It was refused with "No usable fluid box", so with Gregtorio Continued no centrifuge and no ore washer could take such a pattern, for example Processing: Nitrogen in an Industrial Centrifuge (IV) or the washing of crushed ore with water. The provider fills the fluid in, then the item, and collects fluid products from output boxes without a pipe. One fluid ingredient at most, no pipe on the input box, and one run may not need more fluid than the box holds.
+    - Processing patterns: a fast furnace gets its next items before it runs out, as other machines do (found while working on issue #917). It stood still between two steps of the job.
+---------------------------------------------------------------------------------------------------
 Version: 0.7.15
 Date: 2026-12-28
   Features:

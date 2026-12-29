@@ -288,6 +288,54 @@ do
 	data:extend(list)
 end
 
+--- me-network issue #917 (furnacefluid.lua): furnaces with one input fluid box, made of an assembling machine 2 as Gregtorio
+--- #560 makes its ore machines (type changed, one source slot): a centrifuge with two output boxes (1000 air -> 390 nitrogen
+--- + 100 oxygen in 8 ticks), a washer (ore + 100 water), one without fluid boxes and one that burns steam as its fuel. The
+--- items and fluids are the test's own, so it runs with Gregtorio too.
+do
+	local function furnace(name, category, boxes, energy)
+		local m = table.deepcopy(data.raw["assembling-machine"]["assembling-machine-2"])
+		m.type, m.name = "furnace", "zz-devcheck-917-" .. name
+		m.crafting_categories = { "zz-devcheck-917-" .. category }
+		m.crafting_speed = 1
+		m.energy_source = energy or { type = "void" }
+		m.source_inventory_size, m.result_inventory_size = 1, 1
+		m.fluid_boxes, m.fluid_boxes_off_when_no_fluid_recipe = boxes, nil
+		m.minable, m.next_upgrade, m.fast_replaceable_group = nil, nil, nil
+		return m
+	end
+	local N, S, E = defines.direction.north, defines.direction.south, defines.direction.east
+	local function box(kind, direction, position)
+		return { production_type = kind, volume = 1000, pipe_connections = { { flow_direction = kind, direction = direction, position = position } } }
+	end
+	local icon = "__base__/graphics/icons/iron-gear-wheel.png"
+	local list = {
+		furnace("centrifuge", "air", { box("input", N, { -1, -1 }), box("output", S, { -1, 1 }), box("output", S, { 1, 1 }) }),
+		furnace("washer", "wash", { box("input", N, { -1, -1 }) }),
+		furnace("dry", "wash"),
+		furnace("steam", "wash", nil, { type = "fluid", burns_fluid = false, scale_fluid_usage = true, maximum_temperature = 165,
+			fluid_box = { production_type = "input", filter = "steam", volume = 200,
+				pipe_connections = { { flow_direction = "input", direction = E, position = { 1, 0 } } } } }),
+	}
+	for _, c in ipairs({ "air", "wash" }) do list[#list + 1] = { type = "recipe-category", name = "zz-devcheck-917-" .. c } end
+	for _, i in ipairs({ "ore", "dust" }) do
+		list[#list + 1] = { type = "item", name = "zz-devcheck-917-" .. i, icon = icon, stack_size = 50, subgroup = "intermediate-product" }
+	end
+	for _, f in ipairs({ "air", "nitrogen", "oxygen", "water", "other" }) do
+		list[#list + 1] = { type = "fluid", name = "zz-devcheck-917-" .. f, icon = icon, default_temperature = 15, auto_barrel = false,
+			base_color = { 0.5, 0.5, 0.5 }, flow_color = { 0.7, 0.7, 0.7 } }
+	end
+	local function recipe(name, time, ingredients, results)
+		list[#list + 1] = { type = "recipe", name = "zz-devcheck-917-" .. name, categories = { "zz-devcheck-917-" .. name }, enabled = true,
+			energy_required = time, icon = icon, subgroup = "intermediate-product", ingredients = ingredients, results = results }
+	end
+	recipe("air", 0.125, { { type = "fluid", name = "zz-devcheck-917-air", amount = 1000 } },
+		{ { type = "fluid", name = "zz-devcheck-917-nitrogen", amount = 390 }, { type = "fluid", name = "zz-devcheck-917-oxygen", amount = 100 } })
+	recipe("wash", 0.1, { { type = "item", name = "zz-devcheck-917-ore", amount = 1 },
+		{ type = "fluid", name = "zz-devcheck-917-water", amount = 100 } }, { { type = "item", name = "zz-devcheck-917-dust", amount = 1 } })
+	data:extend(list)
+end
+
 --- issue #850, a family by recipe categories (the form Gregtorio Continued registers, Rykon00/Gregtorio#853): two machines,
 --- each of a category of its own (a "steam" and an "lv" one), and a recipe of both categories; the family names both
 --- categories, a category that does not exist (dropped by data-final-fixes.lua) and the lv machine as its icon. The recipe

@@ -406,23 +406,48 @@ local function stack_size_of(name)
 	return n or nil
 end
 
+--- per machine prototype name (per load): its crafting categories and fixed recipe (entity.prototype makes a new object
+--- and crafting_categories a new table at every access)
+--- (issue #917: `fuel_box`: it runs on a fluid, whose box is the first one of the entity's)
+local machine_cache = {}
+local function machine_facts(entity)
+	local name = entity.name
+	local m = machine_cache[name]
+	if not m then
+		local proto = entity.prototype
+		local fixed = proto.fixed_recipe                     -- (issue #487: a LuaRecipePrototype since Factorio 2.1)
+		m = { categories = proto.crafting_categories or {}, fixed = fixed and fixed.name or nil, boxes = proto.fluidbox_prototypes,
+			fuel_box = proto.fluid_energy_source_prototype ~= nil }
+		machine_cache[name] = m
+	end
+	return m
+end
+
 --- The fluid boxes a machine uses for `ingredients` and `products`: which box takes which fluid ingredient and
 --- which boxes hold the fluid products. Returns the map, or nil and the reason why the machine cannot be used:
---- "fluid-box" (no usable box, box too small, furnace, two-way box), "fluid-temperature" (a box wants a
+--- "fluid-box" (no usable box, box too small, two-way box), "fluid-temperature" (a box wants a
 --- temperature no fluid can have: issue #159, the network keeps every temperature), "fluid-pipes" (a used box is connected to a pipe: the network
 --- could not keep the fluid apart). The box filters are those of the recipe the machine has set: call it after
 --- set_recipe. `outputs_optional`: a processing pattern does not need output boxes (its outputs may come back
 --- elsewhere).
+--- Issue #917: a furnace too (processing patterns only: a crafting pattern never gets here with one). The engine gives a
+--- furnace one input box at most, so a second fluid ingredient finds none ("fluid-box"). Measured in Factorio 2.1.28: its
+--- boxes have the prototype's volume before, during and after a craft and never a filter of the recipe, unlike an assembling
+--- machine's (issue #821): the capacity read here holds for the whole lease, and a run with more fluid than the box never
+--- starts. The box a furnace burns its fuel from (a steam furnace) is an input box as well and is left alone.
 local function fluid_map(machine, ingredients, products, outputs_optional)
 	local fluid_in, fluid_out = has_fluid(ingredients), has_fluid({}, products)
 	if not fluid_in and not fluid_out then return EMPTY_MAP end
-	if machine.type ~= "assembling-machine" then
+	local furnace = machine.type == "furnace"
+	if not furnace and machine.type ~= "assembling-machine" then
 		if fluid_in or not outputs_optional then return nil, "fluid-box" end
 		return EMPTY_MAP                               -- a processing output that comes back elsewhere
 	end
 	local fb = M.T.boxes_of(machine)
 	local in_boxes, out_boxes = {}, {}
-	for i = 1, #fb do
+	local first = 1
+	if furnace and (type(machine) == "table" and machine.facts or machine_facts(machine)).fuel_box then first = 2 end
+	for i = first, #fb do
 		local p = fb.get_prototype(i)
 		if p and p.production_type == nil and p[1] then p = p[1] end   -- merged prototypes: the first one
 		local kind = p and p.production_type
@@ -673,21 +698,6 @@ local function def_facts(def)
 		facts_cache[def] = f
 	end
 	return f
-end
-
---- per machine prototype name (per load): its crafting categories and fixed recipe (entity.prototype makes a new object
---- and crafting_categories a new table at every access)
-local machine_cache = {}
-local function machine_facts(entity)
-	local name = entity.name
-	local m = machine_cache[name]
-	if not m then
-		local proto = entity.prototype
-		local fixed = proto.fixed_recipe                     -- (issue #487: a LuaRecipePrototype since Factorio 2.1)
-		m = { categories = proto.crafting_categories or {}, fixed = fixed and fixed.name or nil, boxes = proto.fluidbox_prototypes }
-		machine_cache[name] = m
-	end
-	return m
 end
 
 --- Issue #50, lever 6: a scan's view of a machine next to a provider. The scan asks the same machine about each pattern slot
@@ -2709,7 +2719,9 @@ local function machine_idle(machine, ingredients, map)
 		local fb = M.T.boxes(machine)
 		for _, i in pairs(map.inputs) do
 			local f = i.index <= #fb and fb[i.index] or nil
-			if f and f.amount >= i.amount then return false end
+			--- (issue #917: a furnace's box has no filter, so another fluid may lie in it, from a pipe that is gone: nothing it
+			--- can start with. The hand-over takes it out first, start_lease.)
+			if f and f.amount >= i.amount and (f.name == i.name or machine.type ~= "furnace") then return false end
 		end
 	end
 	return true
@@ -2810,16 +2822,7 @@ local function start_lease(s, job, step_index, machine, batch, map)
 			pool_add(job, g.key, g.got)
 		end
 	end
-	for _, ing in pairs(ingredients) do
-		if ing.type == "item" then
-			local count = ing.amount * batch
-			local key, q = key_of(ing), ing.quality or "normal"
-			local inserted = inp.insert{ name = ing.name, count = count, quality = q }
-			pool_add(job, key, -inserted)
-			given[#given + 1] = { key = key, name = ing.name, quality = q, got = inserted }
-			if inserted < count then undo() return false, math.floor(inserted / ing.amount) end   -- (the runs that fit: issue #815)
-		end
-	end
+	--- the fluids first (issue #917): a furnace takes the item of a recipe with a fluid only once the fluid is in its box
 	local fb = M.T.boxes(machine)
 	for _, i in pairs(map.inputs) do
 		local leftover = fb[i.index]                        -- less than one craft: back into the pool first
@@ -2856,6 +2859,16 @@ local function start_lease(s, job, step_index, machine, batch, map)
 			end
 		end
 		if got + FLUID_EPS < need_amount then undo() return false end
+	end
+	for _, ing in pairs(ingredients) do
+		if ing.type == "item" then
+			local count = ing.amount * batch
+			local key, q = key_of(ing), ing.quality or "normal"
+			local inserted = inp.insert{ name = ing.name, count = count, quality = q }
+			pool_add(job, key, -inserted)
+			given[#given + 1] = { key = key, name = ing.name, quality = q, got = inserted }
+			if inserted < count then undo() return false, math.floor(inserted / ing.amount) end   -- (the runs that fit: issue #815)
+		end
 	end
 	step.issued = step.issued + batch
 	local lease = { machine = machine, unit = machine.unit_number, step = step_index, pid = step.pid, kind = step.kind,
@@ -3120,6 +3133,10 @@ function M.crafts_per_tick(machine, step)
 	if not recipe then
 		local ok, r = pcall(machine.get_recipe)
 		recipe = ok and r and r.name or nil
+		--- issue #917: an idle furnace has no recipe; it will take the one its pattern names. Without it a hand-over knew no
+		--- speed, so a fast one (Gregtorio's Industrial Centrifuge: a box of one craft, done in 8 ticks) stood still until the
+		--- job's next regular step.
+		if not recipe and machine.type == "furnace" then recipe = step.def and step.def.recipe or nil end
 	end
 	local t = recipe and M.recipe_time[recipe]
 	if recipe and not t then
@@ -3388,16 +3405,7 @@ function M.top_up(job, net, lease, step, s)
 			lease.given[k] = (lease.given[k] or 0) + g.got
 		end
 	end
-	for _, ing in pairs(ingredients) do
-		if ing.type == "item" then
-			local key, q = key_of(ing), ing.quality or "normal"
-			local n = ing.amount * add
-			local got = inp.insert{ name = ing.name, count = n, quality = q }
-			pool_add(job, key, -got)
-			note({ key = key, got = got, name = ing.name, quality = q })
-			if got < n then undo() return false end
-		end
-	end
+	--- (the fluids first, as in start_lease: issue #917)
 	for _, i in pairs(fluid_in and map.inputs or EMPTY_MAP.inputs) do
 		local f = i.index <= #fb and fb[i.index] or nil
 		local cur = f and f.amount or 0
@@ -3429,6 +3437,16 @@ function M.top_up(job, net, lease, step, s)
 			end
 		end
 		if got + FLUID_EPS < need_amount then undo() return false end
+	end
+	for _, ing in pairs(ingredients) do
+		if ing.type == "item" then
+			local key, q = key_of(ing), ing.quality or "normal"
+			local n = ing.amount * add
+			local got = inp.insert{ name = ing.name, count = n, quality = q }
+			pool_add(job, key, -got)
+			note({ key = key, got = got, name = ing.name, quality = q })
+			if got < n then undo() return false end
+		end
 	end
 	lease.runs = lease.runs + add
 	step.issued = step.issued + add

@@ -2042,6 +2042,13 @@ A processing pattern has free inputs and outputs. The provider **pushes the inpu
 * a **furnace** (stone, iron or steel furnace, any `furnace` machine): it picks its recipe from the input. Encode the
   furnace recipe as a processing pattern ("Fill from a recipe" in processing mode). A crafting pattern next to a
   furnace is no pattern (status `furnace`).
+  **With a fluid** (issue #917): the pattern may have one fluid ingredient, with or without an item, when the furnace has
+  an input fluid box without a pipe; Gregtorio's centrifuges and ore washers of every tier are such furnaces. The provider
+  puts the fluid in first, then the item (a furnace takes the item only once its fluid is there), and takes fluid products
+  out of the output boxes that have no pipe; behind a pipe they come back your way. Refused (`fluid-box`): two fluid
+  ingredients, a furnace without an input box, and more fluid in one run than the box holds (a furnace's box does not grow
+  with its recipe, so do not multiply such a pattern beyond it); with a pipe on the input box: `fluid-pipes`. Another fluid
+  that still lies in the box goes into the network first.
 * an **assembling machine**, when the pattern **names the recipe it was encoded from** (the ME Pattern Terminal's
   "Fill from a recipe" and the patterns encoded from a machine's recipe do; issue #158 of ME Network): the provider
   treats the machine as for a crafting pattern. It needs the recipe's category, no fixed recipe of another one, the
@@ -2157,8 +2164,9 @@ first one. Equal patterns in two providers are one pattern: its machines are poo
   Molecular Assembler has no fluid boxes, so fluid recipes need a GT machine (chemical reactor,
   extractor, ...). Not usable, and counted per reason in the crafting tab's info line: patterns
   that need more of one ingredient than fits into a machine slot (`stack`), no usable box for the recipe
-  (`fluid-box`: no matching box, a furnace or a chest with fluids; not the size of a box, issue #821: the game makes a
-  machine's boxes as large as its recipe needs once the recipe is set, at least four crafts' worth in and three out), a pipe on a used
+  (`fluid-box`: no matching box, or a chest with fluids; not the size of an assembling machine's box, issue #821: the game
+  makes its boxes as large as its recipe needs once the recipe is set, at least four crafts' worth in and three out; a
+  furnace's box keeps its size, see "Processing patterns" above), a pipe on a used
   box (`fluid-pipes`; also at a machine that switches its boxes off without a recipe, as Gregtorio's machines do: the
   pipe is found from the machine's connections before it is switched, issue #164 of ME Network; the provider hands
   every fluid ingredient over itself, so a pattern machine needs no pipes), and recipes that need a fluid temperature
@@ -3033,6 +3041,9 @@ box holds "exactly" an amount:
 * Crafts are counted with `products_finished`: if the machine made fewer crafts than were handed
   over (rounding ate the last one), the difference is issued again instead of counted as done,
   so the plan's totals stay right.
+* The fluids go in before the items (issue #917). A furnace (measured in Factorio 2.1.28) takes no item of a recipe with a
+  fluid while its box is empty, not even while it works; its boxes keep the prototype's volume and get no filter from the
+  recipe; an idle one has no recipe, so the speed for the early step and the batch comes from the recipe the pattern names.
 * Before a hand-over the used boxes are checked for pipe connections again (a pipe placed after
   the scan); such a machine is skipped.
 
@@ -3248,6 +3259,12 @@ raw material that must report the exact shortfall and not start, a queued job th
 a CPU that is removed and replaced during a job, a pattern machine that is removed while a job
 waits for it and then a cancel (checked with a conservation of raw materials), and a GT
 machine as pattern machine.
+
+The furnace fluid test (issue #917, `runtimemod/furnacefluid.lua`): a furnace that makes two fluids of one (a stand-in of
+Gregtorio's Industrial Centrifuge) and one that takes an item and a fluid (an ore washer), both through jobs with exact
+amounts, another fluid in the box, a cancelled job, and every refusal (a pipe, two fluids, a box too small, no box, the box
+of a furnace's fuel); with Gregtorio also Basic Air Centrifuging in an Industrial Centrifuge (IV) and a washing recipe in an
+Ore Washer (IV).
 
 The furnace test (issues #27 and #80, two iron furnaces with providers) encodes through the terminal's functions: a
 recipe that is not researched is refused; a crafting pattern encoded from a blank of the network (its tags, the
