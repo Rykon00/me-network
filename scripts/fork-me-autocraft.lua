@@ -3337,8 +3337,8 @@ end
 --- to the step as at the end of the lease, and the lease remembers all it gave). Those two keep to the provider's lock
 --- (issue #429: a provider with a lock mode hands over once per unlock) and need the provider the lease came from
 --- (`lease.prov`, set at the hand-over). Not for ingredients with data (their hand-over has more to it), and never into a
---- chest (the blocking modes of issue #335 are its rule). Costs no operation of its own: it is the visit of the lease that
---- the job's step makes anyway. Returns true when it topped up.
+--- chest (the blocking modes of issue #335 are its rule). Returns true when it topped up (one operation of the job's step,
+--- issue #915: a look at a machine that needs nothing costs none).
 function M.top_up(job, net, lease, step, s)
 	if step.issued >= step.runs then return false end
 	if lease.release then return false end              -- (issue #769: its machine goes to a step that waits for one)
@@ -3541,7 +3541,13 @@ function M.machines_work(s, job, net)
 	return works
 end
 
---- `work.ops`: machine interactions left for this job in this step (counted down)
+--- Issue #915: the leases a visit of a job looks at, at least (a CPU with more operations: as many as those). A machine that is
+--- still working takes no operation: with 6 of them the job of a CPU without co-processors handed out nothing, however many
+--- machines were free. The bound keeps the cost of one tick (a look is a few reads of the machine); a job with more leases
+--- looks at them in turn, from `job.look` on (nil: from the first one).
+M.MIN_LOOKS = 64
+
+--- `work.ops`: machine interactions left for this job in this step (counted down): what it collects, tops up and hands out
 local function job_step(s, job, work)
 	if job.status == "queued" and not job.closing then return end
 	local net = job_network(job)
@@ -3599,10 +3605,19 @@ local function job_step(s, job, work)
 	end
 	job.starve = nil
 
-	--- 1) collect finished machines
-	for _, real in pairs(shallow(job.leases)) do
-		if work.ops > 0 then
+	--- 1) collect finished machines (issue #915: in turn, when the last visit did not get to all of them; `at` is the place in
+	--- the copy, `gone` the leases before it that ended, so `at - gone` is its place in job.leases)
+	do
+		local leases = shallow(job.leases)
+		local n = #leases
+		local at, gone = job.look or 1, 0
+		if at > n then at = 1 end
+		local looks = math.min(n, math.max(M.MIN_LOOKS, work.ops))
+		local all = looks == n
+		while looks > 0 and work.ops > 0 do
+			local real, held = leases[at], #job.leases
 			local m = real.machine
+			local acted = true
 			if not m.valid then
 				release_lease(s, job, real)
 				if not job.closing then
@@ -3624,10 +3639,17 @@ local function job_step(s, job, work)
 					progress = true
 				elseif M.unblock(job, net, real) then                 -- (issue #827: it stands at a full output)
 					progress = true
+				else
+					acted = false                                     -- (it works: a look, no operation)
 				end
-				work.ops = work.ops - 1
 			end
+			if acted then work.ops = work.ops - 1 end
+			if #job.leases < held then gone = gone + 1 end
+			looks = looks - 1
+			at = at + 1
+			if at > n then at, gone = 1, 0 end
 		end
+		if all and looks == 0 then job.look = nil else job.look = at - gone end
 	end
 
 	if not job.closing then M.hand_out(job, net) end        -- (issue #602: the product goes on as it comes)
@@ -3774,9 +3796,12 @@ local function job_step(s, job, work)
 	if job.mwait and (wait_n > 0 or work.ops > 0) then
 		for k = #job.mwait, wait_n + 1, -1 do job.mwait[k] = nil end
 	end
-	if not waiting then
-		for _, step in ipairs(job.steps) do
-			if step.issued < step.runs then waiting = "machine" break end
+	--- issue #915: its operations are used up and a step may have more to hand out: no machine was looked for, so it is the CPU
+	--- that limits the job. (With operations left every such step was asked and has its reason in `waiting`.)
+	local limited = false
+	if work.ops <= 0 then
+		for i, step in ipairs(job.steps) do
+			if step.issued < step.runs and closed[i] ~= stamp then limited = true break end
 		end
 	end
 
@@ -3807,7 +3832,7 @@ local function job_step(s, job, work)
 	end
 	if progress then
 		job.idle = 0
-		set_wait(job, nil)
+		set_wait(job, limited and "cpu-limit" or nil)
 	else
 		set_wait(job, waiting or (#job.leases > 0 and "crafting" or nil))
 		if #job.leases == 0 and waiting == "ingredients" then

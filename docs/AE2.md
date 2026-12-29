@@ -340,6 +340,8 @@ tabs (the Patterns tab is the **ME Pattern Terminal** since issue #130, below):
   them are busy. All busy: build more of them next to a provider with the pattern. No machine, or one the job cannot use: the
   reason is there instead (no machine next to the provider, pipes at a fluid box it uses, ...). A job that failed for want
   of progress keeps these lines while it is listed, as they were when it failed. The Crafting CPU window shows the same.
+  "Machines are crafting" means that every craft is handed out, "Crafting CPU at its limit (add co-processors)" that the CPU
+  used up its operations of this step while there was more to hand out (issue #915).
 * **Cells:** the drives of the network, highest priority first, with their cells (number: fill in percent;
   yellow: partitioned). Click a drive for its window, a cell for its cell window; both have a **Back** button
   to the terminal and need only the terminal in reach.
@@ -2307,6 +2309,12 @@ group).
   more than the map setting **Crafting job operations per step** (1024; AE2-Unofficial has no such cap): a CPU above about
   170 co-processors is only faster with a higher setting, which makes a step of a job with that many free machines cost
   more time in one tick. A step only spends what it hands over: a job with few machines costs the same on any CPU.
+  Issue #915: only a hand-over, a top-up and a collection count, not a look at a machine that is still working (until 0.7.15
+  a job whose CPU has no co-processors gave work to 6 slow machines and no more). So with slow
+  recipes the co-processors set how fast the machines get their work, not how many of them a job can use. A step looks at 64 working machines, or as many as the CPU
+  has operations if that is more; a job with more machines looks at them in turn. When its operations are used up while
+  there is more to hand out, the job says **Crafting CPU at its limit (add co-processors)**; it says that it waits for a
+  machine only when it looked for one.
 * **Crafting storage above 256k** (issue #415, AE2-Unofficial's): 1024k, 4096k, 16384k and Singularity crafting storage,
   each after the storage cells of its tier. The Singularity block's 2^53 bytes are practically no limit.
 * **Not a CPU:** a group with a gap or a corner missing, or one without crafting storage, is no CPU: its blocks stay

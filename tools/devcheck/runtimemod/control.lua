@@ -1377,6 +1377,10 @@ mainttab902 = require("mainttab")({ me_place = me_place, power = power, me_repor
 workprogress906 = require("workprogress")({ me_place = me_place, power = power, me_report = me_report,
 	me_drive = function(...) return me_drive(...) end, me_connect = function(...) return me_connect(...) end,
 	place_cpu = function(...) return place_cpu(...) end, give_patterns = function(...) return give_patterns(...) end })
+--- me-network issue #915: looking at working machines uses up nothing of a job's step (joblooks.lua)
+joblooks915 = require("joblooks")({ me_place = me_place, power = power, me_report = me_report,
+	me_drive = function(...) return me_drive(...) end, me_connect = function(...) return me_connect(...) end,
+	place_cpu = function(...) return place_cpu(...) end, give_patterns = function(...) return give_patterns(...) end })
 --- me-network issue #904: which step of a job waits for a free machine, and which machine (waitmachine.lua)
 waitmachine904 = require("waitmachine")({ me_place = me_place, power = power, me_report = me_report,
 	me_drive = function(...) return me_drive(...) end, me_connect = function(...) return me_connect(...) end,
@@ -1577,6 +1581,7 @@ local function tests_running()
 	workprogress906.running(check)
 	waitmachine904.running(check)
 	furnacefluid917.running(check)
+	joblooks915.running(check)
 	allquality896.running(check)
 	cellrobots890.running(check)
 	asmnet560.running(check)
@@ -2642,6 +2647,7 @@ script.on_nth_tick(10, function()
 	workprogress906.tick()
 	waitmachine904.tick()
 	furnacefluid917.tick()
+	joblooks915.tick()
 	allquality896.tick()
 	cellrobots890.tick()
 	asmnet560.tick()
@@ -5712,6 +5718,7 @@ script.on_init(function()
 	for _, f in pairs(workprogress906.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(waitmachine904.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(furnacefluid917.setup(s)) do fails[#fails + 1] = f end
+	for _, f in pairs(joblooks915.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(allquality896.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(cellrobots890.setup()) do fails[#fails + 1] = f end
 	for _, f in pairs(asmnet560.setup(s)) do fails[#fails + 1] = f end

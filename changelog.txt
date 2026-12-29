@@ -1,5 +1,7 @@
 ---------------------------------------------------------------------------------------------------
 Version: 0.7.16
+  Changes:
+    - Crafting jobs: a job says "Crafting CPU at its limit (add co-processors)" when its Crafting CPU used up its operations while there was more to hand out (issue #915).
   Bugfixes:
     - Processing patterns: a pattern with a fluid ingredient now works at a furnace that has an input fluid box (issue #917, reported by Sunken). It was refused with "No usable fluid box", so with Gregtorio Continued no centrifuge and no ore washer could take such a pattern, for example Processing: Nitrogen in an Industrial Centrifuge (IV) or the washing of crushed ore with water. The provider fills the fluid in, then the item, and collects fluid products from output boxes without a pipe. One fluid ingredient at most, no pipe on the input box, and one run may not need more fluid than the box holds.
     - Processing patterns: a fast furnace gets its next items before it runs out, as other machines do (found while working on issue #917). It stood still between two steps of the job.
@@ -7,6 +9,7 @@ Version: 0.7.16
     - Autocrafting: a job with a processing pattern of a fractional amount, such as 14.4, no longer waits for ingredients at its last crafts when the network holds exactly the amount of the plan (found while working on issue #918).
     - ME Export Bus and ME P2P Tunnel: a machine's fluid box that lacks only a tiny remainder of its capacity is filled up (found while working on issue #918).
     - Autocrafting: hot fluid that is left in a machine keeps its temperature when a crafting job gives the machine another recipe. It went into the ME network as fluid of the default temperature: 300 °C steam became 15 °C steam.
+    - Crafting jobs: a job no longer stops handing out work while 6 of its machines are crafting (issue #915, reported by Sunken). Looking at a machine that was still working used up an operation of the Crafting CPU, and a CPU without co-processors has 6 per step. So such a job never used more than 6 machines with slow recipes, however many were free, and showed "Waiting for a free machine" without naming one. Now only handing out, topping up and collecting count, so every free machine gets work, and the text appears only when a machine was looked for.
 ---------------------------------------------------------------------------------------------------
 Version: 0.7.15
 Date: 2026-12-28

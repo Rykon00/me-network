@@ -1372,6 +1372,7 @@ RUNTIME_TESTS = (
     ("WORKPROGRESS", "Crafting jobs: machines that are working are progress (issue #906)"),
     ("WAITMACHINE", "Crafting jobs: which step waits for a free machine, and which machine (issue #904)"),
     ("FURNACEFLUID", "Crafting jobs: processing patterns with a fluid at a furnace (issue #917)"),
+    ("JOBLOOKS", "Crafting jobs: machines at work use up nothing of a step (issue #915)"),
     ("CELLROBOTS", "Storage cells by construction robots (issue #890)"),
     ("ASMNET", "ME Molecular Assembler carries the network (issue #560)"),
     ("CELLLIGHT", "Cell light with all types used (issue #468)"),
