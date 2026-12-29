@@ -174,6 +174,7 @@ return function(H)
 				and has(r.status, "[item=" .. ITEM .. "] "), "A's row: " .. line(r.status))
 			expect(part(r.tip, "fork-me-craft.wait-lack-made") and part(r.tip, "fork-me-craft.wait-step-made") and part(r.tip, "fork-me-craft.wait-step-stock"),
 				"A's tooltip: " .. line(r.tip))
+			expect(has(r.tip, "[font=default-bold]") and has(r.tip, "[/font]"), "A's tooltip: the step's line is not bold: " .. line(r.tip))   -- (issue #928)
 			r = row("B")
 			expect(r.group == "automation" and part(r.status, "fork-me-craft.row-wait-machine") and has(r.status, "entity-name." .. MACHINE)
 				and not has(r.tip, "fork-me-craft.wait-step-made"), "B's row does not name the machine: " .. line(r))

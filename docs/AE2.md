@@ -342,7 +342,7 @@ tabs (the Patterns tab is the **ME Pattern Terminal** since issue #130, below):
   of progress keeps these lines while it is listed, as they were when it failed. The Crafting CPU window shows the same.
   **Which ingredient a job waits for** (issue #916): most of these waits are normal, a step waits for what an earlier step of the same
   job is making. Such a job stays under Player requests or Automation; when the earlier step waits for a machine, the status
-  names that machine, else it names the ingredient ("Tungsten plate: being made"). "Tungsten plate: missing" means that no step makes
+  names that machine, else it names the ingredient ("Making: Tungsten plate"). "Missing: Tungsten plate" means that no step makes
   it any more and the network does not have it, for example because a product came by chance or in another quality: that job is
   under **Needs attention**, and it goes on by itself once the item is in the network and its machines are done. Point at the status for each step that waits (four, then
   "+N more"): what it makes, the crafts not started yet, and for each ingredient that is short what the next craft needs, what the job

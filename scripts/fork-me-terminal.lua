@@ -1347,11 +1347,17 @@ local function wait_text(waits)
 	return { "fork-me-craft.wait-machine-for", (autocraft.key_label(waits[1].key)) }
 end
 
+--- Issue #928: the first line of a waiting step's block in the status tooltip, what it makes and the crafts not handed out yet, in
+--- bold: the lines below it wrap to the left edge, so an indent alone does not show where the next step starts
+local function step_line(w)
+	local product, icon = autocraft.key_label(w.key)
+	return { "", "[font=default-bold]", { "fork-me-craft.wait-step", { "", icon, product }, w.left }, "[/font]" }
+end
+
 --- Issue #904: the block of one step that waits for a machine in the status tooltip: what it makes and the crafts not handed out
 --- yet, its machines and how many are busy, or why there is none
 local function machine_block(w)
-	local product, icon = autocraft.key_label(w.key)
-	local b = { "", "\n", { "fork-me-craft.wait-step", { "", icon, product }, w.left } }
+	local b = { "", "\n", step_line(w) }
 	local function add(line) b[#b + 1] = { "", "\n    ", line } end
 	local names = autocraft.wait_names(w)
 	local named = names and { "", w.machines[1] and "[entity=" .. w.machines[1].entity .. "] " or "", names }
@@ -1377,8 +1383,7 @@ end
 --- Issue #916: the block of one step that waits for ingredients: those that are short, with what one craft takes, what the job has
 --- and where the rest comes from
 local function lack_block(w)
-	local product, icon = autocraft.key_label(w.key)
-	local b = { "", "\n", { "fork-me-craft.wait-step", { "", icon, product }, w.left } }
+	local b = { "", "\n", step_line(w) }
 	for _, l in ipairs(w) do
 		local name, sign = autocraft.lack_label(l.key)
 		--- (rounded down: 199.99 of 200 must not read as 200)
@@ -1423,7 +1428,7 @@ M.status_text = status_text
 local function row_text(j)
 	local waits = j.waits
 	if not waits or not (j.status == "failed" or j.status == "running") then return status_text(j) end
-	if waits.lacks then                                      -- (issue #916)
+	if waits.lacks then                                      -- (issue #916; issue #927: icon, state, name: the name takes the cut)
 		local lack = waits[1][1]
 		return { "", wait_icons(waits), { "fork-me-craft.row-" .. (j.status == "failed" and "failed-" or "lack-") .. lack.from,
 			(autocraft.lack_label(lack.key)) } }
