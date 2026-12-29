@@ -153,7 +153,9 @@ local FLUID_EPS = 1e-6
 --- what the machine made, and the machine stops at "Output full". So a crafting machine (M.CRAFTER) gets the fluid box by box:
 --- only boxes that are not outputs, that are empty or hold the fluid and whose filter (if any) is the fluid, each up to its
 --- capacity. A box that holds the fluid already gets the mix of both temperatures, weighted by amount (as insert_fluid mixes).
---- The amount is read back after each set_fluid (the engine may set less). Anything else (a tank, a pipe, a boiler: its boxes
+--- The amount is read back after each set_fluid (the engine may set less: it rounds down to its grid of 2^-24). Issue #918: so a
+--- box may lack a grid step of a full one; that last bit goes in as well, however small, or a box as large as one craft would
+--- never have enough for it. Anything else (a tank, a pipe, a boiler: its boxes
 --- are part of a fluid segment) keeps insert_fluid. `crafter`: whether the entity is a crafting machine, when the caller knows
 --- (nil: by its type).
 function M.insert_fluid(entity, name, amount, temperature, crafter)
@@ -169,8 +171,9 @@ function M.insert_fluid(entity, name, amount, temperature, crafter)
 			local flt = B.get_fluid_filter(i)
 			if not flt or flt.name == name then
 				local have = f and f.amount or 0
-				local n = math.min(amount - put, M.capacity(entity, i) - have)
-				if n > FLUID_EPS and M.box_kind(entity, i) ~= "output" then
+				local room = M.capacity(entity, i) - have
+				local n = math.min(amount - put, room)
+				if (n > FLUID_EPS or n == room and n > 0 and have > 0) and M.box_kind(entity, i) ~= "output" then
 					local t = temperature
 					if have > 0 and f.temperature and t then t = (f.temperature * have + t * n) / (have + n)
 					elseif have > 0 then t = f.temperature end
