@@ -2588,6 +2588,17 @@ local function ing_pool(job, ing)
 	return total
 end
 
+--- the runs of `step` that the pool is enough for by its ingredient `ing`, then what one run takes of it and what the pool holds
+--- (one rule for the hand-out in job_step and for what a waiting job says it lacks, issue #916)
+function M.ing_runs(job, step, ing)
+	local have = ing_pool(job, ing)
+	if ing.type == "fluid" then
+		local per = fixed_up(ing.amount)
+		return M.fluid_runs(have, per, M.fluid_slack(ing.amount, step.runs)), per, have
+	end
+	return math.floor(have / ing.amount + 1e-9), ing.amount, have
+end
+
 --- Issue #602: the job's requested item goes on as it reaches the pool, up to the job's amount, as AE2-U's crafting CPU passes
 --- on its final output (CraftingCPUCluster.injectItems; finalOutput.splitOutputToIngredient keeps what later steps still use as
 --- an ingredient): to the block that asked for it first (a Crafting Card's block: N.deliverers of its waker, AE2-U's
@@ -3687,6 +3698,7 @@ local function job_step(s, job, work)
 	local steps_n = #job.steps
 	local starve_held
 	local wait_n = 0                                    -- (issue #904: the steps noted in job.mwait in this visit)
+	local lack_n, other = 0, nil                        -- (issue #916: those noted in job.iwait, and the first reason that is no ingredient)
 	while any and work.ops > 0 do
 		any = false
 		for k = 0, steps_n - 1 do
@@ -3704,13 +3716,14 @@ local function job_step(s, job, work)
 					--- only what the pool holds (issue #815: what the target's slots take follows below, when the target is
 					--- known; one stack per item ingredient, as it was here, left no run of a pattern with more than that)
 					for _, ing in pairs(ingredients) do
-						local per = ing.type == "fluid" and fixed_up(ing.amount) or ing.amount
-						local pool = ing_pool(job, ing)
-						batch = math.min(batch, ing.type == "fluid" and M.fluid_runs(pool, per, M.fluid_slack(ing.amount, step.runs))
-							or math.floor(pool / per + 1e-9))
+						batch = math.min(batch, (M.ing_runs(job, step, ing)))
 						if ing.type == "item" and not stack_size_of(ing.name) then batch = 0 end   -- (an item no longer there)
 					end
-					if batch <= 0 then waiting = waiting or "ingredients" break end
+					if batch <= 0 then
+						lack_n = M.note_wait(job, lack_n, i, "iwait")
+						waiting = waiting or "ingredients"
+						break
+					end
 					local machine, mode, map, chest
 					if step.kind == "crafting" then
 						machine, map, chest = find_crafter(s, net, job, step, targets)   -- (issue #429: its target entry, or "locked")
@@ -3729,6 +3742,7 @@ local function job_step(s, job, work)
 						end
 						if not chest then wait_n = M.note_wait(job, wait_n, i) end                       -- (issue #904)
 						waiting = waiting or chest or "machine"
+						other = other or chest or "machine"
 						break
 					end
 					if mode == "chest" then
@@ -3749,6 +3763,7 @@ local function job_step(s, job, work)
 						if batch <= 0 then
 							wait_n = M.note_wait(job, wait_n, i)
 							waiting = waiting or "machine"
+							other = other or "machine"
 							break
 						end
 					end
@@ -3781,6 +3796,7 @@ local function job_step(s, job, work)
 					if not ok then
 						wait_n = M.note_wait(job, wait_n, i)
 						waiting = waiting or "machine"
+						other = other or "machine"
 						break
 					end
 					work.ops = work.ops - 1
@@ -3795,6 +3811,9 @@ local function job_step(s, job, work)
 	--- that no step was looked at)
 	if job.mwait and (wait_n > 0 or work.ops > 0) then
 		for k = #job.mwait, wait_n + 1, -1 do job.mwait[k] = nil end
+	end
+	if job.iwait and (lack_n > 0 or work.ops > 0) then         -- (issue #916)
+		for k = #job.iwait, lack_n + 1, -1 do job.iwait[k] = nil end
 	end
 	--- issue #915: its operations are used up and a step may have more to hand out: no machine was looked for, so it is the CPU
 	--- that limits the job. (With operations left every such step was asked and has its reason in `waiting`.)
@@ -3834,7 +3853,15 @@ local function job_step(s, job, work)
 		job.idle = 0
 		set_wait(job, limited and "cpu-limit" or nil)
 	else
-		set_wait(job, waiting or (#job.leases > 0 and "crafting" or nil))
+		--- issue #916: what is shown. Only an ingredient that nobody makes is a lack ("ingredients", under Needs attention); a step
+		--- that waits for what the job itself is making says what holds the job up: the machine or chest of another step, else
+		--- "making". (`waiting` stays what decides below.)
+		local shown = waiting
+		if lack_n > 0 then
+			shown = M.lack_wait(job, net)
+			if shown == "making" and other then shown = other end
+		end
+		set_wait(job, shown or (#job.leases > 0 and "crafting" or nil))
 		if #job.leases == 0 and waiting == "ingredients" then
 			for _, step in pairs(job.steps) do
 				if step.issued < step.runs then
@@ -3887,7 +3914,7 @@ local function job_step(s, job, work)
 		job.idle = job.idle + 1
 		if job.idle % M.WORK_CHECK == 0 and M.machines_work(s, job, net) then job.idle = 0 end       -- (issue #906)
 		if job.idle > STALL_STEPS then
-			job.stalled = job.wait == "machine" and M.collect_waits(s, job) or nil      -- (issue #904: what the failed job shows)
+			job.stalled = M.collect_waits(s, job)                -- (issues #904, #916: what the failed job shows)
 			begin_closing(s, job, "failed", { "fork-me-craft.reason-stalled",
 				job.stalled and M.wait_reason(job.stalled) or job.wait and { "fork-me-craft.wait-" .. job.wait } or "" })
 		end
@@ -4541,11 +4568,13 @@ M.WAIT_STEPS = 4                          -- steps with details, then "+N more"
 M.WAIT_NAMES = 3                          -- kinds of machines named per step
 
 --- step `i` waits for a machine, the (n + 1)th noted in this visit of the job; returns n + 1. The list is written in place.
-function M.note_wait(job, n, i)
-	local l = job.mwait
+--- `field`: the list, "mwait" when left out; "iwait" (issue #916): the steps that wait for an ingredient.
+function M.note_wait(job, n, i, field)
+	field = field or "mwait"
+	local l = job[field]
 	if not l then
 		l = {}
-		job.mwait = l
+		job[field] = l
 	end
 	l[n + 1] = i
 	return n + 1
@@ -4586,7 +4615,10 @@ end
 --- makes, left = crafts not handed out yet, machines = { { entity = icon, name = LocalisedString } }, more = kinds left out,
 --- total, busy, rejected = machines, why = the reason of a rejected one or for having none, chests } }, or nil when none
 --- does. The machines are the pattern's targets in the network (each once, also with several providers).
+--- For a job that waits for ingredients: M.collect_lacks.
 function M.collect_waits(s, job)
+	if job.wait == "ingredients" or job.wait == "making" then return M.collect_lacks(job) end
+	if job.wait ~= "machine" then return nil end
 	local net = job.mwait and #job.mwait > 0 and job_network(job)
 	if not net then return nil end
 	local targets_of = (ensure_patterns(s)[net.id] or NO_PATTERNS).targets
@@ -4643,13 +4675,142 @@ function M.collect_waits(s, job)
 	return out
 end
 
---- for a window: the waiting steps of a job that waits for a machine now, or those a failed one waited for; nil else
+--------------------------------------------------------------------------------
+--- Issue #916: which ingredients a job waits for, and whether it is making them itself. As for the machines above, a visit notes
+--- only the steps (`job.iwait`); here is what is read of them: M.lack_wait once per visit without progress (is there a real
+--- lack? the jobs tab sorts by it, also the jobs it does not show), M.collect_lacks when a window shows the job or it fails.
+--------------------------------------------------------------------------------
+
+M.WAIT_LACKS = 4                          -- ingredients named per step, then "+N more"
+
+--- The outputs of the steps that are not done, by resource key: `at[key]` = the stamp of the call that wrote it, `by[key]` = the
+--- step, 0 when several make it. (Scratch tables outside `storage`: written and read within one call.)
+M.MAKES = { stamp = 0, at = {}, by = {} }
+function M.mark_makers(job)
+	local t = M.MAKES
+	t.stamp = t.stamp + 1
+	for i, step in ipairs(job.steps) do
+		if step.done < step.runs then
+			for _, r in ipairs(step.def.outputs or {}) do
+				t.by[r.key] = t.at[r.key] == t.stamp and t.by[r.key] ~= i and 0 or i
+				t.at[r.key] = t.stamp
+			end
+		end
+	end
+end
+
+--- is ingredient `ing` of step `i` still being made by the job? (after M.mark_makers) A step that waits for its own product (a
+--- recipe that takes some of what it makes) makes it only while crafts of it are handed out.
+function M.being_made(job, i, ing)
+	local t, key = M.MAKES, key_of(ing)
+	local function by(k) return k ~= i or job.steps[i].issued > job.steps[i].done end
+	if t.at[key] == t.stamp and by(t.by[key]) then return true end
+	local flex, lo, hi = ing_flex(ing)
+	if flex then                                             -- (issue #159: a fluid of another temperature that it takes)
+		for k, step in ipairs(job.steps) do
+			if step.done < step.runs and by(k) then
+				for _, r in ipairs(step.def.outputs or {}) do if flex_fits(r.key, ing.name, lo, hi) then return true end end
+			end
+		end
+	end
+	return false
+end
+
+--- what one craft of `step` takes of `ing` and what the job's pool holds of it, nil when that is enough
+function M.lack_of(job, step, ing)
+	local runs, per, have = M.ing_runs(job, step, ing)
+	if runs >= 1 then return nil end
+	return per, have
+end
+
+--- what the network `net` holds of `ing` (a fluid: every temperature it takes)
+function M.stock_of(net, ing)
+	local key = key_of(ing)
+	local n = N.count_key(net, key)
+	local flex, lo, hi = ing_flex(ing)
+	if flex then
+		for _, k in ipairs(N.fluid_keys(net, ing.name)) do
+			if k ~= key and flex_fits(k, ing.name, lo, hi) then n = n + N.count_key(net, k) end
+		end
+	end
+	return n
+end
+
+--- what a job waits for whose steps in `job.iwait` lack an ingredient: "ingredients" when one of them is not being made and the
+--- network does not hold it either, else "making" (the job makes it, or takes it from the network once its machines are done)
+function M.lack_wait(job, net)
+	M.mark_makers(job)
+	for _, i in ipairs(job.iwait) do
+		local short = false
+		for _, ing in pairs(step_ingredients(job.steps[i])) do
+			local per, have = M.lack_of(job, job.steps[i], ing)
+			if per then
+				short = true
+				if not M.being_made(job, i, ing) and M.stock_of(net, ing) < per - have then return "ingredients" end
+			end
+		end
+		if not short then return "ingredients" end           -- (an item that is no longer in the game)
+	end
+	return "making"
+end
+
+--- The steps of `job` that lack an ingredient: { lacks = true, more = steps left out, [n] = { step = index, key = what it makes,
+--- left = crafts not handed out yet, more = ingredients left out, [m] = { key, need = for one craft, have = in the job, stock =
+--- in the network, from = "made" (the job is making it), "stock" (the network has it) or "missing" } } }, nil when none does.
+--- The steps with a missing ingredient come first, then in plan order; so do the ingredients of a step.
+function M.collect_lacks(job)
+	local net = job.iwait and #job.iwait > 0 and job_network(job)
+	if not net then return nil end
+	M.mark_makers(job)
+	local rank = { missing = 1, made = 2, stock = 3 }
+	local list = {}
+	for _, i in ipairs(job.iwait) do
+		local step = job.steps[i]
+		if step and step.issued < step.runs then
+			local w = { step = i, key = M.step_key(job, step), left = step.runs - step.issued, more = 0 }
+			for _, ing in pairs(step_ingredients(step)) do
+				local per, have = M.lack_of(job, step, ing)
+				if per then
+					local stock = M.stock_of(net, ing)
+					w[#w + 1] = { key = key_of(ing), need = per, have = have, stock = stock,
+						from = M.being_made(job, i, ing) and "made" or stock >= per - have and "stock" or "missing" }
+				end
+			end
+			if #w > 0 then
+				table.sort(w, function(a, b)
+					if a.from ~= b.from then return rank[a.from] < rank[b.from] end
+					return a.key < b.key
+				end)
+				for k = #w, M.WAIT_LACKS + 1, -1 do w[k], w.more = nil, w.more + 1 end
+				list[#list + 1] = w
+			end
+		end
+	end
+	if #list == 0 then return nil end
+	table.sort(list, function(a, b)
+		local x, y = a[1].from == "missing", b[1].from == "missing"
+		if x ~= y then return x end
+		return a.step < b.step
+	end)
+	local out = { lacks = true, more = math.max(0, #list - M.WAIT_STEPS) }
+	for n = 1, math.min(#list, M.WAIT_STEPS) do out[n] = list[n] end
+	return out
+end
+
+--- the name of a resource with its quality (or temperature) and its icon as rich text
+function M.lack_label(key)
+	local name, icon = M.key_label(key)
+	local d = M.describe(key)
+	return d and d.localised_name or name, icon
+end
+
+--- for a window: the waiting steps of a job that waits for a machine or an ingredient now, or those a failed one waited for; nil else
 function M.wait_details(id)
 	local s = storage.fork_ae2
 	local job = s and s.jobs[id]
 	if not job then return nil end
 	if job.stalled then return job.stalled end
-	if job.status ~= "running" or job.closing or job.wait ~= "machine" then return nil end
+	if job.status ~= "running" or job.closing then return nil end
 	return M.collect_waits(s, job)
 end
 
@@ -4671,9 +4832,12 @@ function M.key_label(key)
 	return proto.localised_name, "[item=" .. name .. (q ~= "normal" and (",quality=" .. q) or "") .. "] "
 end
 
---- why a job that waited for a machine failed: the first waiting step's machine and product
+--- why a job that waited for a machine (or an ingredient, issue #916) failed: the first waiting step's machine and product
 function M.wait_reason(waits)
 	local w = waits[1]
+	if waits.lacks then
+		return { "fork-me-craft.stalled-" .. w[1].from, (M.lack_label(w[1].key)), (M.lack_label(w.key)) }
+	end
 	local names, product = M.wait_names(w), (M.key_label(w.key))
 	if names then return { "fork-me-craft.stalled-machine", names, product } end
 	return { "fork-me-craft.stalled-machine-unknown", product }
@@ -5922,16 +6086,18 @@ remote.add_interface("gregtorio-me-autocraft", {
 	--- (tests, issue #870) the even size of a hand-over that a cap cut
 	even_batch = function(wanted, batch) return M.even_batch(wanted, batch) end,
 	cancel = function(id) return M.cancel(id) end,
-	--- issue #904: the steps of a job that wait for a machine (M.wait_details)
+	--- issues #904, #916: the steps of a job that wait for a machine or an ingredient (M.wait_details)
 	wait_details = function(id) return M.wait_details(id) end,
 	--- (tests, issue #904) set the steps without progress of a job (it fails after 900), and `forget` what an older save's job
 	--- does not have: the steps noted as waiting and a failed job's details; `refuse` (a reason): the job has refused every machine
-	--- of its steps for it (in a game a race: the provider's next scan no longer counts such a machine)
-	test_job = function(id, idle, forget, refuse)
+	--- of its steps for it (in a game a race: the provider's next scan no longer counts such a machine); `take` (issue #916, a
+	--- resource key): what the job holds of it is gone
+	test_job = function(id, idle, forget, refuse, take)
 		local job = state().jobs[id]
 		if not job then return false end
 		if idle then job.idle = idle end
-		if forget then job.mwait, job.stalled = nil, nil end
+		if forget then job.mwait, job.iwait, job.stalled = nil, nil, nil end
+		if take then job.pool[take] = nil end
 		local net = refuse and job_network(job)
 		for _, step in ipairs(net and job.steps or {}) do
 			for _, t in ipairs(ensure_patterns(state())[net.id].targets[step.pid] or {}) do reject(job, t.unit, step.pid, refuse) end

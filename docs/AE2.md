@@ -327,8 +327,8 @@ tabs (the Patterns tab is the **ME Pattern Terminal** since issue #130, below):
 * **Jobs:** the crafting jobs of the network with amount, progress bar, status and **Cancel**. Issue #878: oldest first; a
   new job is added at the bottom and a job keeps its place until it is gone, and the rows are updated where they are (the
   list does not scroll back, the Cancel button under the mouse stays its job's). Three groups with a heading and their
-  number: **Needs attention** (failed, done with less than asked for, waiting for ingredients, without power or network,
-  and a player's job waiting for a free CPU), **Player requests** (started in a terminal) and **Automation** (Level
+  number: **Needs attention** (failed, done with less than asked for, waiting for an ingredient that nobody makes, without power or
+  network, and a player's job waiting for a free CPU), **Player requests** (started in a terminal) and **Automation** (Level
   Maintainers, Crafting Cards, Circuit Interfaces; an automation job waiting for a CPU stays here, as that is its rule).
   The Automation group folds with its Show/Hide button and starts folded above 10 jobs. **Show automation jobs** and
   **Show finished jobs** (done or cancelled; a failed job and one done short stay under Needs attention) hide those jobs.
@@ -340,6 +340,15 @@ tabs (the Patterns tab is the **ME Pattern Terminal** since issue #130, below):
   them are busy. All busy: build more of them next to a provider with the pattern. No machine, or one the job cannot use: the
   reason is there instead (no machine next to the provider, pipes at a fluid box it uses, ...). A job that failed for want
   of progress keeps these lines while it is listed, as they were when it failed. The Crafting CPU window shows the same.
+  **Which ingredient a job waits for** (issue #916): most of these waits are normal, a step waits for what an earlier step of the same
+  job is making. Such a job stays under Player requests or Automation; when the earlier step waits for a machine, the status
+  names that machine, else it names the ingredient ("Tungsten plate: being made"). "Tungsten plate: missing" means that no step makes
+  it any more and the network does not have it, for example because a product came by chance or in another quality: that job is
+  under **Needs attention**, and it goes on by itself once the item is in the network and its machines are done. Point at the status for each step that waits (four, then
+  "+N more"): what it makes, the crafts not started yet, and for each ingredient that is short what the next craft needs, what the job
+  has, and where the rest comes from: made by this job, from storage (taken when the job's machines are done), or not being made,
+  with the amount in storage. A failed job keeps these lines and its reason names the ingredient. The Crafting CPU window and
+  the Level Maintainers tab show the same.
   "Machines are crafting" means that every craft is handed out, "Crafting CPU at its limit (add co-processors)" that the CPU
   used up its operations of this step while there was more to hand out (issue #915).
 * **Cells:** the drives of the network, highest priority first, with their cells (number: fill in percent;

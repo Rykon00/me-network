@@ -1320,6 +1320,7 @@ end
 --- #887), so the machine is told at its start (issue #907: its name comes next, row_text)
 local function wait_icons(waits)
 	local out, seen, n = "", {}, 0
+	if waits.lacks then return select(2, autocraft.lack_label(waits[1][1].key)) end      -- (issue #916: the ingredient's)
 	for _, w in ipairs(waits) do
 		for _, m in ipairs(w.machines) do
 			if not seen[m.entity] and n < 3 then
@@ -1333,8 +1334,12 @@ local function wait_icons(waits)
 end
 
 --- Issue #904: the status of a job that waits for a free machine names the machines of the first waiting step that has some
---- (`j.waits`: autocraft.wait_details), else what the step makes
+--- (`j.waits`: autocraft.wait_details), else what the step makes. Issue #916: of one that waits for ingredients the first one.
 local function wait_text(waits)
+	if waits.lacks then
+		local lack = waits[1][1]
+		return { "", wait_icons(waits), { "fork-me-craft.wait-lack-" .. lack.from, (autocraft.lack_label(lack.key)) } }
+	end
 	for _, w in ipairs(waits) do
 		local names = autocraft.wait_names(w)
 		if names then return { "", wait_icons(waits), { "fork-me-craft.wait-machine-named", names } } end
@@ -1342,42 +1347,63 @@ local function wait_text(waits)
 	return { "fork-me-craft.wait-machine-for", (autocraft.key_label(waits[1].key)) }
 end
 
---- Issue #904: the lines of the status tooltip, one block per waiting step: what it makes and the crafts not handed out yet,
---- its machines and how many are busy, or why there is none
+--- Issue #904: the block of one step that waits for a machine in the status tooltip: what it makes and the crafts not handed out
+--- yet, its machines and how many are busy, or why there is none
+local function machine_block(w)
+	local product, icon = autocraft.key_label(w.key)
+	local b = { "", "\n", { "fork-me-craft.wait-step", { "", icon, product }, w.left } }
+	local function add(line) b[#b + 1] = { "", "\n    ", line } end
+	local names = autocraft.wait_names(w)
+	local named = names and { "", w.machines[1] and "[entity=" .. w.machines[1].entity .. "] " or "", names }
+	if w.total + w.chests == 0 then
+		if named then add(named) end
+		add({ "fork-me-craft.wait-step-none", w.why == "no-provider" and { "fork-me-craft.wait-no-provider" }
+			or { "fork-me-pattern.status-" .. (w.why or "no-machine") } })
+	else
+		if w.total == 0 then add({ "fork-me-craft.wait-step-chests", named, w.chests })
+		elseif w.busy == w.total then add({ "fork-me-craft.wait-step-all-busy", named, w.total })
+		else add({ "fork-me-craft.wait-step-busy", named, w.total, w.busy }) end
+		if w.total > 0 and w.chests > 0 then add({ "fork-me-craft.wait-step-chests-too", w.chests }) end
+		if w.rejected > 0 then
+			add({ "fork-me-craft.wait-step-rejected", w.rejected, w.why == "refused" and { "fork-me-craft.wait-refused" }
+				or w.why and { "fork-me-pattern.status-" .. w.why } or { "fork-me-craft.wait-refused" } })
+		end
+		local idle = w.total - w.busy - w.rejected
+		if idle > 0 then add({ "fork-me-craft.wait-step-idle", idle }) end
+	end
+	return b
+end
+
+--- Issue #916: the block of one step that waits for ingredients: those that are short, with what one craft takes, what the job has
+--- and where the rest comes from
+local function lack_block(w)
+	local product, icon = autocraft.key_label(w.key)
+	local b = { "", "\n", { "fork-me-craft.wait-step", { "", icon, product }, w.left } }
+	for _, l in ipairs(w) do
+		local name, sign = autocraft.lack_label(l.key)
+		--- (rounded down: 199.99 of 200 must not read as 200)
+		local function amount(n) return N.is_fluid_key(l.key) and string.format("%.1f", math.floor(n * 10) / 10) or tostring(math.floor(n)) end
+		b[#b + 1] = { "", "\n    ", { "fork-me-craft.wait-step-" .. l.from, { "", sign, name }, amount(l.need), amount(l.have), amount(l.stock) } }
+	end
+	if w.more > 0 then b[#b + 1] = { "", "\n    ", { "fork-me-craft.wait-more", w.more } } end
+	return b
+end
+
+--- Issues #904, #916: the lines of the status tooltip, one block per waiting step
 function M.wait_lines(j)
 	local out = { "" }
-	if j.status ~= "running" then out[#out + 1] = { "", "\n", { "fork-me-craft.wait-when-failed" } } end
-	for _, w in ipairs(j.waits) do
-		local product, icon = autocraft.key_label(w.key)
-		local b = { "", "\n", { "fork-me-craft.wait-step", { "", icon, product }, w.left } }
-		local function add(line) b[#b + 1] = { "", "\n    ", line } end
-		local names = autocraft.wait_names(w)
-		local named = names and { "", w.machines[1] and "[entity=" .. w.machines[1].entity .. "] " or "", names }
-		if w.total + w.chests == 0 then
-			if named then add(named) end
-			add({ "fork-me-craft.wait-step-none", w.why == "no-provider" and { "fork-me-craft.wait-no-provider" }
-				or { "fork-me-pattern.status-" .. (w.why or "no-machine") } })
-		else
-			if w.total == 0 then add({ "fork-me-craft.wait-step-chests", named, w.chests })
-			elseif w.busy == w.total then add({ "fork-me-craft.wait-step-all-busy", named, w.total })
-			else add({ "fork-me-craft.wait-step-busy", named, w.total, w.busy }) end
-			if w.total > 0 and w.chests > 0 then add({ "fork-me-craft.wait-step-chests-too", w.chests }) end
-			if w.rejected > 0 then
-				add({ "fork-me-craft.wait-step-rejected", w.rejected, w.why == "refused" and { "fork-me-craft.wait-refused" }
-					or w.why and { "fork-me-pattern.status-" .. w.why } or { "fork-me-craft.wait-refused" } })
-			end
-			local idle = w.total - w.busy - w.rejected
-			if idle > 0 then add({ "fork-me-craft.wait-step-idle", idle }) end
-		end
-		out[#out + 1] = b
+	local lacks = j.waits.lacks
+	if j.status ~= "running" then
+		out[#out + 1] = { "", "\n", { lacks and "fork-me-craft.wait-when-failed-lack" or "fork-me-craft.wait-when-failed" } }
 	end
+	for _, w in ipairs(j.waits) do out[#out + 1] = lacks and lack_block(w) or machine_block(w) end
 	if j.waits.more > 0 then out[#out + 1] = { "", "\n", { "fork-me-craft.wait-more", j.waits.more } } end
 	return out
 end
 
 local function status_text(j)
 	if j.status == "running" then
-		if j.wait == "machine" and j.waits then return wait_text(j.waits) end
+		if j.waits then return wait_text(j.waits) end
 		return j.wait and { "fork-me-craft.wait-" .. j.wait } or { "fork-me-craft.status-running" }
 	elseif j.status == "failed" then
 		local text = { "fork-me-craft.status-failed", j.reason or "" }
@@ -1396,7 +1422,12 @@ M.status_text = status_text
 --- tooltip keeps the full one.
 local function row_text(j)
 	local waits = j.waits
-	if not waits or not (j.status == "failed" or (j.status == "running" and j.wait == "machine")) then return status_text(j) end
+	if not waits or not (j.status == "failed" or j.status == "running") then return status_text(j) end
+	if waits.lacks then                                      -- (issue #916)
+		local lack = waits[1][1]
+		return { "", wait_icons(waits), { "fork-me-craft.row-" .. (j.status == "failed" and "failed-" or "lack-") .. lack.from,
+			(autocraft.lack_label(lack.key)) } }
+	end
 	local key = j.status == "failed" and "fork-me-craft.row-failed-machine" or "fork-me-craft.row-wait-machine"
 	for _, w in ipairs(waits) do
 		local names = autocraft.wait_names(w)
@@ -1411,8 +1442,13 @@ end
 local function job_sig(j)
 	local waits = ""
 	for _, w in ipairs(j.waits or {}) do
-		waits = waits .. ":w" .. w.step .. "," .. w.total .. "," .. w.busy .. "," .. w.rejected .. "," .. w.chests .. "," .. tostring(w.why)
-		for _, m in ipairs(w.machines) do waits = waits .. "," .. m.entity end
+		if j.waits.lacks then                                -- (issue #916: the ingredients and where they come from, not the amounts)
+			waits = waits .. ":i" .. w.step
+			for _, l in ipairs(w) do waits = waits .. "," .. l.key .. "=" .. l.from end
+		else
+			waits = waits .. ":w" .. w.step .. "," .. w.total .. "," .. w.busy .. "," .. w.rejected .. "," .. w.chests .. "," .. tostring(w.why)
+			for _, m in ipairs(w.machines) do waits = waits .. "," .. m.entity end
+		end
 	end
 	return waits .. "/" .. j.id .. ":" .. j.status .. ":" .. tostring(j.wait) .. ":" .. j.done .. "/" .. j.total .. (j.reason and ":r" or "")
 		.. (j.active and ":a" or "")
@@ -1502,7 +1538,8 @@ function M.job_rows_sync(parent, jobs)
 end
 
 --- Issue #878: the group of a job in the jobs tab: "attention" (failed, done with less than asked for, waiting for
---- ingredients, without power or network, and a player's job waiting for a CPU: an automation job waits for one as a rule),
+--- ingredients that nobody makes (issue #916: not for those the job itself is making, wait "making"), without power or
+--- network, and a player's job waiting for a CPU: an automation job waits for one as a rule),
 --- "player" (started in a terminal: no owner) or "automation" (a Level Maintainer's, a Crafting Card's, a Circuit
 --- Interface's: the owner block)
 function M.job_group(j)

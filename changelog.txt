@@ -1,6 +1,9 @@
 ---------------------------------------------------------------------------------------------------
 Version: 0.7.16
+  Features:
+    - Crafting jobs: a job that waits for ingredients now says which ones, in the Crafting Jobs tab, the Crafting CPU window and the Level Maintainers tab (issue #916, asked for by Sunken). The status starts with the ingredient's icon and name, for example "Tungsten plate: missing" or "Tungsten plate: being made". Its tooltip lists the steps that wait and, for each ingredient that is short, how many the next craft needs, how many the job has, and whether the job is making the rest itself, takes it from storage, or nobody makes it. A job that failed for want of an ingredient keeps this, and its reason names the ingredient.
   Changes:
+    - Crafting jobs: a job that only waits for something it is still making itself is no longer under "Needs attention" (issue #916). It stays under "Player requests" or "Automation"; if the step that makes it waits for a machine, the status names the machine.
     - Crafting jobs: a job says "Crafting CPU at its limit (add co-processors)" when its Crafting CPU used up its operations while there was more to hand out (issue #915).
   Bugfixes:
     - Processing patterns: a pattern with a fluid ingredient now works at a furnace that has an input fluid box (issue #917, reported by Sunken). It was refused with "No usable fluid box", so with Gregtorio Continued no centrifuge and no ore washer could take such a pattern, for example Processing: Nitrogen in an Industrial Centrifuge (IV) or the washing of crushed ore with water. The provider fills the fluid in, then the item, and collects fluid products from output boxes without a pipe. One fluid ingredient at most, no pipe on the input box, and one run may not need more fluid than the box holds.
