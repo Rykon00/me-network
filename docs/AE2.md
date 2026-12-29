@@ -3022,11 +3022,19 @@ box holds "exactly" an amount:
   by `floor(input box capacity / amount)` and `floor(output box capacity / product amount)` on
   top of the item limits.
 * Input boxes are set by index: `fluidbox[i] = { name, amount = batch * amount + margin }`. The
-  margin (at most 0.01, and only what the pool holds beyond the batch) covers the rounding of the
+  margin (at most 1/128, and only what the pool holds beyond the batch) covers the rounding of the
   machine's consumption. A leftover below one craft that is still in the box is credited back
   to the pool first, and the pool is charged with what the box reports afterwards.
-* A job reserves its fluids at the start with `fluids.remove(count + 0.01)`; the top-up of a
-  stalled job asks for the same margin.
+* A job reserves its fluids at the start with the same margin on top (`M.take_fluid`); the top-up of a
+  stalled job asks for it too. The margin lies on the engine's grid (issue #918): of the 0.01 it was before,
+  a box took 0.009999990463, and the rest was lost with every job.
+* **A machine never gets less than its crafts need** (issue #918). `set_fluid` rounds down to the grid, and
+  a recipe of 200 does not start with 199.99999994 ("Fluid ingredient shortage", for good). When the pool
+  lacks no more than `M.fluid_slack` (1e-6, plus the rounding of a pattern's amount such as 14.4 for each of
+  the step's runs), the box is set to the full amount all the same; when it lacks more, nothing is handed over.
+  The planner and the job's step count with the same tolerance, so what a plan takes as enough is handed out.
+  Networks whose stock is a little short from an older version need nothing else.
+* A remainder of a fluid in the pool, however small, goes back into the network with the rest.
 * Idle means `crafting_progress == 0`, no item ingredient in the input, and every fluid input box
   below one craft's amount. Products are collected by draining the output boxes by index into
   the pool (`fluidbox[i] = nil`); remainders in the input boxes are taken back the same way.

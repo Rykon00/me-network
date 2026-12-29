@@ -1,4 +1,10 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.7.16
+  Bugfixes:
+    - Autocrafting: a crafting job with fluids no longer hangs at a machine that shows "Fluid ingredient shortage" although the network had enough (issue #918, reported by Sunken). The machine got 199.99999994 of 200 epichlorohydrin, for example, which the game shows as 199 and never starts a craft with; after 5 minutes the job failed, and a new one did the same. Each job with fluids lost a tiny remainder of them, so a stock of 300 was 99.99999999 instead of 100 after a craft of 200. Now a machine always gets the full amount for its crafts, and jobs no longer lose these remainders. Nothing to do in an existing save: fluids that are a little short already work again with the next job.
+    - Autocrafting: a job with a processing pattern of a fractional amount, such as 14.4, no longer waits for ingredients at its last crafts when the network holds exactly the amount of the plan (found while working on issue #918).
+    - ME Export Bus and ME P2P Tunnel: a machine's fluid box that lacks only a tiny remainder of its capacity is filled up (found while working on issue #918).
+---------------------------------------------------------------------------------------------------
 Version: 0.7.15
 Date: 2026-12-28
   Features:
