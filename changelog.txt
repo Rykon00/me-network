@@ -1,4 +1,8 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.7.16
+  Bugfixes:
+    - Autocrafting: hot fluid that is left in a machine keeps its temperature when a crafting job gives the machine another recipe. It went into the ME network as fluid of the default temperature: 300 °C steam became 15 °C steam.
+---------------------------------------------------------------------------------------------------
 Version: 0.7.15
 Date: 2026-12-28
   Features:
