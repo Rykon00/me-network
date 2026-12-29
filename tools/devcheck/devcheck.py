@@ -632,6 +632,13 @@ def check_locale(sec):
     return sorted({f"{kind} {name}" for kind, name in sec.get("LOCALE", []) if name not in have.get(kind, set())})
 
 
+def check_row_state():
+    """issue #927: a job's row cuts the end of its status, so the state of an ingredient comes before its name"""
+    text = (ROOT / "locale" / "en" / "me-network.cfg").read_text(encoding="utf-8")
+    rows = re.findall(r"^(row-lack-\w+)=(.*)$", text, re.M)
+    return ["no row-lack-* text"] if not rows else [f"{k}: {v}" for k, v in rows if not v.strip().endswith(": __1__")]
+
+
 # issue #474: every item of me-network (ME_NETWORK.items) sits in a subgroup of the item group "me-network" (the tab "ME
 # Network", prototypes/network.lua), and so does every recipe of ME_NETWORK.recipes. TAB_ALLOW: the items that may sit
 # elsewhere, item -> reason (none so far).
@@ -853,6 +860,7 @@ def check_map(a, mapfile, textures=None):
     report("sprite sheets too small", sprites)
     report("icons whose image does not fit their icon_size", icons)
     report("names missing in locale/en", locale)
+    report("job rows that cut the state of an ingredient (issue #927)", check_row_state())
     # issue #487: a key Factorio removed (2.0 -> 2.1): 2.1 refuses a few with an error (a recipe's category, a product's
     # probability, an item's fuel_category, a fluid box's temperatures) and ignores the others: those fail silently
     rows = [r for r in sec.get("REMOVEDKEYS", []) if len(r) > 1]
