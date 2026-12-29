@@ -2992,7 +2992,7 @@ local function switch_recipe(net, machine, recipe, quality)
 	local held = {}
 	for i = 1, #fb do
 		local f = fb[i]
-		if f and f.amount > 0 then held[#held + 1] = { index = i, name = f.name, amount = f.amount } end
+		if f and f.amount > 0 then held[#held + 1] = { index = i, name = f.name, amount = f.amount, temperature = f.temperature } end
 	end
 	N.no_arrival = true
 	local fits = true
@@ -3000,7 +3000,7 @@ local function switch_recipe(net, machine, recipe, quality)
 		if N.can_insert(net, it.name, it.quality, it.count) < it.count then fits = false end
 	end
 	for _, f in pairs(held) do
-		if N.can_insert_fluid(net, f.name, f.amount) < f.amount - FLUID_EPS then fits = false end
+		if N.can_insert_fluid(net, f.name, f.amount, f.temperature) < f.amount - FLUID_EPS then fits = false end
 	end
 	if not fits then N.no_arrival = false return false end
 	--- issue #480: a stack with tags (a player put a turret with kills into the machine) goes in with them (N.insert_stack keys it
@@ -3024,7 +3024,7 @@ local function switch_recipe(net, machine, recipe, quality)
 		if stored < removed then spill(machine, { name = it.name, quality = it.quality, count = removed - stored }) end
 	end
 	for _, f in pairs(held) do
-		N.insert_fluid(net, f.name, f.amount)
+		N.insert_fluid(net, f.name, f.amount, f.temperature)            -- (at its temperature, issue #159: not as the default one)
 		fb[f.index] = nil
 	end
 	local ok, returned = pcall(machine.set_recipe, recipe, quality or "normal")

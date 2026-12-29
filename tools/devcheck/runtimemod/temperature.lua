@@ -16,6 +16,8 @@
 ---   * autocrafting: a pattern of steam between 200 and 600 °C plans with the hot steam the network has, a pattern that
 ---     makes steam at 300 °C is craftable as "fluid/steam@300"; the job hands steam to the machine at a temperature in
 ---     the range and gives it back at the same key when it is cancelled;
+---   * a machine that autocrafting gives another recipe: the hot steam left in it goes into the network at its temperature,
+---     not as default steam;
 ---   * the circuit interface: one signal per fluid, the sum of its temperatures, a filter of one temperature only that one;
 ---   * issue #161: "From contents" of the storage bus on the hot tank names its temperature; a recipe pasted onto an
 ---     import bus names the temperature of its fluid product; an import bus bringing steam into a network that holds
@@ -308,8 +310,25 @@ return function(H)
 			for k, v in pairs(now) do if k:find("^fluid/steam") and not st.before[k] then diff[#diff + 1] = k .. " " .. v .. "/0" end end
 			table.sort(diff)
 			expect(#diff == 0, "after the cancelled job: " .. table.concat(diff, ", ") .. " (job " .. serpent.line(job and job.status) .. ")")
+			--- autocrafting gives the machine another recipe: the hot steam left in it goes into the network at its temperature
+			local m, box = sc.hm2, nil
+			for i = 1, m.fluids_count do
+				local f = m.get_fluid_filter(i)
+				if f and f.name == "steam" and m.get_fluid_box_prototype(i).production_type == "input" then box = i end
+			end
+			expect(box ~= nil, "no steam box in the machine")
+			if box then
+				local cold, hot = count("steam"), count("steam", 333)
+				m.set_fluid(box, { name = "steam", amount = 7, temperature = 333 })
+				local put = m.get_fluid(box)
+				expect(put and near(put.amount, 7) and near(put.temperature, 333), "steam at 333 °C in the machine: " .. serpent.line(put))
+				expect(remote.call(AC, "switch_recipe", t, m, "zz-devcheck-heat-steam"), "the recipe was not switched")
+				expect(near(count("steam", 333), hot + 7) and near(count("steam"), cold), "7 steam at 333 °C left in a machine that got "
+					.. "another recipe: the network has " .. count("steam", 333) .. " at 333 °C (before " .. hot .. ") and " .. count("steam")
+					.. " at the default temperature (before " .. cold .. ")")
+			end
 			return finish("keys, interface rows, two temperatures, export bus, storage bus, recipe ranges, circuit signal, plan and job, "
-				.. "from contents, recipe paste, the hint of many temperatures")
+				.. "from contents, recipe paste, the hint of many temperatures, a switched machine's rest")
 		end
 	end
 
