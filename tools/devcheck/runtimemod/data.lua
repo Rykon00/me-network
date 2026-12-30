@@ -427,6 +427,17 @@ do
 	recipe("furnace", 9.15, 1, nil, nil, "-furnace-machine")
 	recipe("part", 30, 4)
 	recipe("long", 30, 1)
+	--- issue #935 (sharejobs.lua): the same machine; "late" is made of "mid"
+	prefix = "zz-devcheck-935"
+	local function shared(name, raw)
+		item(name)
+		if not raw then item(name .. "-raw") end
+		list[#list + 1] = { type = "recipe", name = prefix .. "-" .. name, enabled = true, energy_required = 9.15, categories = { "zz-devcheck-929-machine" },
+			ingredients = { { type = "item", name = prefix .. "-" .. (raw or name .. "-raw"), amount = 1 } },
+			results = { { type = "item", name = prefix .. "-" .. name, amount = 1 } } }
+	end
+	for _, name in ipairs({ "t60", "t100", "t144", "t200", "t1000", "proc", "player", "auto", "lack", "turn", "mid" }) do shared(name) end
+	shared("late", "mid")
 	data:extend(list)
 end
 

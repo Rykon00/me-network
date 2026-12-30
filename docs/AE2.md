@@ -2050,6 +2050,17 @@ ingredient fits into a slot, and fluid boxes for the recipe's fluids without pip
   between two steps) and for a processing pattern in a machine (more runs go in while it still works; a chest is
   filled by the blocking modes' rules as before). A pattern provider with a lock mode hands over once per unlock, so
   its machines are not topped up.
+  **Jobs share the machines** they both can use (issue #935, as the steps of one job do since #769). A job with a step that
+  has its ingredients and finds no machine asks for some (`M.claim`): another job's hand-over is not topped up any more,
+  its machine runs out and is held for the job that asked (`s.hold`, `job.claims`), whose step follows at once. A job
+  asks as long as another one has two or more of these machines more than it, and never for more than its runs fill, so
+  equal jobs end up with shares that differ by one at most. A step that lacks an ingredient asks for nothing. A player's
+  jobs go before automation (`job.owner`: level maintainers, Crafting Cards, interfaces): they take all but one of its
+  machines, and that one too when they have none; automation gets one of theirs when it has none and they have two or
+  more. Where there are fewer machines than equal jobs, the jobs take turns of at least 20 seconds (`M.TURN_TICKS`); a
+  job that waited before a turn began comes before the one that gave the machine away for it. The last crafts of a slow
+  recipe go out in even shares (`M.last_share`), so machines that come back from another job do not get three while
+  others have one.
   A machine that stands at a **full output** while it still has runs (issue #827: the bonus products of productivity come on
   top of what the hand-over planned, so a chemical plant with productivity modules filled its tank before its last craft)
   has its products taken out at the job's next step, whether or not more runs go in; before, such a job waited forever.

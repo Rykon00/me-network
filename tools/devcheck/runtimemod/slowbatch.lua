@@ -164,7 +164,8 @@ return function(H)
 				if j.status == "done" or late then
 					job.ended = true
 					local n = g.crafts or CRAFTS
-					local took, best = tick - job.at, math.ceil(n / MACHINES) * g.craft
+					--- (issue #935: the second job gets its share of the machines of the first group)
+					local took, best = tick - job.at, math.ceil((n + (g.id == "crafting" and SECOND or 0)) / MACHINES) * g.craft
 					st.took[#st.took + 1] = g.id .. " " .. took
 					expect(j.status == "done", g.id .. ": the job did not end: " .. over())
 					expect(job.most == MACHINES, g.id .. ": at most " .. job.most .. " of " .. MACHINES .. " machines worked at the same time")
