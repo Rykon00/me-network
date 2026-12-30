@@ -3079,6 +3079,7 @@ local function stand_in_element(def)
 	el.add_tab = function() end                         -- (issue #531: a tabbed pane's; its children are what was added)
 	el.focus = function() el.focused = true end         -- (issue #873/#874: the search key, recorded)
 	el.select_all = function() el.all_selected = true end
+	el.scroll_to_top = function() el.to_top = (el.to_top or 0) + 1 end    -- (issue #931: a scroll pane's, counted)
 	return setmetatable(el, { __index = function(t, k)
 		for _, c in ipairs(rawget(t, "children")) do
 			if c.name == k then return c end
@@ -3340,6 +3341,30 @@ remote.add_interface("gregtorio-me-gui", {
 		local frame = G.window_of(stand_ins[name])
 		local el = frame and G.find(frame, element)
 		return el and el.parent and el.parent.style.maximal_height or nil
+	end,
+	--- issue #931 (tests): the ME Terminal's Crafting tab in the stand-in's window after a refresh: the heights set (list: max, min;
+	--- plan pane: max), whether the pane is shown and how often it was scrolled to its top, the plan's slots in their order (style),
+	--- the children of the pane and of the tab by name, the group tabs (count, columns, side), the plan line's height limit
+	stand_in_crafting = function(name)
+		local sp = stand_ins[name]
+		G.refresh_one(sp)
+		local frame = G.window_of(sp)
+		local function find(n) return G.find(frame, n) end
+		local grid, pane, plan, line, groups = find("fork_me_craft_grid"), find("fork_me_plan_pane"), find("fork_me_plan_grid"),
+			find("fork_me_plan"), find("fork_me_groups")
+		local out = { list_max = grid.parent.style.maximal_height, list_min = grid.parent.style.minimal_height, items = #grid.children,
+			pane_type = pane.type, pane_max = pane.style.maximal_height, pane_shown = pane.visible, to_top = pane.to_top or 0, slots = {},
+			inside = {}, outside = {}, line = line.caption, line_max = line.style.maximal_height, line_tip = line.tooltip,
+			info_tip = find("fork_me_craft_info").tooltip }
+		for i, b in ipairs(plan.children) do out.slots[i] = b.style_name end
+		for _, n in ipairs({ "fork_me_pick", "fork_me_amount", "fork_me_cpu_pick", "fork_me_craft", "fork_me_plan", "fork_me_plan_cpus",
+			"fork_me_plan_grid" }) do
+			out[G.find(pane, n) and "inside" or "outside"][n] = true
+		end
+		if groups.visible and #groups.children > 0 then
+			out.groups = { n = #groups.children, columns = groups.column_count, size = groups.children[1].style.height }
+		end
+		return out
 	end,
 	stand_in_open_entity = function(name, entity)
 		local sp = stand_ins[name]

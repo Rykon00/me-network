@@ -1158,8 +1158,10 @@ bookcursor747 = require("bookcursor")({ me_report = me_report })
 modulecharge748 = require("modulecharge")({ me_report = me_report })
 --- me-network issue #749: the ME windows on a space platform (platformhub.lua)
 platformhub749 = require("platformhub")({ me_report = me_report, me_place = me_place })
---- me-network issue #751: the rows of the craftable grid (craftrows.lua)
-craftrows751 = require("craftrows")({ me_report = me_report })
+--- me-network issues #751, #931: the rows of the craftable grid and the height of the plan's pane (craftrows.lua)
+craftrows751 = require("craftrows")({ me_place = me_place, power = power, me_report = me_report,
+	give_patterns = function(...) return give_patterns(...) end, me_drive = function(...) return me_drive(...) end,
+	me_connect = function(...) return me_connect(...) end })
 --- me-network issue #754: the pipette key for fluids (heldfluid.lua)
 heldfluid754 = require("heldfluid")({ me_report = me_report })
 --- me-network issue #752: machines fed while they work (feeding.lua)
@@ -5637,6 +5639,7 @@ script.on_init(function()
 	for _, f in pairs(accel110.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(patternmachine850.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(groupterm848.setup(s)) do fails[#fails + 1] = f end
+	for _, f in pairs(craftrows751.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(damaged84.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(refused85.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(tagitem479.setup(s)) do fails[#fails + 1] = f end
