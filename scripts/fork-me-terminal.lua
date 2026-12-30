@@ -698,6 +698,22 @@ function M.fit_crafting(player, st, frame, shown, lines)
 	end
 end
 
+--- Issue #943: moves the window up when the Crafting tab's content grew past the bottom of the screen. Only when its height
+--- changed since the last look (or after a change of the tab), so a window the player moved down stays there.
+function M.settle_crafting(player, st, frame, shown, lines)
+	local top = M.top_extra(player, st, frame)
+	local fit = M.craft_layout(player, top, lines)
+	local slots, cpus = #G.find(frame, "fork_me_plan_grid").children, G.find(frame, "fork_me_plan_cpus")
+	local pane = G.find(frame, "fork_me_plan_pane")
+	--- (the text about the CPUs: three lines and the gap above it)
+	local plan = pane and pane.visible and math.min(fit.plan, math.ceil(slots / COLUMNS) * 40 + (cpus.visible and 66 or 0)) or 0
+	local height = CRAFT.fixed - (#picker.qualities() > 1 and 0 or CRAFT.quality) + top + math.min(fit.list, math.ceil(shown / COLUMNS) * 40 + 8) + plan
+		+ (math.min(lines or 1, fit.lines) - 1) * CRAFT.line
+	if st.tall == height then return end
+	st.tall = height
+	G.keep_on_screen(player, frame, height)
+end
+
 local function build_crafting(tab, player)
 	G.label(tab, "", WIDTH, nil, "fork_me_craft_info")
 	scroll_table(tab, "fork_me_craft_grid", COLUMNS, M.craft_rows(player) * 40 + 8)
@@ -1281,6 +1297,7 @@ local function refresh_crafting(st, frame, net, player, chosen)
 		plan_grid.visible = false
 		G.find(frame, "fork_me_plan_cpus").visible = false
 		button.enabled = false
+		M.settle_crafting(player, st, frame, #shown)
 		return
 	end
 	pick.sprite = d.sprite
@@ -1317,7 +1334,7 @@ local function refresh_crafting(st, frame, net, player, chosen)
 		st.plan_of = plan_of
 		pane.scroll_to_top()
 	end
-	if st.plan_shown == psig then return end
+	if st.plan_shown == psig then return M.settle_crafting(player, st, frame, #shown, lines) end
 	st.plan_shown = psig
 	if p.reason == "bad-amount" then plan_label.caption = { "fork-me-craft.bad-amount" }
 	elseif p.reason == "too-many" then plan_label.caption = { "fork-me-craft.error-too-many", autocraft.MAX_TEXT }
@@ -1353,6 +1370,7 @@ local function refresh_crafting(st, frame, net, player, chosen)
 	add(p.reserve, nil, { "fork-me-gui.uses-tooltip" })
 	plan_grid.visible = #plan_grid.children > 0
 	if pane then pane.visible = plan_grid.visible or cpus.visible end
+	M.settle_crafting(player, st, frame, #shown, lines)
 end
 
 --- Issue #350: the CPU drop-down of the crafting tab: "Automatic" and the CPUs that can take the job now (big enough,
@@ -1895,6 +1913,8 @@ end)
 
 G.on("term_tab", function(event, player)
 	if event.name ~= defines.events.on_gui_selected_tab_changed then return end
+	local st = st_of(player)
+	if st then st.tall = nil end                                   -- (issue #943: M.settle_crafting looks again)
 	M.refresh(player)
 end)
 

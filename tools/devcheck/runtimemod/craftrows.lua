@@ -156,11 +156,26 @@ return function(H)
 					expect(not none.pane_shown, at .. "no plan pane without a pick")
 					expect(type(none.info_tip) == "table" and none.info_tip[2] and none.info_tip[2][1]:find("^fork%-me%-craft%.ignored%-"),
 						at .. "the info line's tooltip says why a pattern cannot be used: " .. serpent.line(none.info_tip))
+					--- issue #943: a window centred for less than a plan moves up with it (`ends`), a refresh leaves it where it is
+					local function ends(c, what)
+						local place = g("stand_in_place", who)
+						local top = c.groups and math.ceil(c.groups.n / c.groups.columns) * c.groups.size + 4 or 0
+						if entity == sc.ap and space >= 800 then top = top + 34 end
+						local list = math.min(c.list_max, math.ceil(c.items / 10) * 40 + 8)
+						local bottom = place.y / screen[2] + fixed + top + list + c.pane_max
+						expect(place.x == 100 and place.y >= 0 and bottom <= space + 1, at .. what .. " ends on the screen: " .. place.y
+							.. " to " .. bottom)
+					end
+					g("stand_in_place", who, 500)
 					local small = pick(sc.small)
 					check(small, "a small plan")
 					expect(#small.slots == 2, at .. "the small plan has two slots: " .. #small.slots)
 					local big = pick(sc.big)
 					check(big, "a plan of 104 items in stock")
+					ends(big, "the window with the big plan")
+					g("stand_in_place", who, 300)
+					g("stand_in_crafting", who)
+					expect(g("stand_in_place", who).y == 300, at .. "a refresh does not move a window the player moved")
 					expect(#big.slots == 4 * PER and big.slots[1] == "slot_button", at .. "the big plan's slots: " .. #big.slots .. " "
 						.. tostring(big.slots[1]))
 					expect(big.list_max == small.list_max, at .. "the list does not change with the pick: " .. small.list_max .. ", " .. big.list_max)

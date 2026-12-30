@@ -3397,6 +3397,12 @@ remote.add_interface("gregtorio-me-gui", {
 	--- Issue #544: in the stand-in's open window, select tab `index` of the tabbed pane `tabs` and refresh (only the shown tab of
 	--- the terminal is refreshed); and the buttons below the element `element`: { { sprite, number, secondary_number, enabled
 	--- (issue #602) } }
+	--- issue #943: the window's place on the stand-in's screen (`y`: moved there first)
+	stand_in_place = function(name, y)
+		local frame = G.window_of(stand_ins[name])
+		if y then frame.location = { x = 100, y = y } end
+		return frame.location
+	end,
 	stand_in_select_tab = function(name, tabs, index)
 		local sp = stand_ins[name]
 		local frame = G.window_of(sp)
