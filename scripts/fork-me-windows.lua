@@ -3365,6 +3365,7 @@ remote.add_interface("gregtorio-me-gui", {
 			"fork_me_plan_grid" }) do
 			out[G.find(pane, n) and "inside" or "outside"][n] = true
 		end
+		out.first = plan.parent.children[1].name                       -- (issue #942: what is on top in the pane)
 		if groups.visible and #groups.children > 0 then
 			out.groups = { n = #groups.children, columns = groups.column_count, size = groups.children[1].style.height }
 		end

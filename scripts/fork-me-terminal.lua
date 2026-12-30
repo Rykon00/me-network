@@ -736,9 +736,10 @@ local function build_crafting(tab, player)
 	pane.visible = false
 	local box = pane.add{ type = "flow", direction = "vertical" }
 	box.style.vertical_spacing = 6
-	G.label(box, "", 40 * COLUMNS, nil, "fork_me_plan_cpus").visible = false
+	--- (issue #942: the ingredients first, right under "Taken from storage:"; many CPUs fill the pane)
 	local plan = box.add{ type = "table", name = "fork_me_plan_grid", column_count = COLUMNS, style = "filter_slot_table" }
 	plan.visible = false
+	G.label(box, "", 40 * COLUMNS, nil, "fork_me_plan_cpus").visible = false
 end
 
 --- Issue #878: the groups of the jobs tab, in their order, and the number of automation jobs above which that group starts
@@ -847,7 +848,7 @@ function M.refresh_groups(st, frame, groups, chosen)
 		tooltip = { "fork-me-terminal.group-all-tooltip" }, tags = G.act("term_group", { group = false, what = "all" }) }
 	all.toggled = chosen == nil
 	all.style.width, all.style.height = size, size
-	all.style.horizontal_padding = 0                               -- (issue #940: a small tab cut "All" to "A..")
+	all.style.left_padding, all.style.right_padding = 0, 0                         -- (issue #940: a small tab cut "All" to "A..")
 	for _, name in ipairs(groups) do
 		local b = row.add{ type = "sprite-button", sprite = "item-group/" .. name, style = "filter_group_button_tab_slightly_larger",
 			tooltip = prototypes.item_group[name].localised_name, tags = G.act("term_group", { group = name, what = name }) }
@@ -1403,9 +1404,10 @@ function M.plan_cpus(label, p)
 			local list = groups[which]
 			if n[which] > 1 then list[#list + 1] = ", " end
 			list[#list + 1] = M.cpu_name(c)
-		elseif n[which] == 5 then
-			groups[which][#groups[which] + 1] = ", ..."
 		end
+	end
+	for which, list in pairs(groups) do
+		if n[which] > 4 then list[#list + 1] = { "fork-me-craft.plan-cpus-more", n[which] - 4 } end
 	end
 	local text = { "", { "fork-me-craft.plan-bytes", G.fmt(p.bytes) } }
 	for _, which in ipairs({ "free", "busy", "small" }) do

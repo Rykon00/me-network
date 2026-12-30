@@ -138,6 +138,7 @@ return function(H)
 					expect(c.inside.fork_me_plan_cpus and c.inside.fork_me_plan_grid and c.outside.fork_me_pick and c.outside.fork_me_amount
 						and c.outside.fork_me_cpu_pick and c.outside.fork_me_craft and c.outside.fork_me_plan,
 						w .. "only the CPU line and the slots scroll: " .. serpent.line(c.inside))
+					expect(c.first == "fork_me_plan_grid", w .. "the slots come before the CPU line (issue #942): " .. tostring(c.first))
 					local top = c.groups and math.ceil(c.groups.n / c.groups.columns) * c.groups.size + 4 or 0
 					expect(c.groups, w .. "the group tabs are shown")
 					if c.groups and space < 800 and c.groups.n <= 16 then
