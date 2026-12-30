@@ -2024,19 +2024,25 @@ ingredient fits into a slot, and fluid boxes for the recipe's fluids without pip
 * **One machine, many patterns:** a machine works for one job at a time. A job that needs a machine that is busy with
   another job (or another pattern) **waits** ("Chemical plant: none free") and takes it at the next step after it is
   free. Jobs take turns: one job per tick (setting "Crafting jobs stepped per tick"), each one every 20 ticks at most.
-* **How much at once** (issue #557): a machine gets 16 crafts at a hand-over, or more when it is fast (its crafting speed
-  with modules, quality and Acceleration Cards against the recipe's time): enough for two of the job's steps, as far as
-  its input slots, its output slot and what the job holds allow (issue #815: an input slot takes what the game lets
-  inserters put in, a stack or the recipe's amount times a few crafts, whichever is more, and more crafts in a fast
-  machine; so a recipe with more than a stack of an ingredient, the nuclear reactor's 500 of each, is crafted like any
-  other. The output slot takes the crafts that fit a stack, and one craft of a product above a stack, which the machine
-  delivers whole). While it still works and has
-  less than half of that left, the job's step tops it up (the products so far are taken out first and count as done), and
-  a machine that would run out or fill its output slot before the job's next step has the job stepped earlier, so a fast
-  machine never waits for the job. Since issue #752 this also holds for a crafting pattern with a fluid (its fluid boxes
-  are refilled while it works: a box holds only a few crafts' worth, so such a machine stood idle between two steps) and
-  for a processing pattern in a machine (more runs go in while it still works; a chest is filled by the blocking modes'
-  rules as before). A pattern provider with a lock mode hands over once per unlock, so its machines are not topped up.
+* **How much at once** (issue #557): a machine gets 16 crafts at a hand-over, or more when it is fast (its crafting
+  speed with modules, quality and Acceleration Cards against the recipe's time): enough for two of the job's steps, as
+  far as its input slots, its output slot and what the job holds allow (issue #815: an input slot takes what the game
+  lets inserters put in, a stack or the recipe's amount times a few crafts, whichever is more, and more crafts in a
+  fast machine; so a recipe with more than a stack of an ingredient, the nuclear reactor's 500 of each, is crafted
+  like any other. The output slot takes the crafts that fit a stack, and one craft of a product above a stack, which
+  the machine delivers whole). While it still works and has less than half of that left, the job's step tops it up
+  (the products so far are taken out first and count as done), and a machine that would run out or fill its output
+  slot before the job's next step has the job stepped earlier, so a fast machine never waits for the job. Of a **slow
+  recipe** a machine gets less at once (issue #929): the crafts of about 20 seconds, at least one, so a recipe of 9 s
+  goes out 3 at a time and every free machine gets work, where 60 crafts used to go to 4 machines while others stood
+  free. The rest follows while the machine works, as above; a machine with a single craft gets the next one in the
+  second half of it. Recipes of up to 1.25 s per craft are handed out as before, and so is what is never topped up: a
+  pattern provider with a lock mode, ingredients with data, and a machine whose recipe is not known yet (a furnace
+  with a pattern written by hand) get up to 16. Since issue #752 this also holds for a crafting pattern with a fluid
+  (its fluid boxes are refilled while it works: a box holds only a few crafts' worth, so such a machine stood idle
+  between two steps) and for a processing pattern in a machine (more runs go in while it still works; a chest is
+  filled by the blocking modes' rules as before). A pattern provider with a lock mode hands over once per unlock, so
+  its machines are not topped up.
   A machine that stands at a **full output** while it still has runs (issue #827: the bonus products of productivity come on
   top of what the hand-over planned, so a chemical plant with productivity modules filled its tank before its last craft)
   has its products taken out at the job's next step, whether or not more runs go in; before, such a job waited forever.
@@ -3006,8 +3012,8 @@ Each step the CPU of a job:
    other job takes it as an arrival). GT New Horizons' AE2 does the same: `CraftingCPUCluster.injectItems` passes a
    final output on at once (`finalOutput.splitOutputToIngredient` keeps the part later tasks still use) and ends the
    job when the last of it is out. Intermediates and byproducts stay in the pool,
-2. hands batches (up to 16 crafts, limited by the pool, by one stack per item ingredient, by the
-   output slot and by the fluid boxes) to idle machines of the step's pattern, in plan order
+2. hands batches (up to 16 crafts, more to a fast machine, of a slow recipe the crafts of about 20 s; limited by the
+   pool, by the input slots, by the output slot and by the fluid boxes) to idle machines of the step's pattern, in plan order
    (Molecular Assembler or any other pattern machine, several machines in parallel). Crafting patterns:
    a machine that has the recipe first, else an idle one is switched (`switch_recipe`: its items and fluids into
    the network with `N.no_arrival`, then `set_recipe`; not when the network cannot take them). Processing
