@@ -1063,6 +1063,7 @@ local function refresh_storage(player, st, frame, net)
 		items = list
 	end
 	local n = math.min(#items, MAX_BUTTONS)
+	if n == 0 then status.caption = { next(net.items) and "fork-me-terminal.no-match" or "fork-me-terminal.empty" } end   -- (issue #944)
 	--- issue #544: the second number of a slot (Factorio 2.1's secondary_number, above the stored amount): what the network's
 	--- jobs are crafting of that key
 	local crafting = autocraft.crafting_amounts(net)
@@ -1112,7 +1113,6 @@ local function refresh_storage(player, st, frame, net)
 	grid.clear()
 	status.visible = false
 	if #items == 0 then
-		status.caption = { "fork-me-terminal.empty" }
 		status.visible = true
 	elseif total > MAX_BUTTONS then
 		status.caption = { "fork-me-terminal.too-many", MAX_BUTTONS, total }
