@@ -5623,3 +5623,16 @@ with the crafts sped up to 45 ticks, converted to seconds):
 | 144 | 144 / 144 s | 128 / 128 s | 218 / 157 s |
 | 200 | 214 / 201 s | 132 / 181 s | 222 / 209 s |
 
+**The whole mod.** `bench --check` against main (8e3419c), sizes 100, 1000 and 5000, three rounds in turns, Ryzen 7 9800X3D (Windows 11,
+other Factorio processes running):
+
+| | main | #929 |
+|---|---|---|
+| 100: script avg / p99 ms | 0.117 / 0.91 | 0.108 / 0.87 |
+| 1000: script avg / p99 ms | 0.206 / 1.06 | 0.211 / 1.15 |
+| 5000: script avg / p99 ms | 0.594 / 1.92 | 0.577 / 1.85 |
+| 5000: ticks over 5 ms | 3 ± 1 | 3 ± 0.5 |
+| 5000: Lua alloc KB per tick | 53.71 | 52.98 |
+| every size: items/s, fluid/s, provider crafts/s, latencies, starved arrivals | | identical |
+
+Regressions beyond the noise: 0.
