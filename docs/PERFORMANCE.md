@@ -5691,3 +5691,54 @@ Regressions beyond the noise: one in vanilla, 0 with Gregtorio. The one was "gc 
 0.0027); the allocation per tick is the same, and a second run of that size (`--check origin/main --sizes 100`) has 0.0184 and 0.0191 and no
 regression. With Gregtorio the command also reports jobs of the scene that did not start (`plank`, `primitive-wooden-casing`,
 `rail-chain-signal`: missing), the same ones for main and the working copy.
+
+## Jobs of a network share their machines (issue #935)
+
+**What changed.** A job kept its machines by topping them up until all its crafts were handed out; a second job for the same machines waited
+until then. Now a job that has the ingredients of a step and finds no machine asks for some of another job's (`M.claim`, see AE2.md): their
+hand-overs run out and the machines are held for it. The last crafts of a slow recipe go out in even shares (`M.last_share`).
+
+**A second job at the same machines.** 9 machines, 9.15 s per craft, CPUs without co-processors, a second job of 10 crafts started 60 ticks after
+the first, both of the same kind. In real time, Factorio 2.1.28 headless (`MEASURE` in `tools/devcheck/runtimemod/sharejobs.lua`, `runtime
+--ticks 17600`; the numbers under #929 were measured with sped-up crafts, so they differ a little). "Both" is the time the machines
+need for the crafts of both jobs:
+
+| crafts of the first job | both | first job, main / #935 | second job's first machine, main / #935 | second job done, main / #935 |
+|---|---|---|---|---|
+| 60 | 73 s | 64 / 74 s | 54 / 27 s | 82 / 55 s |
+| 100 | 119 s | 110 / 119 s | 100 / 27 s | 128 / 55 s |
+| 144 | 165 s | 147 / 165 s | 146 / 27 s | 174 / 55 s |
+| 200 | 220 s | 211 / 220 s | 201 / 27 s | 229 / 55 s |
+| 1000 | 1034 s | | about 1000 / 27 s | / 55 s |
+
+The second job is done sooner in every row, and the last craft of both comes no later than before (main: with the second job, now with the first one).
+The first job loses only the machine time of the second one's crafts. The 27 s are the three crafts a machine got at its hand-over.
+(1000 crafts: the run ended before the second job got a machine on main; its value is calculated.) A processing pattern: the row of 100 crafts, to
+the second. Without `M.last_share` the first job of 60 crafts took 83 s.
+
+**A single machine**, a first job of 1000 crafts and a second one of 10: it got the machine after 36 s and was done after 201 s (the jobs take turns of 20 s and
+the hand-over that is in the machine); before, it waited for all 1000 crafts, more than two hours.
+
+**One call** of `M.claim` (a LuaProfiler around it in the runtime test, Ryzen 7 9800X3D, Windows 11): mean and worst in µs. It runs only in a visit
+after which a step waits for a machine, and looks at the machines once in 60 ticks:
+
+| | calls | mean | worst |
+|---|---|---|---|
+| not due yet | 333 | 1 | 3 |
+| 9 machines, nothing to ask for | 76 | 10 | 50 |
+| 9 machines, 4 asked for | 8 | 33 | 61 |
+| 80 machines, nothing to ask for | 1 | 16 | 16 |
+
+**The whole mod.** `bench --check` against main (9d81a00), three rounds in turns, the same machine:
+
+| | main | #935 |
+|---|---|---|
+| 100: script avg / p99 ms | 0.09433 / 0.7736 | 0.09481 / 0.7787 |
+| 100: Lua alloc KB per tick | 22.17 | 22.2 |
+| 1000: script avg / p99 ms | 0.1611 / 0.8422 | 0.1615 / 0.8435 |
+| 1000: Lua alloc KB per tick | 32.08 | 32.17 |
+| 5000: script avg / p99 ms | 0.428 / 1.256 | 0.4333 / 1.277 |
+| 5000: Lua alloc KB per tick | 52.98 | 53.6 |
+| every size: items/s, fluid/s, provider crafts/s, latencies, starved arrivals | | identical |
+
+Regressions beyond the noise: 0.

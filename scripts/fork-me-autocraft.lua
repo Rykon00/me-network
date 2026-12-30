@@ -3050,6 +3050,9 @@ end
 local function release_lease(s, job, lease)
 	s.busy[lease.unit] = nil
 	remove_value(job.leases, lease)
+	--- (issue #935: a machine held for another job goes to it now, not at that job's next regular step)
+	local other = s.hold and s.jobs[s.hold[lease.unit]]
+	if other then other.early = game.tick end
 end
 
 local function release_cpu(s, job)
@@ -3068,6 +3071,7 @@ local function finish(s, job, status, reason)
 	job.reason = reason or job.reason
 	job.closing = nil
 	job.tick_end = game.tick
+	M.drop_claims(s, job)
 	release_cpu(s, job)
 	remove_value(s.active, job.id)
 	s.finished[#s.finished + 1] = job.id
@@ -3085,6 +3089,7 @@ local function begin_closing(s, job, final_status, reason)
 	if job.closing or job.status == "done" or job.status == "failed" or job.status == "cancelled" then return end
 	job.closing = final_status
 	job.reason = reason
+	M.drop_claims(s, job)
 	job.closing_steps = 0
 	for _, lease in pairs(job.leases) do
 		local step = job.steps[lease.step]
@@ -3216,6 +3221,8 @@ local function start_lease(s, job, step_index, machine, batch, map)
 		end
 		s.await = nil
 	end
+	lease.since = game.tick                                  -- (issue #935: M.claim's turns)
+	job.hungry = nil
 	job.leases[#job.leases + 1] = lease
 	s.busy[machine.unit_number] = job.id
 	return true
@@ -3356,10 +3363,10 @@ local function find_crafter(s, net, job, step, targets)
 	--- time), the busy test before the engine's, and the second pass only over the machines the first one found free with
 	--- another recipe (in their order: nothing the first pass does changes them)
 	local ingredients, products = step_ingredients(step), step_products(step)
-	local busy, others, locked = s.busy, nil, nil
+	local busy, hold, others, locked = s.busy, s.hold, nil, nil
 	for _, t in pairs(targets) do
 		local e = t.entity
-		if t.mode == "craft" and not busy[t.unit] and e.valid and not e.disabled_by_script and not rejected(job, t.unit, step.pid) then
+		if t.mode == "craft" and not busy[t.unit] and not (hold and M.held(s, t.unit, job)) and e.valid and not e.disabled_by_script and not rejected(job, t.unit, step.pid) then
 			if not EXT.open(s, t.prov) then locked = true                -- (issue #429: its provider's circuit lock)
 			elseif M.has_recipe(e, step.recipe, step.quality) then
 				local map, why = fluid_map(e, ingredients, products)
@@ -3394,9 +3401,10 @@ end
 local function find_pusher(s, net, job, step, targets)
 	local ingredients, products = step_ingredients(step), step_products(step)
 	local others, blocked
+	local hold = s.hold
 	for _, t in pairs(targets) do
 		local e = t.entity
-		if e.valid and not s.busy[t.unit] and not rejected(job, t.unit, step.pid) then
+		if e.valid and not s.busy[t.unit] and not (hold and M.held(s, t.unit, job)) and not rejected(job, t.unit, step.pid) then
 			if t.mode == "chest" then
 				local open, why = EXT.chest_open(s, t, step.pid)
 				if open then return e, "chest", EMPTY_MAP, t end
@@ -3490,6 +3498,10 @@ end
 --- would double the time of 9 crafts at 9 machines: docs/PERFORMANCE.md).
 M.BATCH_SECONDS = 20
 
+--- Issue #935: a machine that the jobs of one kind take turns at changes hands after this time at the earliest
+M.TURN_TICKS = M.BATCH_SECONDS * 60     -- (`s.turn_ticks`: another time, only for the tests)
+M.CLAIM_TICKS = 60                      -- a job that waits looks for a machine to ask for at most this often
+
 --- does M.top_up refill a machine with this step from the provider `prov` (its unit number)? Not with a lock mode (one
 --- hand-over per release), not with an ingredient with data, and not for a lease of before the provider was noted in it
 function M.topped_up(s, prov, step)
@@ -3528,6 +3540,14 @@ function M.machine_batch(machine, step, s, prov)
 	local runs, per = M.runs_of(crafts, step, recipe)
 	if runs and runs < most and M.topped_up(s, prov, step) then return runs, r, recipe, per end
 	return most, r, recipe
+end
+
+--- Issue #935: the last runs of a slow step in even shares: of a hand-over `want` (limited by time: `slow`, the fourth value of
+--- M.machine_batch) no more than the share of one of `n` machines in the runs still to hand out. Machines that came back from
+--- another job took 3 crafts of 9 s each of the last ones, while others had one: the job ended two crafts' time later than it could.
+function M.last_share(want, slow, step, n)
+	if not slow then return want end
+	return math.min(want, math.max(1, math.ceil((step.runs - step.issued) / n), math.ceil(1 / slow - 1e-6)))
 end
 
 --- Issue #815: the runs of a step whose item ingredients fit into the input slots of its machine, at most `batch`: per
@@ -3674,7 +3694,7 @@ end
 --- issue #915: a look at a machine that needs nothing costs none).
 function M.top_up(job, net, lease, step, s)
 	if step.issued >= step.runs then return false end
-	if lease.release then return false end              -- (issue #769: its machine goes to a step that waits for one)
+	if lease.release then return false end              -- (issues #769, #935: its machine goes to a step or a job that waits for one)
 	local m = lease.machine
 	local map = lease.fluid
 	local fluid_in = map ~= nil and map.inputs ~= nil and #map.inputs > 0
@@ -3689,6 +3709,7 @@ function M.top_up(job, net, lease, step, s)
 	local ingredients = step_ingredients(step)
 	local fb = fluid_in and M.T.boxes(m) or nil
 	local want, rate, recipe, slow = M.machine_batch(m, step, s, lease.prov)
+	want = M.last_share(want, slow, step, #job.leases)
 	if fluid_in then want = fluid_batch_limit(map, want) end
 	--- the runs the machine still has: a crafting lease counts its crafts, a processing lease what lies in the machine
 	local left, exact                                      -- (`exact`: without the rounding to whole runs)
@@ -3885,6 +3906,174 @@ function M.machines_work(s, job, net)
 	return works
 end
 
+--------------------------------------------------------------------------------
+--- Issue #935: the jobs of a network share the machines they both can use. Since issue #557 a job keeps a machine by topping it
+--- up until all its runs are handed out; a second job then waited for all of the first one (1000 crafts of 9 s at 9 machines:
+--- 17 minutes). Now a job with a step that has its ingredients and finds no machine asks for some: the lease of another job is not topped up
+--- any more (`lease.release`, as the steps within a job do it, issue #769), runs out, and its machine is held for the job that
+--- asked (`s.hold`: unit -> job id, `job.claims`: unit -> true) until that job's next step, which follows at once.
+--- Who gets how many of the machines of the step (M.claim):
+---   * equal jobs share them evenly: a job asks as long as another one has two or more machines more than it, and never for more
+---     machines than its runs fill (those it has the ingredients for);
+---   * a player's job (no `owner`) goes before automation (level maintainers, Crafting Cards, interfaces): it may take all but one of
+---     automation's machines, and that one too when it has none itself; automation gets one machine of the players' jobs when it has none;
+---   * where there are fewer machines than equal jobs they take turns of M.TURN_TICKS.
+--- The cost: one look over the machines of one step, every M.CLAIM_TICKS at most, and only in a job that waits.
+--------------------------------------------------------------------------------
+
+--- is the machine held for another job than `job`? (only called with `s.hold`; an entry whose job no longer waits goes)
+function M.held(s, unit, job)
+	local id = s.hold[unit]
+	if not id or id == job.id then return false end
+	local other = s.jobs[id]
+	if other and other.status == "running" and not other.closing and other.claims and other.claims[unit] then return true end
+	s.hold[unit] = nil
+	return false
+end
+
+--- the job no longer waits for `unit`; a lease that was running out for it is topped up again
+function M.drop_claim(s, job, unit)
+	job.claims[unit] = nil
+	if not (s.hold and s.hold[unit] == job.id) then return end
+	s.hold[unit] = nil
+	local giver = s.busy[unit] ~= job.id and s.jobs[s.busy[unit]]
+	for _, lease in ipairs(giver and giver.leases or {}) do
+		if lease.unit == unit then lease.release = nil end
+	end
+end
+
+function M.drop_claims(s, job)
+	for unit in pairs(job.claims or {}) do M.drop_claim(s, job, unit) end
+	job.claims = nil
+end
+
+--- after a visit of the job: the claims that are over go. `waits`: a step of it still found no machine; `looked`: the visit had
+--- operations left, so every step was asked
+function M.settle_claims(s, job, waits, looked)
+	for unit in pairs(job.claims) do
+		local by = s.busy[unit]
+		if not (by and by ~= job.id and s.hold and s.hold[unit] == job.id and (waits or not looked)) then
+			--- (free and not taken: the job cannot use it now, for example because the network cannot take what lies in it)
+			if not by and waits and looked then job.claim_at = game.tick + M.TURN_TICKS end
+			M.drop_claim(s, job, unit)
+		end
+	end
+	if not next(job.claims) then job.claims = nil end
+end
+
+--- about how many runs a lease's machine still has
+function M.lease_left(lease, step)
+	local m = lease.machine
+	if lease.kind == "crafting" then return lease.runs - (m.products_finished - (lease.finished0 or 0)) - m.crafting_progress end
+	local inp = input_inventory(m)
+	for _, ing in pairs(inp and step_ingredients(step) or {}) do
+		if ing.type == "item" and N.item_exists(ing.name) then
+			return inp.get_item_count{ name = ing.name, quality = ing.quality or "normal" } / ing.amount - m.crafting_progress
+		end
+	end
+	return lease.runs
+end
+
+--- step `i` of the job has the ingredients of `runs` runs and found no machine: ask for some of other jobs' (above)
+function M.claim(s, job, net, i, runs)
+	local tick = game.tick
+	if tick < (job.claim_at or 0) then return end
+	job.claim_at = tick + M.CLAIM_TICKS
+	local step = job.steps[i]
+	--- the machines per job (one that is held counts for the job it is held for), and those to ask for
+	local have, givers, units, autos, share = { [job.id] = 0 }, {}, {}, 0, nil
+	local mine = false
+	for _, t in pairs((ensure_patterns(s)[net.id] or NO_PATTERNS).targets[step.pid] or {}) do
+		local by = t.mode ~= "chest" and s.busy[t.unit]
+		if by then
+			if by == job.id then mine = true end
+			local held = s.hold and s.hold[t.unit]
+			local id = held or by
+			local other = s.jobs[id]
+			if other then
+				if not have[id] then
+					have[id] = 0
+					givers[#givers + 1] = other
+				end
+				have[id] = have[id] + 1
+				if other.owner then autos = autos + 1 end
+			end
+			if not held and by ~= job.id and t.entity.valid and not t.entity.disabled_by_script and not rejected(job, t.unit, step.pid)
+				and EXT.open(s, t.prov) then
+				units[t.unit] = true
+				share = share or M.machine_batch(t.entity, step, s, t.prov)
+			end
+		end
+	end
+	if not mine then job.hungry = job.hungry or tick end          -- (since when it has no machine: the turns)
+	if not share then return end
+	local need = math.ceil(runs / share)
+	for _ in pairs(job.claims or {}) do need = need - 1 end
+	local player = job.owner == nil
+
+	--- the job with the most machines, at least `least`, of the players' (`of_player`) or automation
+	local function most(of_player, least)
+		local best
+		for _, g in ipairs(givers) do
+			if (g.owner == nil) == of_player and not g.none and have[g.id] >= least and (not best or have[g.id] > have[best.id]) then best = g end
+		end
+		return best
+	end
+	--- its lease at one of these machines that is over first, of a step that would still be topped up
+	local function lease_of(g)
+		local best, least
+		for _, l in ipairs(g.leases) do
+			local st = g.steps[l.step]
+			if units[l.unit] and not l.release and l.machine.valid and st.issued < st.runs then
+				local left = M.lease_left(l, st)
+				if not best or left < least then best, least = l, left end
+			end
+		end
+		return best
+	end
+	local function take(g, lease)
+		lease.release = true
+		s.hold = s.hold or {}
+		s.hold[lease.unit] = job.id
+		job.claims = job.claims or {}
+		job.claims[lease.unit] = true
+		units[lease.unit] = nil
+		have[g.id], have[job.id] = have[g.id] - 1, have[job.id] + 1
+		if g.owner then autos = autos - 1 end
+		if job.owner then autos = autos + 1 end
+		need = need - 1
+	end
+
+	while need > 0 do
+		local n = have[job.id]
+		local g = player and autos >= 2 and most(false, 1)
+			or most(player, n + 2)
+			or player and n == 0 and most(false, 1)
+			or not player and autos == 0 and most(true, 2)
+		if not g then break end
+		local lease = lease_of(g)
+		if lease then take(g, lease) else g.none = true end
+	end
+	--- no machine for each of the equal jobs: turns. (A job that waited before the lease began comes before the one that gave the
+	--- machine away for it, so more than two jobs all get theirs.)
+	if need > 0 and have[job.id] == 0 then
+		local best, from
+		for _, g in ipairs(givers) do
+			if g ~= job and (g.owner == nil) == player then
+				for _, l in ipairs(g.leases) do
+					local st = g.steps[l.step]
+					if units[l.unit] and not l.release and l.machine.valid and st.issued < st.runs
+						and (not best or (l.since or 0) < (best.since or 0)) then best, from = l, g end
+				end
+			end
+		end
+		local age = best and tick - (best.since or 0) or 0
+		local turn = s.turn_ticks or M.TURN_TICKS
+		if best and age >= turn and (tick - job.hungry > age or age >= turn + 2 * M.CLAIM_TICKS) then take(from, best) end
+	end
+	for _, g in ipairs(givers) do g.none = nil end
+end
+
 --- Issue #915: the leases a visit of a job looks at, at least (a CPU with more operations: as many as those). A machine that is
 --- still working takes no operation: with 6 of them the job of a CPU without co-processors handed out nothing, however many
 --- machines were free. The bound keeps the cost of one tick (a look is a few reads of the machine); a job with more leases
@@ -4029,7 +4218,7 @@ local function job_step(s, job, work)
 	closed.stamp = closed.stamp + 1
 	local stamp, any = closed.stamp, true
 	local steps_n = #job.steps
-	local starve_held
+	local starve_held, starve_runs
 	local wait_n = 0                                    -- (issue #904: the steps noted in job.mwait in this visit)
 	local lack_n, other = 0, nil                        -- (issue #916: those noted in job.iwait, and the first reason that is no ingredient)
 	while any and work.ops > 0 do
@@ -4071,7 +4260,7 @@ local function job_step(s, job, work)
 						if not chest then
 							local held = 0
 							for _, l in ipairs(job.leases) do if l.step == i then held = held + 1 end end
-							if not starve_held or held < starve_held then job.starve, starve_held = i, held end
+							if not starve_held or held < starve_held then job.starve, starve_held, starve_runs = i, held, batch end
 						end
 						if not chest then wait_n = M.note_wait(job, wait_n, i) end                       -- (issue #904)
 						waiting = waiting or chest or "machine"
@@ -4087,8 +4276,8 @@ local function job_step(s, job, work)
 							end
 						end
 					else
-						local share, rate, recipe = M.machine_batch(machine, step, s, chest and chest.prov)    -- (issues #557, #929)
-						local wanted = math.min(batch, share)
+						local share, rate, recipe, slow = M.machine_batch(machine, step, s, chest and chest.prov)    -- (issues #557, #929)
+						local wanted = math.min(batch, M.last_share(share, slow, step, #job.leases + 1))       -- (issue #935)
 						batch = M.slot_runs(wanted, ingredients, rate, recipe)                                 -- (issue #815)
 						batch = M.out_runs(batch, products)             -- the products must fit into the output slots
 						batch = fluid_batch_limit(map, batch)
@@ -4148,6 +4337,8 @@ local function job_step(s, job, work)
 	if job.iwait and (lack_n > 0 or work.ops > 0) then         -- (issue #916)
 		for k = #job.iwait, lack_n + 1, -1 do job.iwait[k] = nil end
 	end
+	if job.claims then M.settle_claims(s, job, starve_held ~= nil, work.ops > 0) end                -- (issue #935)
+	if starve_held and work.ops > 0 then M.claim(s, job, net, job.starve, starve_runs) end
 	--- issue #915: its operations are used up and a step may have more to hand out: no machine was looked for, so it is the CPU
 	--- that limits the job. (With operations left every such step was asked and has its reason in `waiting`.)
 	local limited = false
@@ -5230,6 +5421,7 @@ function M.job(id)
 		steps = steps, reason = job.reason, problem = job.problem, topups = job.topups or 0, fed = job.fed or 0,
 		upgraded = job.upgraded or 0,                       -- (issue #842: products that came in a higher quality)
 		unblocked = job.unblocked or 0,                     -- (issue #866: the collections of M.unblock)
+		claims = table_size(job.claims or {}),              -- (issue #935: the machines held for it)
 		stepped = job.stepped }                             -- (the tick of its last step: the tests count them, issue #815)
 end
 
@@ -6193,6 +6385,7 @@ function M.on_configuration_changed()
 	refresh_providers(s)
 	ensure_patterns(s)
 	s.busy = {}
+	s.hold = nil                                            -- (issue #935)
 	for _, id in pairs(shallow(s.active)) do
 		local job = s.jobs[id]
 		if not job then
@@ -6202,6 +6395,7 @@ function M.on_configuration_changed()
 			--- their jobs); issue #145: a job of an older save that ran on a legacy CPU (the engine removed the CPU with its
 			--- prototype) is queued so too, with its pool and its machines' work: nothing is lost
 			job.cpu, job.group = nil, nil
+			job.claims = nil
 			if job.status == "running" and not job.closing then job.status = "queued" end
 			for _, lease in pairs(shallow(job.leases)) do
 				local step = job.steps[lease.step]
@@ -6431,6 +6625,8 @@ remote.add_interface("gregtorio-me-autocraft", {
 	switch_recipe = function(member, machine, recipe, quality) return switch_recipe(network_of(member), machine, recipe, quality) end,
 	--- (tests, issue #870) the even size of a hand-over that a cap cut
 	even_batch = function(wanted, batch) return M.even_batch(wanted, batch) end,
+	--- (tests, issue #935) the time after which jobs at too few machines take turns, in ticks; nil: M.TURN_TICKS
+	test_turn_ticks = function(ticks) state().turn_ticks = ticks end,
 	cancel = function(id) return M.cancel(id) end,
 	--- issues #904, #916: the steps of a job that wait for a machine or an ingredient (M.wait_details)
 	wait_details = function(id) return M.wait_details(id) end,
