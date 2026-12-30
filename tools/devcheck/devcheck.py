@@ -639,6 +639,30 @@ def check_row_state():
     return ["no row-lack-* text"] if not rows else [f"{k}: {v}" for k, v in rows if not v.strip().endswith(": __1__")]
 
 
+# the attributes of LuaStyle a mod can write at runtime (Factorio 2.1, doc-html/runtime-api.json); a prototype style has others,
+# such as horizontal_padding, and writing one of those ends the game
+LUA_STYLE_KEYS = set("""badge_font badge_horizontal_spacing bar_width bottom_cell_padding bottom_margin bottom_padding cell_padding
+clicked_font_color clicked_vertical_offset color column_alignments default_badge_font_color disabled_badge_font_color disabled_font_color
+draw_grayscale_picture extra_bottom_margin_when_activated extra_bottom_padding_when_activated extra_left_margin_when_activated
+extra_left_padding_when_activated extra_margin_when_activated extra_padding_when_activated extra_right_margin_when_activated
+extra_right_padding_when_activated extra_top_margin_when_activated extra_top_padding_when_activated font font_color height
+horizontal_align horizontal_spacing horizontally_squashable horizontally_stretchable hovered_font_color left_cell_padding
+left_margin left_padding margin maximal_height maximal_width minimal_height minimal_width natural_height natural_width padding
+pie_progress_color rich_text_setting right_cell_padding right_margin right_padding selected_badge_font_color
+selected_clicked_font_color selected_font_color selected_hovered_font_color single_line size stretch_image_to_widget_size
+strikethrough_color top_cell_padding top_margin top_padding use_header_filler vertical_align vertical_spacing
+vertically_squashable vertically_stretchable width""".split())
+
+
+def check_style_keys():
+    """issue #940: the runtime test has no player, so nothing else runs the lines that set the style of a window's element"""
+    bad = []
+    for path in sorted((ROOT / "scripts").rglob("*.lua")):
+        for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            bad += [f"{path.name}:{n}: {key}" for key in re.findall(r"\.style\.(\w+)", line.split("--")[0]) if key not in LUA_STYLE_KEYS]
+    return bad
+
+
 # issue #474: every item of me-network (ME_NETWORK.items) sits in a subgroup of the item group "me-network" (the tab "ME
 # Network", prototypes/network.lua), and so does every recipe of ME_NETWORK.recipes. TAB_ALLOW: the items that may sit
 # elsewhere, item -> reason (none so far).
@@ -861,6 +885,7 @@ def check_map(a, mapfile, textures=None):
     report("icons whose image does not fit their icon_size", icons)
     report("names missing in locale/en", locale)
     report("job rows that cut the state of an ingredient (issue #927)", check_row_state())
+    report("element styles the game does not know at runtime (issue #940)", check_style_keys())
     # issue #487: a key Factorio removed (2.0 -> 2.1): 2.1 refuses a few with an error (a recipe's category, a product's
     # probability, an item's fuel_category, a fluid box's temperatures) and ignores the others: those fail silently
     rows = [r for r in sec.get("REMOVEDKEYS", []) if len(r) > 1]

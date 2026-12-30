@@ -238,6 +238,16 @@ function M.fit_height(player, reserve, max, min)
 	return h
 end
 
+--- Issue #943: the game centres a window when it opens; one that grows later grows downwards only. Moves the window up when
+--- `height` GUI pixels from its top end below the player's screen; the title bar stays on the screen.
+function M.keep_on_screen(player, frame, height)
+	local at = frame.location
+	local ok, screen, scale = pcall(function() return player.display_resolution.height, player.display_scale end)
+	if not (ok and type(screen) == "number" and at) then return end
+	local y = math.max(0, math.floor(screen - height * scale))
+	if (at.y or at[2]) > y then frame.location = { x = at.x or at[1], y = y } end
+end
+
 --------------------------------------------------------------------------------
 --- Issues #176 and #177: in remote view (a space platform: defines.controllers.remote) the hand holds nothing and
 --- player.get_main_inventory() is nil. The pane then shows the character's inventory (player_inventory) with the game's

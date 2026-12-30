@@ -646,7 +646,7 @@ local CRAFT = { fixed = 420, quality = 36, rows_min = 4, rows_max = 8, keep = 10
 --- the lines of text of the plan line by the preview's reason (M.craft_preview; estimated from the texts, a script cannot
 --- measure them); any other: one. `loop`: further lines, for the names of a loop
 local PLAN_LINES = { ["too-many"] = 2, ["no-cpu"] = 3, ["no-pattern"] = 2, ["cpu-too-small"] = 3, ["no-free-cpu"] = 2,
-	["cpu-not-allowed"] = 3, ["too-complex"] = 3, loop = 3, merge = 3 }
+	["cpu-not-allowed"] = 3, ["too-complex"] = 2, loop = 2, merge = 2 }
 
 --- Issue #931: the layout of the Crafting tab for the player's screen. `extra`: the height of the group tabs and of the
 --- wireless window's button (nil: 0); `lines`: the lines the plan line needs (nil: 1). Returns { rows = the most rows of the
@@ -698,6 +698,22 @@ function M.fit_crafting(player, st, frame, shown, lines)
 	end
 end
 
+--- Issue #943: moves the window up when the Crafting tab's content grew past the bottom of the screen. Only when its height
+--- changed since the last look (or after a change of the tab), so a window the player moved down stays there.
+function M.settle_crafting(player, st, frame, shown, lines)
+	local top = M.top_extra(player, st, frame)
+	local fit = M.craft_layout(player, top, lines)
+	local slots, cpus = #G.find(frame, "fork_me_plan_grid").children, G.find(frame, "fork_me_plan_cpus")
+	local pane = G.find(frame, "fork_me_plan_pane")
+	--- (the text about the CPUs: three lines and the gap above it)
+	local plan = pane and pane.visible and math.min(fit.plan, math.ceil(slots / COLUMNS) * 40 + (cpus.visible and 66 or 0)) or 0
+	local height = CRAFT.fixed - (#picker.qualities() > 1 and 0 or CRAFT.quality) + top + math.min(fit.list, math.ceil(shown / COLUMNS) * 40 + 8) + plan
+		+ (math.min(lines or 1, fit.lines) - 1) * CRAFT.line
+	if st.tall == height then return end
+	st.tall = height
+	G.keep_on_screen(player, frame, height)
+end
+
 local function build_crafting(tab, player)
 	G.label(tab, "", WIDTH, nil, "fork_me_craft_info")
 	scroll_table(tab, "fork_me_craft_grid", COLUMNS, M.craft_rows(player) * 40 + 8)
@@ -736,9 +752,10 @@ local function build_crafting(tab, player)
 	pane.visible = false
 	local box = pane.add{ type = "flow", direction = "vertical" }
 	box.style.vertical_spacing = 6
-	G.label(box, "", 40 * COLUMNS, nil, "fork_me_plan_cpus").visible = false
+	--- (issue #942: the ingredients first, right under "Taken from storage:"; many CPUs fill the pane)
 	local plan = box.add{ type = "table", name = "fork_me_plan_grid", column_count = COLUMNS, style = "filter_slot_table" }
 	plan.visible = false
+	G.label(box, "", 40 * COLUMNS, nil, "fork_me_plan_cpus").visible = false
 end
 
 --- Issue #878: the groups of the jobs tab, in their order, and the number of automation jobs above which that group starts
@@ -847,6 +864,7 @@ function M.refresh_groups(st, frame, groups, chosen)
 		tooltip = { "fork-me-terminal.group-all-tooltip" }, tags = G.act("term_group", { group = false, what = "all" }) }
 	all.toggled = chosen == nil
 	all.style.width, all.style.height = size, size
+	all.style.left_padding, all.style.right_padding = 0, 0                         -- (issue #940: a small tab cut "All" to "A..")
 	for _, name in ipairs(groups) do
 		local b = row.add{ type = "sprite-button", sprite = "item-group/" .. name, style = "filter_group_button_tab_slightly_larger",
 			tooltip = prototypes.item_group[name].localised_name, tags = G.act("term_group", { group = name, what = name }) }
@@ -1045,6 +1063,7 @@ local function refresh_storage(player, st, frame, net)
 		items = list
 	end
 	local n = math.min(#items, MAX_BUTTONS)
+	if n == 0 then status.caption = { next(net.items) and "fork-me-terminal.no-match" or "fork-me-terminal.empty" } end   -- (issue #944)
 	--- issue #544: the second number of a slot (Factorio 2.1's secondary_number, above the stored amount): what the network's
 	--- jobs are crafting of that key
 	local crafting = autocraft.crafting_amounts(net)
@@ -1094,7 +1113,6 @@ local function refresh_storage(player, st, frame, net)
 	grid.clear()
 	status.visible = false
 	if #items == 0 then
-		status.caption = { "fork-me-terminal.empty" }
 		status.visible = true
 	elseif total > MAX_BUTTONS then
 		status.caption = { "fork-me-terminal.too-many", MAX_BUTTONS, total }
@@ -1279,6 +1297,7 @@ local function refresh_crafting(st, frame, net, player, chosen)
 		plan_grid.visible = false
 		G.find(frame, "fork_me_plan_cpus").visible = false
 		button.enabled = false
+		M.settle_crafting(player, st, frame, #shown)
 		return
 	end
 	pick.sprite = d.sprite
@@ -1315,7 +1334,7 @@ local function refresh_crafting(st, frame, net, player, chosen)
 		st.plan_of = plan_of
 		pane.scroll_to_top()
 	end
-	if st.plan_shown == psig then return end
+	if st.plan_shown == psig then return M.settle_crafting(player, st, frame, #shown, lines) end
 	st.plan_shown = psig
 	if p.reason == "bad-amount" then plan_label.caption = { "fork-me-craft.bad-amount" }
 	elseif p.reason == "too-many" then plan_label.caption = { "fork-me-craft.error-too-many", autocraft.MAX_TEXT }
@@ -1324,12 +1343,15 @@ local function refresh_crafting(st, frame, net, player, chosen)
 	elseif p.reason == "cpu-too-small" or p.reason == "no-free-cpu" or p.reason == "cpu-not-allowed" then
 		plan_label.caption = { "fork-me-craft.error-" .. p.reason, G.fmt(p.bytes), G.fmt(p.biggest or 0) }
 	elseif p.reason == "missing" or p.reason == "too-complex" then
-		local text = { "", { p.too_complex and "fork-me-gui.plan-too-complex" or "fork-me-gui.plan-missing" } }
-		if next(p.loops) then text[#text + 1] = { "fork-me-craft.plan-loop", autocraft.name_list(p.loops, 4) } end
+		--- (issue #940: a note comes before the part that introduces the slots below)
+		local text = { "" }
+		if next(p.loops) then text[2], text[3] = { "fork-me-craft.plan-loop", autocraft.name_list(p.loops, 4) }, " " end
+		text[#text + 1] = { p.too_complex and "fork-me-gui.plan-too-complex" or "fork-me-gui.plan-missing" }
 		plan_label.caption = text
-	elseif p.merge then plan_label.caption = { "", { "fork-me-gui.plan-ok", p.runs, p.steps }, " ",
-		{ "fork-me-craft.plan-merge" } }                           -- (issue #418)
-	else plan_label.caption = { "fork-me-gui.plan-ok", p.runs, p.steps } end
+	else
+		plan_label.caption = { "", { "fork-me-gui.plan-ok", p.runs, p.steps }, " ",
+			p.merge and { "", { "fork-me-craft.plan-merge" }, " " } or "", { "fork-me-gui.plan-takes" } }      -- (merge: issue #418)
+	end
 	plan_label.tooltip = lines and plan_label.caption or ""         -- (issue #931: a small screen may cut a long one)
 	local cpus = G.find(frame, "fork_me_plan_cpus")
 	M.plan_cpus(cpus, p)
@@ -1348,6 +1370,7 @@ local function refresh_crafting(st, frame, net, player, chosen)
 	add(p.reserve, nil, { "fork-me-gui.uses-tooltip" })
 	plan_grid.visible = #plan_grid.children > 0
 	if pane then pane.visible = plan_grid.visible or cpus.visible end
+	M.settle_crafting(player, st, frame, #shown, lines)
 end
 
 --- Issue #350: the CPU drop-down of the crafting tab: "Automatic" and the CPUs that can take the job now (big enough,
@@ -1399,9 +1422,10 @@ function M.plan_cpus(label, p)
 			local list = groups[which]
 			if n[which] > 1 then list[#list + 1] = ", " end
 			list[#list + 1] = M.cpu_name(c)
-		elseif n[which] == 5 then
-			groups[which][#groups[which] + 1] = ", ..."
 		end
+	end
+	for which, list in pairs(groups) do
+		if n[which] > 4 then list[#list + 1] = { "fork-me-craft.plan-cpus-more", n[which] - 4 } end
 	end
 	local text = { "", { "fork-me-craft.plan-bytes", G.fmt(p.bytes) } }
 	for _, which in ipairs({ "free", "busy", "small" }) do
@@ -1889,6 +1913,8 @@ end)
 
 G.on("term_tab", function(event, player)
 	if event.name ~= defines.events.on_gui_selected_tab_changed then return end
+	local st = st_of(player)
+	if st then st.tall = nil end                                   -- (issue #943: M.settle_crafting looks again)
 	M.refresh(player)
 end)
 

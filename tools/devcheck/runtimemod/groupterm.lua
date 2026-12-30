@@ -107,6 +107,10 @@ return function(H)
 		--- a search that finds nothing in the group: All; cleared: the group again
 		remote.call(GUI, "stand_in_type", WHO, "term_search", "belt")
 		expect(grid() == "transport-belt", "a search for belt in the tab of " .. plate_group .. ": " .. grid())
+		--- issue #944: nothing matches; that is not an empty network
+		remote.call(GUI, "stand_in_type", WHO, "term_search", "zzzz")
+		local none = remote.call(GUI, "stand_in_caption", WHO, "fork_me_status")
+		expect(type(none) == "table" and none[1] == "fork-me-terminal.no-match", "the text of a search without a match: " .. serpent.line(none))
 		remote.call(GUI, "stand_in_type", WHO, "term_search", "")
 		expect(grid() == plate_tab, "the search cleared: " .. grid() .. ", expected " .. plate_tab)
 
