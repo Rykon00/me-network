@@ -1,7 +1,7 @@
 --- Runtime test of me-network issue #906: a crafting job does not fail as "no progress" while its machines are working, or while
 --- the machine it waits for works for another job; a job that is really stuck still fails. Two providers, each with a machine of
 --- crafting speed 1 and a recipe of a minute; both start, then the second one loses its power in the middle of a craft:
----   * A (8 crafts) holds the first machine, B (1 craft of the same) waits for it: both are still running well past the step
+---   * A (8 crafts, handed over one at a time since issue #929) holds the first machine, B (1 craft of the same) waits for it: both are still running well past the step
 ---     at which they failed before, and no craft was finished in between (one craft takes longer than the test watches);
 ---   * C (8 crafts) holds the machine that lost its power, D (1 craft of the same) waits for it: both fail, though the machine
 ---     still shows the progress of its unfinished craft.
@@ -109,7 +109,9 @@ return function(H)
 		elseif st.phase == "watch" then
 			if tick < st.at + PAST then return end
 			expect(sc.on.products_finished == 0 and sc.on.crafting_progress > 0, "the powered machine finished a craft meanwhile (the test shows nothing)")
-			expect(job("A").status == "running" and not job("A").closing and job("A").wait == "crafting", "its machine is working: " .. seen("A"))
+			--- (issue #929: of its 8 crafts of a minute it holds one or two, for the rest it waits for its own busy machine)
+			expect(job("A").status == "running" and not job("A").closing and job("A").wait == "machine" and job("A").leases == 1,
+				"its machine is working: " .. seen("A"))
 			expect(job("B").status == "running" and not job("B").closing and job("B").wait == "machine", "the machine works for A: " .. seen("B"))
 			expect(stuck("C"), "its machine has no power, yet it goes on: " .. seen("C"))
 			expect(stuck("D"), "the machine it waits for has no power, yet it goes on: " .. seen("D"))

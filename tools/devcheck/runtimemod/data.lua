@@ -383,6 +383,53 @@ do
 			ingredients = { { type = "item", name = "iron-plate", amount = 1 } }, results = { { type = "item", name = category .. "-item", amount = 1 } } } })
 end
 
+--- issue #929 (slowbatch.lua): slow recipes (9.15 s and 30 s a craft), for a machine of one tile, one with fluid boxes and a furnace, all
+--- without power
+do
+	local prefix = "zz-devcheck-929"
+	local list = {}
+	local function machine(name, from, small)
+		local m = table.deepcopy(data.raw["assembling-machine"][from] or data.raw.furnace[from])
+		m.name = prefix .. "-" .. name
+		m.crafting_categories = { prefix .. "-" .. name }
+		m.crafting_speed = 1
+		m.energy_source = { type = "void" }
+		m.minable = nil
+		m.next_upgrade = nil
+		m.fast_replaceable_group = nil
+		if small then
+			m.collision_box, m.selection_box = { { -0.3, -0.3 }, { 0.3, 0.3 } }, { { -0.5, -0.5 }, { 0.5, 0.5 } }
+			m.fluid_boxes = nil
+		end
+		list[#list + 1] = { type = "recipe-category", name = m.name }
+		list[#list + 1] = m
+	end
+	machine("machine", "assembling-machine-1", true)
+	machine("fluid-machine", "chemical-plant")
+	machine("furnace-machine", "stone-furnace")
+	local function item(name)
+		list[#list + 1] = { type = "item", name = prefix .. "-" .. name, icon = "__base__/graphics/icons/iron-plate.png", stack_size = 200 }
+	end
+	local function recipe(name, time, amount, raw, water, by)
+		item(name)
+		if not raw then item(name .. "-raw") end
+		local ingredients = { { type = "item", name = raw or prefix .. "-" .. name .. "-raw", amount = amount } }
+		if water then ingredients[2] = { type = "fluid", name = "water", amount = water } end
+		list[#list + 1] = { type = "recipe", name = prefix .. "-" .. name, enabled = true, energy_required = time, ingredients = ingredients,
+			categories = { prefix .. (by or water and "-fluid-machine" or "-machine") },
+			results = { { type = "item", name = prefix .. "-" .. name, amount = amount } } }
+	end
+	recipe("crafting", 9.15, 1)
+	recipe("processing", 9.15, 1)
+	recipe("fluid", 9.15, 1, nil, 50)                       -- (its boxes hold 4 crafts)
+	recipe("locked", 9.15, 1)
+	recipe("tagged", 9.15, 1, "zz-devcheck-tagged-wall")
+	recipe("furnace", 9.15, 1, nil, nil, "-furnace-machine")
+	recipe("part", 30, 4)
+	recipe("long", 30, 1)
+	data:extend(list)
+end
+
 --- issue #916 (waitlack.lua): a machine with fluid boxes, without power, and a recipe that takes 50 water
 do
 	local category = "zz-devcheck-916"

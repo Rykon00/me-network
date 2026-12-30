@@ -60,7 +60,7 @@ M.blueprint_hooks = {}
 local STEP_TICKS = 20           -- a job is stepped at most this often
 local STEP_OPS = 6              -- machine hand-overs / collections per job and step (base CPU)
 local MAX_CATCH_UP = 3          -- steps' worth of operations a late job may make at once
-local MAX_BATCH = 16            -- crafts handed to one machine at once
+local MAX_BATCH = 16            -- crafts handed to one machine or chest at once (more to a fast machine, fewer to a slow one: M.machine_batch)
 local PROVIDER_SCAN_TICKS = 2   -- one provider rescan this often (8 per 20 ticks before issue #5)
 local STALL_STEPS = 900         -- steps without progress (5 minutes) until a job fails
 local KEEP_FINISHED_TICKS = 5 * 60 * 60
@@ -630,19 +630,21 @@ end
 --- min(100, ceil(1.166 x the machine's crafting speed / the recipe's time) + 1). So one craft always fits, two do unless the
 --- recipe says otherwise, and a fast machine takes more. Only an item that does not stack at all (LuaItemPrototype.stackable: an armor with a grid, not an item with a stack size of 1) never goes
 --- above one. M.recipe_slots: per recipe name (per load; prototypes do not change while the game runs) its own multiplier
---- (false: the engine's rule by speed) and its amount of each item ingredient; nil for a recipe that is not there.
+--- (false: the engine's rule by speed) and its amount of each item ingredient (`fluids`: of each fluid one, for M.runs_of);
+--- nil for a recipe that is not there.
 M.RECIPE_SLOTS = {}
 function M.recipe_slots(recipe)
 	local f = M.RECIPE_SLOTS[recipe]
 	if f == nil then
 		local proto = prototypes.recipe[recipe]
 		if proto then
-			local amounts = {}
+			local amounts, fluid_amounts = {}, {}
 			for _, i in pairs(proto.ingredients) do
-				if i.type == "item" then amounts[i.name] = (amounts[i.name] or 0) + i.amount end
+				local list = i.type == "item" and amounts or fluid_amounts
+				list[i.name] = (list[i.name] or 0) + i.amount
 			end
 			local own = proto.overload_multiplier
-			f = { mult = own and own > 0 and own or false, amounts = amounts }
+			f = { mult = own and own > 0 and own or false, amounts = amounts, fluids = fluid_amounts }
 		else
 			f = false
 		end
@@ -3153,7 +3155,10 @@ local function start_lease(s, job, step_index, machine, batch, map)
 		--- issue #159: from the input's own key first, then the other temperatures it takes; the box gets their mean
 		--- temperature (all in the recipe's range)
 		local keys, have = pool_keys(job, i.key, i.name, i.flex, i.lo, i.hi)
-		local give = math.min(i.capacity, need_amount + math.max(0, math.min(FLUID_MARGIN, have - need_amount)))
+		--- (issue #929: the margin only out of what the step's later runs do not need. A job has one margin per fluid, and every
+		--- machine took one along: the last run then lacked a hundredth of a unit until one of them was done)
+		local spare = have - need_amount - (step.runs - step.issued - batch) * i.amount
+		local give = math.min(i.capacity, need_amount + math.max(0, math.min(FLUID_MARGIN, spare)))
 		local parts, left, heat = {}, give, 0
 		for _, k in ipairs(keys) do
 			local n = math.min(left, job.pool[k] or 0)
@@ -3448,7 +3453,7 @@ local function set_wait(job, wait)
 	job.wait = wait
 end
 
---- Issue #557: the crafts a machine gets at one hand-over: MAX_BATCH, or more when it crafts that many in less than
+--- Issue #557: the crafts a machine gets at one hand-over: MAX_BATCH (fewer of a slow recipe: BATCH_SECONDS below), or more when it crafts that many in less than
 --- BATCH_STEPS steps of a job (its crafting speed with modules, quality and Acceleration Cards, LuaEntity.crafting_speed, and
 --- the recipe's time): a fast machine finished 16 crafts long before the job's next step collected them and handed out more,
 --- and idled. The pool, the stack of each input and of the output limit it further (the hand-over). A recipe it does not know
@@ -3478,11 +3483,51 @@ function M.crafts_per_tick(machine, step)
 	return speed / (t * 60), recipe
 end
 
---- (the second and third value, issue #815: the machine's crafts per tick and its recipe's name, for M.slot_runs)
-function M.machine_batch(machine, step)
+--- Issue #929: and no more than the crafts of about BATCH_SECONDS. 16 crafts of a slow recipe are minutes of work in advance:
+--- 60 crafts of 9 s went to 4 machines while 5 more stood free. Only where M.top_up tops the machine up while it works: where
+--- it does not (M.topped_up), a small hand-over would only make the machine wait for the next one more often. One craft is
+--- enough for a recipe of more than 20 s: M.top_up brings the next one in the second half of the craft (two at the hand-over
+--- would double the time of 9 crafts at 9 machines: docs/PERFORMANCE.md).
+M.BATCH_SECONDS = 20
+
+--- does M.top_up refill a machine with this step from the provider `prov` (its unit number)? Not with a lock mode (one
+--- hand-over per release), not with an ingredient with data, and not for a lease of before the provider was noted in it
+function M.topped_up(s, prov, step)
+	local p = prov and s and s.providers[prov]
+	if not p or p.lock then return false end
+	for _, ing in pairs(step_ingredients(step)) do
+		if ing.type == "item" and with_data(ing.name) then return false end
+	end
+	return true
+end
+
+--- the runs of a step that hold `crafts` crafts of the machine's recipe. A crafting pattern's run is one craft; a processing
+--- pattern's may be several, or only a part of one (a pattern of 1 plate at a recipe that takes 4: with a single run the
+--- machine never starts). The second value: the crafts of one run. nil: the pattern has an ingredient that the recipe has not.
+function M.runs_of(crafts, step, recipe)
+	if step.kind == "crafting" then return crafts, 1 end
+	local f = M.recipe_slots(recipe)
+	local per                                              -- crafts per run, by the ingredient that gives the fewest
+	for _, ing in pairs(f and step_ingredients(step) or {}) do
+		local a = (ing.type == "fluid" and f.fluids or f.amounts)[ing.name]
+		if not a or a <= 0 then return nil end
+		per = math.min(per or math.huge, ing.amount / a)
+	end
+	if not per then return nil end
+	return math.max(1, math.ceil(crafts / per - 1e-6)), per
+end
+
+--- (the second and third value, issue #815: the machine's crafts per tick and its recipe's name, for M.slot_runs. `prov`: the
+--- unit number of the provider the hand-over comes from. The fourth value, issue #929: the crafts of one run when the hand-over
+--- is one of a slow recipe, limited by time; else nil)
+function M.machine_batch(machine, step, s, prov)
 	local r, recipe = M.crafts_per_tick(machine, step)
 	if not r then return MAX_BATCH, nil, recipe end
-	return math.max(MAX_BATCH, math.ceil(r * M.BATCH_STEPS * STEP_TICKS)), r, recipe
+	local most = math.max(MAX_BATCH, math.ceil(r * M.BATCH_STEPS * STEP_TICKS))
+	local crafts = math.max(1, math.ceil(r * 60 * M.BATCH_SECONDS - 1e-6))
+	local runs, per = M.runs_of(crafts, step, recipe)
+	if runs and runs < most and M.topped_up(s, prov, step) then return runs, r, recipe, per end
+	return most, r, recipe
 end
 
 --- Issue #815: the runs of a step whose item ingredients fit into the input slots of its machine, at most `batch`: per
@@ -3616,7 +3661,7 @@ function M.unblock(job, net, lease)
 	return true
 end
 
---- Issue #557: top up a lease whose machine still works: when less than half a hand-over (M.machine_batch) is left of it, more
+--- Issue #557: top up a lease whose machine still works: when at most half a hand-over (M.machine_batch) is left of it, more
 --- runs go in (the products made so far are collected first, so the output slot has room), as far as the pool, the input
 --- slots and the output slot allow, and what it made so far counts as done. A fast machine then never waits for the job's
 --- next step. Issue #752: also for a crafting pattern with fluid ingredients (the fluid boxes are refilled by their index,
@@ -3643,31 +3688,42 @@ function M.top_up(job, net, lease, step, s)
 	if not inp then return false end
 	local ingredients = step_ingredients(step)
 	local fb = fluid_in and M.T.boxes(m) or nil
-	local want, rate, recipe = M.machine_batch(m, step)
+	local want, rate, recipe, slow = M.machine_batch(m, step, s, lease.prov)
 	if fluid_in then want = fluid_batch_limit(map, want) end
 	--- the runs the machine still has: a crafting lease counts its crafts, a processing lease what lies in the machine
-	local left
+	local left, exact                                      -- (`exact`: without the rounding to whole runs)
 	if processing then
 		left = math.huge
 		for _, ing in pairs(ingredients) do
 			if ing.type == "item" then
 				if with_data(ing.name) or not N.item_exists(ing.name) then return false end
-				left = math.min(left, math.floor(inp.get_item_count{ name = ing.name, quality = ing.quality or "normal" } / ing.amount))
+				left = math.min(left, inp.get_item_count{ name = ing.name, quality = ing.quality or "normal" } / ing.amount)
 			end
 		end
 		for _, i in pairs(fluid_in and map.inputs or EMPTY_MAP.inputs) do
 			local f = i.index <= #fb and fb[i.index] or nil
-			left = math.min(left, math.floor((f and f.name == i.name and f.amount or 0) / i.amount + 1e-9))
+			left = math.min(left, (f and f.name == i.name and f.amount or 0) / i.amount + 1e-9)
 		end
 		if left == math.huge then return false end
+		left, exact = math.floor(left), left
 	else
 		left = lease.runs - (m.products_finished - lease.finished0)
 	end
-	if left * 2 > want then
+	--- Issue #929: a slow recipe's hand-over is a few crafts, down to one, so the craft the machine works on counts by what is
+	--- still to do of it. With whole crafts a machine with one craft per hand-over was never topped up and stood still after
+	--- each until the job's next step; and a processing pattern's was topped up as soon as its first craft began, before the
+	--- free machines had got their first.
+	local rest, more = left, want - left
+	if slow then
+		local now = m.crafting_progress
+		rest = processing and exact + (now > 0 and (1 - now) / slow or 0) or left - now
+		more = math.max(math.ceil(1 / slow - 1e-6), want - math.ceil(rest))
+	end
+	if rest * 2 > want then
 		M.note_early(job, m, step, left)
 		return false
 	end
-	local add = math.min(want - left, step.runs - step.issued)
+	local add = math.min(more, step.runs - step.issued)
 	for _, ing in pairs(ingredients) do
 		if ing.type == "item" then
 			if with_data(ing.name) or not N.item_exists(ing.name) then return false end
@@ -4031,7 +4087,7 @@ local function job_step(s, job, work)
 							end
 						end
 					else
-						local share, rate, recipe = M.machine_batch(machine, step)                             -- (issue #557)
+						local share, rate, recipe = M.machine_batch(machine, step, s, chest and chest.prov)    -- (issues #557, #929)
 						local wanted = math.min(batch, share)
 						batch = M.slot_runs(wanted, ingredients, rate, recipe)                                 -- (issue #815)
 						batch = M.out_runs(batch, products)             -- the products must fit into the output slots

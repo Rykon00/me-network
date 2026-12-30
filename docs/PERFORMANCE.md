@@ -5593,6 +5593,50 @@ At most once per job and step (every 20 ticks).
 
 Regressions beyond the noise: 0.
 
+## Hand-overs of slow recipes are limited by time (issue #929)
+
+**What changed.** A machine got up to 16 crafts at a hand-over whatever they took. Now it gets the crafts of about 20 s
+(`M.BATCH_SECONDS`), at least one, where it is topped up while it works (`M.topped_up`). The top-up of such a machine counts the craft
+it works on by what is still to do of it, so a machine with a single craft gets the next one in the second half of it. A hand-over
+also takes its fluid margin only out of what the later runs do not need.
+
+**A single craft per hand-over.** 9 machines (one tile, no power), a recipe of 25 s, a CPU without co-processors, in real time; other
+running jobs that wait for a machine take their turns (at most two jobs are stepped per tick, so with more than 40 a job is stepped
+less often than every 20 ticks). Ticks for the whole job, Factorio 2.1.28 headless:
+
+| crafts | other jobs | optimum | one, topped up only by whole crafts | two at least | one, the next in the second half (this change) |
+|---|---|---|---|---|---|
+| 27 | 0 | 4500 | 4630 | 4550 | 4550 |
+| 27 | 100 | 4500 | 4690 | 4640 | 4640 |
+| 27 | 200 | 4500 | 4780 | 4680 | 4680 |
+| 9 | 0 | 1500 | 1550 | 3030 | 1550 |
+
+Without the top-up a machine stood still for 1.8 to 3.2 % of the time; two crafts at least close that gap but double the time of a small order.
+
+**A second job at the same machines.** 9 machines, 9.15 s per craft, a second job of 10 crafts started 60 ticks after the first (measured
+with the crafts sped up to 45 ticks, converted to seconds):
+
+| crafts of the first job | first job, main / #929 | second job's first craft, main / #929 | second job done, main / #929 |
+|---|---|---|---|
+| 60 | 140 / 63 s | 2 / 47 s | 92 / 75 s |
+| 100 | 140 / 108 s | 2 / 87 s | 92 / 116 s |
+| 144 | 144 / 144 s | 128 / 128 s | 218 / 157 s |
+| 200 | 214 / 201 s | 132 / 181 s | 222 / 209 s |
+
+**The whole mod.** `bench --check` against main (8e3419c), sizes 100, 1000 and 5000, three rounds in turns, Ryzen 7 9800X3D (Windows 11,
+other Factorio processes running):
+
+| | main | #929 |
+|---|---|---|
+| 100: script avg / p99 ms | 0.117 / 0.91 | 0.108 / 0.87 |
+| 1000: script avg / p99 ms | 0.206 / 1.06 | 0.211 / 1.15 |
+| 5000: script avg / p99 ms | 0.594 / 1.92 | 0.577 / 1.85 |
+| 5000: ticks over 5 ms | 3 ± 1 | 3 ± 0.5 |
+| 5000: Lua alloc KB per tick | 53.71 | 52.98 |
+| every size: items/s, fluid/s, provider crafts/s, latencies, starved arrivals | | identical |
+
+Regressions beyond the noise: 0.
+
 ## What a plan lacks, without trying every combination (issue #932)
 
 **What changed.** With a raw material missing below n levels of two patterns each, the planner tried 2^n combinations, stopped at
