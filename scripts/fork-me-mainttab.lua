@@ -48,7 +48,7 @@ local BELOW, PLAIN = { 1, 0.65, 0.25 }, { 1, 1, 1 }     -- the stock's colour be
 --- the statuses with a short text of their own ([fork-me-maint-tab] short-*); another one shows its full text, cut
 local SHORT = {}
 for _, s in ipairs({ "stocked", "pending", "no-pattern", "no-cpu", "cpu-too-small", "no-free-cpu", "cpu-not-allowed", "too-many",
-	"bad-amount", "stock-changed", "failed", "disabled", "no-power", "no-controller", "conflict" }) do SHORT[s] = true end
+	"bad-amount", "stock-changed", "failed", "too-complex", "disabled", "no-power", "no-controller", "conflict" }) do SHORT[s] = true end
 --- the reasons a network does not work: their full text is [fork-me-net] status-*
 local NET = { ["no-power"] = true, ["no-controller"] = true, ["conflict"] = true }
 
@@ -101,6 +101,7 @@ function M.reason(row, status, id, off, cpus, below)
 		tip = status == "pending" and text("tip-pending") or status == "disabled" and off
 			or NET[status] and { "fork-me-net.status-" .. status } or { "fork-me-circuit.maintainer-" .. status, autocraft.MAX_TEXT }
 		short = SHORT[status] and text("short-" .. status) or tip
+		if status == "too-complex" then tip = autocraft.with_missing(tip, row.missing, LISTED) end       -- (issue #932)
 		if status == "no-cpu" or status == "no-free-cpu" then
 			local total, free = cpus()
 			tip = { "", tip, "\n", text("tip-cpus", total, free) }

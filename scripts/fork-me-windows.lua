@@ -3409,7 +3409,8 @@ remote.add_interface("gregtorio-me-gui", {
 		while root and queue[i] do
 			for _, c in pairs(queue[i].children) do
 				if c.type == "sprite-button" then
-					out[#out + 1] = { sprite = c.sprite, number = c.number, secondary_number = c.secondary_number, enabled = c.enabled }
+					out[#out + 1] = { sprite = c.sprite, number = c.number, secondary_number = c.secondary_number, enabled = c.enabled,
+						tooltip = c.tooltip }
 				end
 				queue[#queue + 1] = c
 			end

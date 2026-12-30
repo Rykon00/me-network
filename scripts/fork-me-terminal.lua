@@ -394,7 +394,8 @@ end
 
 --- The crafting tab's preview for `amount` of `key`: { ok, reason, runs, steps, reserve = { key -> n },
 --- missing = { key -> n }, loops, cpus, free, bytes, cpu_list }. reason: "no-network", "bad-amount", "no-cpu",
---- "missing", "no-pattern", "cpu-too-small" (no CPU is big enough), "no-free-cpu" (those that are, are busy) or nil
+--- "too-complex" (issue #932: the plan was stopped at its limit; `too_complex`, and `unplanned` = { key -> n }, what it did not
+--- get to), "missing", "no-pattern", "cpu-too-small" (no CPU is big enough), "no-free-cpu" (those that are, are busy) or nil
 --- when it can start. Issue #6: `bytes` is the crafting storage the job needs, `cpu_list` the CPUs of the network in
 --- the order a job takes them (autocraft.cpu_list: fits, free). Issue #350: a CPU whose mode takes only automation's
 --- requests is no CPU for the player ("cpu-not-allowed" when only such CPUs are free and big enough).
@@ -402,7 +403,7 @@ function M.craft_preview(terminal, key, amount)
 	local net, why = network(terminal)
 	if not net then return { ok = false, reason = "no-network", why = why } end
 	local total, free = autocraft.cpu_summary(net)
-	local out = { ok = false, cpus = total, free = free, reserve = {}, missing = {}, loops = {}, runs = 0, steps = 0 }
+	local out = { ok = false, cpus = total, free = free, reserve = {}, missing = {}, loops = {}, unplanned = {}, runs = 0, steps = 0 }
 	amount = math.floor(tonumber(amount) or 0)
 	--- (issue #750: the limit of an order shows in the plan line with its number, before the Craft button is pressed)
 	if amount > (autocraft.is_fluid(key) and autocraft.MAX_FLUID_AMOUNT or autocraft.MAX_AMOUNT) then
@@ -412,6 +413,7 @@ function M.craft_preview(terminal, key, amount)
 	local plan = amount >= 1 and autocraft.plan(net, key, amount) or nil
 	if not plan then out.reason = "bad-amount" return out end
 	out.reserve, out.missing, out.loops = plan.reserve or {}, plan.missing or {}, plan.loops or {}
+	out.unplanned, out.too_complex = plan.unplanned or {}, plan.too_complex
 	out.runs, out.steps = plan.runs or 0, #(plan.steps or {})
 	out.bytes, out.cpu_list = plan.bytes, plan.bytes and autocraft.cpu_list(net, plan.bytes, nil, key) or {}
 	local fits, free, barred, biggest = false, false, false, 0
@@ -424,7 +426,7 @@ function M.craft_preview(terminal, key, amount)
 	end
 	out.biggest = biggest
 	if plan.no_pattern then out.reason = "no-pattern"
-	elseif not plan.ok then out.reason = "missing"
+	elseif not plan.ok then out.reason = plan.too_complex and "too-complex" or "missing"
 	elseif total == 0 then out.reason = "no-cpu"
 	elseif not fits then out.reason = "cpu-too-small"
 	elseif not free then out.reason = barred and "cpu-not-allowed" or "no-free-cpu"
@@ -642,9 +644,9 @@ end
 local CRAFT = { fixed = 420, quality = 36, rows_min = 4, rows_max = 8, keep = 108, plan_min = 48, plan_max = 8 * 40, line = 20,
 	button = 34 }
 --- the lines of text of the plan line by the preview's reason (M.craft_preview; estimated from the texts, a script cannot
---- measure them); any other: one
+--- measure them); any other: one. `loop`: further lines, for the names of a loop
 local PLAN_LINES = { ["too-many"] = 2, ["no-cpu"] = 3, ["no-pattern"] = 2, ["cpu-too-small"] = 3, ["no-free-cpu"] = 2,
-	["cpu-not-allowed"] = 3, loop = 4, merge = 3 }
+	["cpu-not-allowed"] = 3, ["too-complex"] = 3, loop = 3, merge = 3 }
 
 --- Issue #931: the layout of the Crafting tab for the player's screen. `extra`: the height of the group tabs and of the
 --- wireless window's button (nil: 0); `lines`: the lines the plan line needs (nil: 1). Returns { rows = the most rows of the
@@ -1301,9 +1303,11 @@ local function refresh_crafting(st, frame, net, player, chosen)
 	end
 	for k, n in pairs(p.reserve) do psig[#psig + 1] = "r" .. k .. "=" .. n end
 	for k, n in pairs(p.missing) do psig[#psig + 1] = "m" .. k .. "=" .. n end
+	for k in pairs(p.loops) do psig[#psig + 1] = "l" .. k end
+	for k, n in pairs(p.unplanned) do psig[#psig + 1] = "u" .. k .. "=" .. n end
 	psig = table.concat(psig, ",")
-	local lines = p.reason and PLAN_LINES[p.reason] or p.reason == "missing" and next(p.loops) and PLAN_LINES.loop
-		or p.ok and p.merge and PLAN_LINES.merge or nil             -- (nil: one)
+	local lines = p.reason and PLAN_LINES[p.reason] or p.ok and p.merge and PLAN_LINES.merge or nil     -- (nil: one)
+	if (p.reason == "missing" or p.reason == "too-complex") and next(p.loops) then lines = (lines or 1) + PLAN_LINES.loop end
 	M.fit_crafting(player, st, frame, #shown, lines)
 	--- issue #931: another item or amount shows its plan from the top; a refresh of the same one leaves the scroll bar alone
 	local plan_of = st.pick .. "|" .. tostring(st.amount)
@@ -1319,8 +1323,8 @@ local function refresh_crafting(st, frame, net, player, chosen)
 	elseif p.reason == "no-pattern" then plan_label.caption = { "fork-me-craft.error-no-pattern" }
 	elseif p.reason == "cpu-too-small" or p.reason == "no-free-cpu" or p.reason == "cpu-not-allowed" then
 		plan_label.caption = { "fork-me-craft.error-" .. p.reason, G.fmt(p.bytes), G.fmt(p.biggest or 0) }
-	elseif p.reason == "missing" then
-		local text = { "", { "fork-me-gui.plan-missing" } }
+	elseif p.reason == "missing" or p.reason == "too-complex" then
+		local text = { "", { p.too_complex and "fork-me-gui.plan-too-complex" or "fork-me-gui.plan-missing" } }
 		if next(p.loops) then text[#text + 1] = { "fork-me-craft.plan-loop", autocraft.name_list(p.loops, 4) } end
 		plan_label.caption = text
 	elseif p.merge then plan_label.caption = { "", { "fork-me-gui.plan-ok", p.runs, p.steps }, " ",
@@ -1335,10 +1339,12 @@ local function refresh_crafting(st, frame, net, player, chosen)
 		for k in pairs(list) do keys[#keys + 1] = k end
 		table.sort(keys)
 		for _, k in ipairs(keys) do
-			G.slot(plan_grid, k, list[k], nil, style, tip)
+			G.slot(plan_grid, k, list[k], nil, style, type(tip) == "function" and tip(k) or tip)
 		end
 	end
-	add(p.missing, "red_slot_button", { "fork-me-gui.missing-tooltip" })
+	--- (issue #932: a missing item with a pattern is one whose patterns need the item itself)
+	add(p.missing, "red_slot_button", function(k) return { p.loops[k] and "fork-me-gui.missing-loop-tooltip" or "fork-me-gui.missing-tooltip" } end)
+	add(p.unplanned, "yellow_slot_button", { "fork-me-gui.unplanned-tooltip" })
 	add(p.reserve, nil, { "fork-me-gui.uses-tooltip" })
 	plan_grid.visible = #plan_grid.children > 0
 	if pane then pane.visible = plan_grid.visible or cpus.visible end
@@ -1380,7 +1386,7 @@ end
 --- Issue #6: the line under the plan: the bytes the job needs and the CPUs of the network (free ones that fit, busy
 --- ones that fit, those that are too small)
 function M.plan_cpus(label, p)
-	if not (p.bytes and p.reason ~= "missing" and p.reason ~= "no-pattern" and p.reason ~= "bad-amount" and p.cpu_list and #p.cpu_list > 0) then
+	if not (p.bytes and p.reason ~= "missing" and p.reason ~= "too-complex" and p.reason ~= "no-pattern" and p.reason ~= "bad-amount" and p.cpu_list and #p.cpu_list > 0) then
 		label.visible = false
 		return
 	end
@@ -2080,6 +2086,16 @@ G.on("term_amount", function(event, player, el)
 	M.refresh(player)
 end)
 
+--- the message of the Craft button when no job started: autocraft.start's reason and plan
+function M.refusal(why, plan)
+	if why == "missing" then return { "fork-me-craft.plan-missing", autocraft.item_list(plan.missing, 8) } end
+	if why == "too-complex" then return autocraft.with_missing({ "fork-me-craft.error-too-complex" }, plan.missing, 8) end     -- (issue #932)
+	if why == "cpu-too-small" or why == "no-free-cpu" or why == "cpu-not-allowed" then
+		return { "fork-me-craft.error-" .. why, G.fmt(plan.bytes), G.fmt(plan.biggest or 0) }
+	end
+	return { "fork-me-craft.error-" .. why, autocraft.MAX_TEXT }                -- (issue #750: "too-many" names the limit)
+end
+
 G.on("term_craft", function(event, player)
 	local st = st_of(player)
 	if not (st and st.pick) then return end
@@ -2089,13 +2105,7 @@ G.on("term_craft", function(event, player)
 	if id then
 		player.print({ d.fluid and "fork-me-craft.started-fluid" or "fork-me-craft.started", st.amount, d.localised_name })
 		st.jobs_shown = nil
-	elseif why == "missing" then
-		player.print({ "fork-me-craft.plan-missing", autocraft.item_list(plan.missing, 8) })
-	elseif why == "cpu-too-small" or why == "no-free-cpu" or why == "cpu-not-allowed" then
-		player.print({ "fork-me-craft.error-" .. why, G.fmt(plan.bytes), G.fmt(plan.biggest or 0) })
-	else
-		player.print({ "fork-me-craft.error-" .. why, autocraft.MAX_TEXT })     -- (issue #750: "too-many" names the limit)
-	end
+	else player.print(M.refusal(why, plan)) end
 	M.refresh(player)
 end)
 
@@ -2208,6 +2218,11 @@ remote.add_interface("gregtorio-me-terminal", {
 	problem = function(terminal) return problem(terminal) end,
 	--- the crafting tab: preview and the Craft button; the jobs tab; the cells tab
 	craft_preview = function(terminal, key, amount) return M.craft_preview(terminal, key, amount) end,
+	--- issue #932 (tests): the Craft button's message when it starts no job (nil: it started one)
+	craft_refusal = function(terminal, key, amount)
+		local id, why, plan = M.start_craft(terminal, key, amount)
+		return not id and M.refusal(why, plan) or nil
+	end,
 	--- issue #844 (tests): the craft amount the crafting tab of player `index` (or a stand-in's) holds
 	player_amount = function(index) local st = state()[index] return st and st.amount end,
 	--- issue #896 (tests): the items of the Crafting tab for a search text and a quality filter { cmp, name }: { { key, craft,

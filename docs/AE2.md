@@ -313,8 +313,9 @@ tabs (the Patterns tab is the **ME Pattern Terminal** since issue #130, below):
   with a short message that says why. What you take out appears there at once.
   "Store item in hand" stores the cursor. Amounts are shown as 999, 1.2k, 12k, 1.5M, 2.5G everywhere.
 * **Crafting:** every item and fluid a pattern can make, in the same grid (the picked one in yellow). Pick one,
-  enter the amount: the plan preview lists the crafts and steps, and as slot buttons what is **missing** (red) and
-  what is taken from storage. **Craft** starts the job (see **Autocrafting** below). A large plan scrolls in an area of its
+  enter the amount: the plan preview lists the crafts and steps, and as slot buttons what is **missing** (red), what was
+  **not planned** because the plan was too big (yellow, issue #932) and what is taken from storage. **Craft**
+  starts the job (see **Autocrafting** below). A large plan scrolls in an area of its
   own (issue #931), missing ingredients first; the picked item, the amount, the CPU choice, the Craft button and the "Ready"
   line always show, and the list above keeps at least four rows, so another item can be picked. How high the two are depends
   on your screen and UI scale: 8 rows of craftable items on a 1080p screen at 100 %, 4 at 150 %. On a small screen (under 800
@@ -1892,7 +1893,8 @@ Step by step:
 5. Open the ME Terminal, tab **Crafting**: every item and fluid a pattern can make is listed
    (also at 0 in stock). Click one, enter an amount (items, or fluid units), and read the plan preview:
    `Ready: 12 crafts in 3 steps` with what is taken from storage, or the **missing** items and fluids as
-   red slot buttons. With something missing the Craft button stays disabled. Click **Craft**; the job
+   red slot buttons (see **Several patterns for one item** for what the list says, and for a plan that is too big).
+   With something missing the Craft button stays disabled. Click **Craft**; the job
    appears in the **Jobs** tab (and in the window of the CPU that runs it) with its progress and a
    **Cancel** button.
 6. The result goes into network storage as it is made (issue #602, as in GT New Horizons' AE2: a job of 1000 items does not
@@ -2154,6 +2156,19 @@ If several patterns make the same item or fluid, they are tried in **pattern ord
 first, within a provider by slot. The planner takes the first pattern whose plan needs nothing missing, else the
 first one. Equal patterns in two providers are one pattern: its machines are pooled.
 
+**What a plan lacks** (issue #932): when no pattern of an item works, the list shows what its **first** pattern lacks, down to
+the raw materials. So it names what you have to get, also below several levels with two or more patterns each. An item with a
+pattern is in it only when its patterns need the item itself (a **loop**, for example plates from an ingot and the ingot from
+plates): the plan line names the loop and the tooltip of the slot says so. Put some of the item into the network then, or take
+one of the patterns out.
+
+**A plan that is too big:** a plan stops after 3000 looks at an ingredient, or 40 levels below the item, to protect the game's
+speed. The plan line then says "The plan is too big and was stopped, so this list is incomplete". What it did not get to is
+**not planned** (yellow slots): these items have a pattern and are not in storage in the amount needed, whether they can be made
+is not known. Red slots are really missing. Craft some of the intermediates first, the plan is smaller then. The message of the Craft
+button, an ME Level Maintainer and a Crafting Card say it too, and the ME Circuit Interface (**Missing for crafting**) sends only
+what is really missing. Many patterns for the same intermediates make a plan big, most of all patterns that lead in a circle.
+
 ### Rules for pattern machines
 
 * **Dedicate them to the network.** While a job runs the CPU puts ingredients into the machine
@@ -2407,6 +2422,7 @@ What the window says:
 | Waiting for a free Crafting CPU that is big enough for the job | the CPUs that could take the job are busy |
 | Waiting: the job is bigger than every Crafting CPU of this network | add crafting storage (or keep a smaller amount) |
 | Cannot craft the difference, missing: ... | the plan lacks raw materials; it tries again every 5 seconds |
+| The plan for the difference is too big and was stopped | the plan reached its limit (see **Several patterns for one item**; issue #932); what is known to be missing follows. Craft intermediates first or set a smaller batch; it tries again every 5 seconds |
 | No pattern for this item or fluid | no usable encoded pattern for it in a provider of the network |
 | Switched off by the circuit condition | the circuit or the logistic condition does not hold (see below) |
 | The ME Controller has no power / Not connected to an ME network | the network does not work; the maintainer sleeps until it does |
@@ -2986,8 +3002,29 @@ expected value; fluid amounts stay fractional (14.4 molten tin per craft is plan
 Other products of a recipe (by-products) are not credited to the plan (they may not appear),
 they simply end in storage. If a resource has several patterns the first one in pattern order
 (provider priority, provider built first, slot) that needs nothing missing is used, else the first. Loops (a resource that needs itself) count as missing and
-are named in the message. Work is capped at 3000 plan nodes / depth 40 (reported as missing);
-amounts up to 2 147 483 647 items or fluid units per order (issue #750; what a job can really hold is its Crafting CPU's bytes). Items with tags (cells, fluid drive items) are
+are named in the message. Work is capped at 3000 plan nodes / depth 40. At the cap (issue #932) a key is still taken from
+storage, and one without a pattern is still missing, but one with a pattern goes into `plan.unplanned` instead of being
+expanded; the plan has `too_complex`, and `M.start` refuses it with "too-complex" ("missing" otherwise). `M.lacks` gives what
+such a start really lacked (the notes for the circuit interface and the ME Logistic Interface).
+
+An alternative that is tried (`ctx.alt` > 0) stops at its first lack and is undone; only the first pattern of a key whose
+patterns all failed is planned to the end, to report what it lacks. Without more, a lack below n levels with 2 patterns each
+would still be found 2^n times. Two things in `M.lack` keep the planner from it, and neither may refuse a plan that the plain
+search finds (the planner is greedy: with *less* in stock it may find a plan it does not find with more, so "it failed with
+more" proves nothing):
+
+* **The bound** (`M.lack.most`): the most of a key there can be, what is stored plus what each pattern could make if its
+  ingredients were used for nothing else (the least solution over all keys below it; unlimited where a loop of patterns feeds
+  itself). A pattern that needs more of an ingredient is not tried. Worked out after 8 failed alternatives and for at most 400
+  keys per plan.
+* **Known failures** (`M.lack.known`): the same key and amount failed already, and everything the attempts read is as it was: per
+  key the surplus and the stock (or enough for all that was asked, then and now), the loops (`path`), and the depth limit out of
+  reach.
+
+A step that lacks something leaves a surplus that no storage covers (`ctx.phantom`): the bound and the known failures are
+dropped then. A kept plan that rests on the bound is made anew when one of the keys the bound rests on grows (`ctx.proof`).
+
+Amounts go up to 2 147 483 647 items or fluid units per order (issue #750; what a job can really hold is its Crafting CPU's bytes). Items with tags (cells, fluid drive items) are
 never counted as stock, so a job cannot strip their contents.
 
 The result is a list of steps (recipe, runs) in dependency order and the resources taken from
@@ -3353,7 +3390,10 @@ step, no free slot), a third job is refused (issue #6), and a Quantum CPU put in
 A circuit interface wired to a pole must carry exactly the network's items and floored fluids (500.5 water
 is 500), then only its two filters, then follow 25 more plates. In the mode "Missing for crafting" (issue #809,
 `circuitmissing.lua`) it must send the 10 plates a maintainer's start lacks, 6 once 4 arrived and nothing once all are
-there, keep the mode through a blueprint, a paste and a clone, and round a missing fluid up. The settings of a maintainer (a fluid, 1234,
+there, keep the mode through a blueprint, a paste and a clone, and round a missing fluid up. The lack of a plan and its limit
+(issue #932, `planlimit.lua`): chains with two patterns per level must lack their raw material alone (nothing of it, a part of it,
+a loop among the patterns, one stock shared by all levels), and a tree above the node limit must say so in the preview, the
+window, the button's message, a maintainer, a Crafting Card and the circuit signals. The settings of a maintainer (a fluid, 1234,
 circuit), a circuit interface (two filters) and a fluid interface (export water 2345) must be blueprint
 tags, come back on the entities built from that blueprint and revived, and be copied by settings paste and
 by cloning. `devcheck.py migrate` checks a job started by the old version.
