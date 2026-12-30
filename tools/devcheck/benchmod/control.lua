@@ -2138,7 +2138,7 @@ local function time_preview(b, tag, t, amount, extra)
 	for _ = 1, 5 do remote.call(TERM, "craft_preview", b.terminal, t.key, amount) end
 	q.stop()
 	q.divide(5)
-	local status = pre.reason == "missing" and "missing" or (pre.reason == "no-pattern" and "no-pattern" or "ok")
+	local status = pre.reason == "too-complex" and "limit" or pre.reason == "missing" and "missing" or pre.reason == "no-pattern" and "no-pattern" or "ok"
 	local missing, names = 0, {}
 	for k in pairs(pre.missing or {}) do
 		missing = missing + 1
@@ -2192,6 +2192,9 @@ local function planner_probe(b)
 			local p = remote.call(AC, "plan", b.anchor, key, amount, true)
 			local d = p and { ok = p.ok, missing = p.missing, reserve = p.reserve, pids = p.pids, runs = p.runs, steps = p.steps,
 				loops = p.loops, bytes = p.bytes, no_pattern = p.no_pattern } or "nil"
+			--- (issue #932: apart from the digest, it says why two versions' plans differ)
+			log("DEVCHECK-BENCH-PLANSTATE " .. key .. " " .. amount .. " " .. (p and (p.ok and "complete" or p.too_complex and "limit"
+				or "lack") or "none") .. " " .. tostring(p and p.nodes))
 			log("DEVCHECK-BENCH-PLANDIGEST " .. key .. " " .. amount .. " " .. serpent.line(d, { comment = false, sortkeys = true, numformat = "%.10g" }))
 		end
 	end
