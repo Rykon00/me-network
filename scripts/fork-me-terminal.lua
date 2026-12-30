@@ -1574,12 +1574,12 @@ local function job_sig(j)
 			for _, m in ipairs(w.machines) do waits = waits .. "," .. m.entity end
 		end
 	end
-	return waits .. "/" .. j.id .. ":" .. j.status .. ":" .. tostring(j.wait) .. ":" .. j.done .. "/" .. j.total .. (j.reason and ":r" or "")
+	return waits .. "/" .. j.id .. "x" .. j.amount .. ":" .. j.status .. ":" .. tostring(j.wait) .. ":" .. j.done .. "/" .. j.total .. (j.reason and ":r" or "")
 		.. (j.active and ":a" or "")
 end
 M.job_sig = job_sig
 
---- Issue #878: what of a job's row (M.job_row) can change, set on its elements in place: the done amount, the progress bar,
+--- Issue #878: what of a job's row (M.job_row) can change, set on its elements in place: the amounts, the progress bar,
 --- the status and the Cancel button (shown while the job is queued or running). Nothing when its signature is the same.
 function M.job_row_update(row, j)
 	local sig = job_sig(j)
@@ -1588,7 +1588,12 @@ function M.job_row_update(row, j)
 	tags.sig = sig
 	row.tags = tags
 	local c = row.children
-	local button, bar, status, cancel = c[1], c[3], c[4], c[5]
+	local button, name, bar, status, cancel = c[1], c[2], c[3], c[4], c[5]
+	--- (issue #947: the amount grows when another order joins the job)
+	G.slot_amount(button, j.item, j.amount)
+	local d = autocraft.describe(j.item)
+	name.caption = { "", G.fmt(j.amount), " ", d and d.localised_name or j.item }
+	name.tooltip = name.caption
 	--- issue #544: the second number is what is done of the amount (its share of the runs)
 	if j.total > 0 and j.done > 0 then
 		button.secondary_number = math.floor(j.amount * math.min(j.done, j.total) / j.total)
@@ -1620,9 +1625,8 @@ function M.job_row(parent, j, index)
 	local row = parent.add{ type = "flow", direction = "horizontal", index = index, tags = { job = j.id } }
 	row.style.vertical_align = "center"
 	row.style.horizontal_spacing = 6
-	local d = autocraft.describe(j.item)
 	G.slot(row, j.item, j.amount)
-	row_label(row, { "", G.fmt(j.amount), " ", d and d.localised_name or j.item }, 140)
+	row_label(row, "", 140)
 	local bar = row.add{ type = "progressbar", value = 0 }
 	bar.style.width = 90
 	local status = row_label(row, "", 160)
