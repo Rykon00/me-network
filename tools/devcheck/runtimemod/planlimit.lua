@@ -309,6 +309,19 @@ return function(H)
 		expect(m and m.status == "too-complex", "the level maintainer's status: " .. line(m and { m.status, m.missing }))
 		expect(part(status, "fork-me-circuit.maintainer-too-complex") and part(status, "fork-me-craft.plan-missing"),
 			"the level maintainer's text: " .. line(status))
+		--- issue #939: the row of its window has a short text (the window is as wide as it), the reason is in the tooltip
+		local inv = game.create_inventory(10)
+		remote.call(GUI, "stand_in", WHO, { main = inv, index = 9932, gui = true })
+		remote.call(GUI, "stand_in_open_entity", WHO, sc.maint)
+		local row = remote.call(GUI, "stand_in_caption", WHO, "fork_me_maint_row_1")
+		local tip = remote.call(GUI, "stand_in_caption", WHO, "fork_me_maint_row_1", "tooltip")
+		expect(part(row, "fork-me-maint-tab.short-too-complex") and not part(row, "fork-me-circuit.maintainer-too-complex"),
+			"the row of the level maintainer's window is short: " .. line(row))
+		expect(part(tip, "fork-me-circuit.maintainer-too-complex") and part(tip, "fork-me-craft.plan-missing"),
+			"its tooltip has the whole reason: " .. line(tip))
+		remote.call(GUI, "stand_in_close_window", WHO, false)
+		remote.call(GUI, "stand_in_forget", WHO)
+		inv.destroy()
 		expect(b.craft == "too-complex", "the export bus's Crafting Card: " .. tostring(b.craft))
 		expect((sent[c.lack] or 0) >= 7 and table_size(sent) == 1, "the circuit interface sends the " .. c.lack .. " alone: " .. line(sent))
 		finish()

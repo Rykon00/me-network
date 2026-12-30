@@ -646,7 +646,7 @@ local CRAFT = { fixed = 420, quality = 36, rows_min = 4, rows_max = 8, keep = 10
 --- the lines of text of the plan line by the preview's reason (M.craft_preview; estimated from the texts, a script cannot
 --- measure them); any other: one. `loop`: further lines, for the names of a loop
 local PLAN_LINES = { ["too-many"] = 2, ["no-cpu"] = 3, ["no-pattern"] = 2, ["cpu-too-small"] = 3, ["no-free-cpu"] = 2,
-	["cpu-not-allowed"] = 3, ["too-complex"] = 3, loop = 3, merge = 3 }
+	["cpu-not-allowed"] = 3, ["too-complex"] = 2, loop = 2, merge = 2 }
 
 --- Issue #931: the layout of the Crafting tab for the player's screen. `extra`: the height of the group tabs and of the
 --- wireless window's button (nil: 0); `lines`: the lines the plan line needs (nil: 1). Returns { rows = the most rows of the
@@ -847,6 +847,7 @@ function M.refresh_groups(st, frame, groups, chosen)
 		tooltip = { "fork-me-terminal.group-all-tooltip" }, tags = G.act("term_group", { group = false, what = "all" }) }
 	all.toggled = chosen == nil
 	all.style.width, all.style.height = size, size
+	all.style.horizontal_padding = 0                               -- (issue #940: a small tab cut "All" to "A..")
 	for _, name in ipairs(groups) do
 		local b = row.add{ type = "sprite-button", sprite = "item-group/" .. name, style = "filter_group_button_tab_slightly_larger",
 			tooltip = prototypes.item_group[name].localised_name, tags = G.act("term_group", { group = name, what = name }) }
@@ -1324,12 +1325,15 @@ local function refresh_crafting(st, frame, net, player, chosen)
 	elseif p.reason == "cpu-too-small" or p.reason == "no-free-cpu" or p.reason == "cpu-not-allowed" then
 		plan_label.caption = { "fork-me-craft.error-" .. p.reason, G.fmt(p.bytes), G.fmt(p.biggest or 0) }
 	elseif p.reason == "missing" or p.reason == "too-complex" then
-		local text = { "", { p.too_complex and "fork-me-gui.plan-too-complex" or "fork-me-gui.plan-missing" } }
-		if next(p.loops) then text[#text + 1] = { "fork-me-craft.plan-loop", autocraft.name_list(p.loops, 4) } end
+		--- (issue #940: a note comes before the part that introduces the slots below)
+		local text = { "" }
+		if next(p.loops) then text[2], text[3] = { "fork-me-craft.plan-loop", autocraft.name_list(p.loops, 4) }, " " end
+		text[#text + 1] = { p.too_complex and "fork-me-gui.plan-too-complex" or "fork-me-gui.plan-missing" }
 		plan_label.caption = text
-	elseif p.merge then plan_label.caption = { "", { "fork-me-gui.plan-ok", p.runs, p.steps }, " ",
-		{ "fork-me-craft.plan-merge" } }                           -- (issue #418)
-	else plan_label.caption = { "fork-me-gui.plan-ok", p.runs, p.steps } end
+	else
+		plan_label.caption = { "", { "fork-me-gui.plan-ok", p.runs, p.steps }, " ",
+			p.merge and { "", { "fork-me-craft.plan-merge" }, " " } or "", { "fork-me-gui.plan-takes" } }      -- (merge: issue #418)
+	end
 	plan_label.tooltip = lines and plan_label.caption or ""         -- (issue #931: a small screen may cut a long one)
 	local cpus = G.find(frame, "fork_me_plan_cpus")
 	M.plan_cpus(cpus, p)

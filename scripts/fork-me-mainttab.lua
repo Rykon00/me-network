@@ -46,9 +46,7 @@ local LISTED = 15                                       -- missing resources a t
 local BELOW, PLAIN = { 1, 0.65, 0.25 }, { 1, 1, 1 }     -- the stock's colour below the target and otherwise
 
 --- the statuses with a short text of their own ([fork-me-maint-tab] short-*); another one shows its full text, cut
-local SHORT = {}
-for _, s in ipairs({ "stocked", "pending", "no-pattern", "no-cpu", "cpu-too-small", "no-free-cpu", "cpu-not-allowed", "too-many",
-	"bad-amount", "stock-changed", "failed", "too-complex", "disabled", "no-power", "no-controller", "conflict" }) do SHORT[s] = true end
+local SHORT = circuit.SHORT
 --- the reasons a network does not work: their full text is [fork-me-net] status-*
 local NET = { ["no-power"] = true, ["no-controller"] = true, ["conflict"] = true }
 

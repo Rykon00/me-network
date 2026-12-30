@@ -1031,13 +1031,23 @@ function M.maintainer_status(entity)
 	return { "fork-me-circuit.maintainer-" .. st, autocraft.MAX_TEXT }     -- (issue #750: "too-many" names the limit)
 end
 
---- Issue #351: a row's status for the window (a LocalisedString), from a row of get_maintainer
+--- the statuses with a short text ([fork-me-maint-tab] short-*), for the rows of the window and of the terminal's tab
+M.SHORT = {}
+for _, st in ipairs({ "stocked", "pending", "no-pattern", "no-cpu", "cpu-too-small", "no-free-cpu", "cpu-not-allowed", "too-many",
+	"bad-amount", "stock-changed", "failed", "too-complex", "disabled", "no-power", "no-controller", "conflict" }) do M.SHORT[st] = true end
+
+--- Issue #351: a row's status for the window and its tooltip (LocalisedStrings), from a row of get_maintainer. Issue #939: the
+--- status is on one line and the window as wide as it, so it is a short text; the tooltip has the whole reason
 function M.row_status(r)
-	if not (r and r.key) then return "" end
+	if not (r and r.key) then return "", "" end
 	local st = r.status or "no-target"
-	if st == "running" then return { "fork-me-circuit.row-running", r.job or "?" } end
-	if st == "missing" then return { "fork-me-circuit.row-missing" } end
-	return { "fork-me-circuit.maintainer-" .. st, autocraft.MAX_TEXT }
+	if st == "running" then return { "fork-me-circuit.row-running", r.job or "?" }, "" end
+	if st == "missing" then
+		return { "fork-me-circuit.row-missing" }, r.missing and { "fork-me-circuit.maintainer-missing", autocraft.item_list(r.missing, 15) } or ""
+	end
+	local full = { "fork-me-circuit.maintainer-" .. st, autocraft.MAX_TEXT }
+	if st == "too-complex" then full = autocraft.with_missing(full, r.missing, 15) end
+	return M.SHORT[st] and { "fork-me-maint-tab.short-" .. st } or full, full
 end
 
 local COMPARATORS = { ">", "<", "=", ">=", "<=", "!=" }

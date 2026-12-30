@@ -1781,7 +1781,9 @@ local function open_maintainer(player, entity, opts)
 		t.add{ type = "flow", name = "fork_me_maint_target_" .. i }
 		G.number_field(t, r.amount or 0, G.act("maint_amount", { row = i }), 90)
 		G.number_field(t, r.batch or 0, G.act("maint_batch", { row = i }), 70)
-		t.add{ type = "label", name = "fork_me_maint_row_" .. i }
+		local status = t.add{ type = "label", name = "fork_me_maint_row_" .. i }
+		status.style.single_line = true
+		status.style.maximal_width = 300                            -- (issue #939)
 	end
 	--- (issue #639: the amounts from the circuit, "craft what the circuit asks" and the conditions are in the panel)
 	content.add{ type = "line" }
@@ -1809,7 +1811,9 @@ function M.refresh_maintainer(player, frame)
 		end
 		local rl = G.find(frame, "fork_me_maint_row_" .. i)
 		if rl then
-			rl.caption = r.key and { "", G.fmt(r.stock or 0), " / ", G.fmt(r.target or r.amount or 0), "  ", circuit.row_status(r) } or ""
+			local short, full = circuit.row_status(r)                 -- (issue #939: the whole reason is in the tooltip)
+			rl.caption = r.key and { "", G.fmt(r.stock or 0), " / ", G.fmt(r.target or r.amount or 0), "  ", short } or ""
+			rl.tooltip = full
 		end
 	end
 	refresh_side(frame, entity)                                -- (issue #639: first, it holds the line below)
@@ -3682,13 +3686,13 @@ remote.add_interface("gregtorio-me-gui", {
 		return el and el.switch_state or false
 	end,
 	--- Issue #651: the caption of the element `element` of the stand-in's open window after a refresh (nil: no such element)
-	stand_in_caption = function(name, element)
+	stand_in_caption = function(name, element, field)
 		local sp = stand_ins[name]
 		if not G.window_of(sp) then return nil end
 		G.refresh_one(sp)
 		local frame = G.window_of(sp)
 		local el = frame and G.find(frame, element)
-		return el and el.caption or nil
+		return el and el[field or "caption"] or nil
 	end,
 	stand_in_sounds = function(name) return stand_ins[name].sounds end,
 	stand_in_forget = function(name) stand_ins[name] = nil stand_in_frames[name] = nil end,
