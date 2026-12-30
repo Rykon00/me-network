@@ -5,6 +5,7 @@
 --- gear. Through a stand-in player with a GUI (the windows' own code):
 ---   * progress: F's row in Player requests is the same element at two reads and its progress bar has grown (rows are updated in
 ---     place while the jobs progress);
+---   * another order joins P (issue #947): its row stays the same element and shows the sum;
 ---   * the per-player switches: "Show finished jobs" off and the Automation group folded in the ME Terminal are the same in the
 ---     Wireless ME Terminal's window (the terminal window on the access point, as the wireless item opens it), and "Show
 ---     automation jobs" off there is kept in the ME Terminal again;
@@ -79,7 +80,7 @@ return function(H)
 			pcall(remote.call, GUI, "stand_in_forget", WHO)
 			if st.inv and st.inv.valid then st.inv.destroy() end
 			me_report("JOBTAB2", "ME Terminal jobs tab: progress, switches across windows, CPU window, a failed job", problems,
-				note or ("a crafted job's row grows in place; Show finished jobs, Show automation jobs and the fold are the same in "
+				note or ("a crafted job's row grows in place, an order that joins a job grows its amount; Show finished jobs, Show automation jobs and the fold are the same in "
 				.. "the terminal and the wireless terminal; the CPU window shows the job with Cancel; a failed job is under Needs "
 				.. "attention, also with Show finished jobs off"))
 		end
@@ -143,7 +144,11 @@ return function(H)
 		if st.phase == "progress2" then
 			local fj = job(st.f)
 			if tick < st.read + 60 or ((fj.done or 0) <= st.d1 and fj.status == "running") then return end
+			expect(start(GEAR, 2, nil) == st.p, "an order of 2 gears did not join P")
 			local _, by = tab()
+			local pr = row_of(by.player, st.p) or {}
+			expect(pr.marked and pr.amount == 3 and type(pr.name) == "table" and pr.name[2] == "3" and line(pr.name_tip) == line(pr.name),
+				"P's row after 2 gears joined its 1: " .. line(pr))
 			local r = row_of(by.player, st.f) or {}
 			expect(r.marked, "F's row was drawn anew while it progressed: " .. line(r))
 			expect((r.value or 0) > st.v1, "F's progress bar did not grow: " .. line({ st.v1, r.value, st.d1, fj.done, fj.total }))

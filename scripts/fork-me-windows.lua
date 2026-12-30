@@ -3533,7 +3533,8 @@ remote.add_interface("gregtorio-me-gui", {
 			for _, row in ipairs(rows.children) do
 				local c = row.children
 				g.rows[#g.rows + 1] = { id = row.tags.job, status = c[4].caption, status_tip = c[4].tooltip, value = c[3].value, cancel = c[5].visible ~= false,
-					cancel_id = c[5].tags.id, marked = rawget(row, "devcheck_mark") == true }
+					cancel_id = c[5].tags.id, marked = rawget(row, "devcheck_mark") == true,
+					amount = c[1].number, name = c[2].caption, name_tip = c[2].tooltip }
 				if mark then rawset(row, "devcheck_mark", true) end
 			end
 			out.groups[#out.groups + 1] = g
