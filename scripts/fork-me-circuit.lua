@@ -326,7 +326,7 @@ local function row_step(e, net, row, budget)
 		row.job, row.status, row.missing, row.retry = id, "running", nil, nil
 	else
 		row.status = why or "failed"
-		row.missing = why == "missing" and plan and plan.missing or nil
+		row.missing = autocraft.lacks(why, plan)
 		row.retry = game.tick + RETRY_TICKS
 	end
 	--- issue #532: what the start lacked, for the ME Logistic Interface (until the try after the next one; `row.noted`: a note
@@ -1023,6 +1023,8 @@ function M.maintainer_status(entity)
 		return { "fork-me-circuit.maintainer-running", job or "?", j and j.done or 0, j and j.total or 0 }
 	elseif st == "missing" and rec.missing then
 		return { "fork-me-circuit.maintainer-missing", autocraft.item_list(rec.missing, 6) }
+	elseif st == "too-complex" then                                              -- (issue #932)
+		return autocraft.with_missing({ "fork-me-circuit.maintainer-too-complex" }, rec.missing, 6)
 	elseif st == "disabled" then
 		return M.off_text(entity)
 	end

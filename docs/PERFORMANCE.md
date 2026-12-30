@@ -5636,3 +5636,58 @@ other Factorio processes running):
 | every size: items/s, fluid/s, provider crafts/s, latencies, starved arrivals | | identical |
 
 Regressions beyond the noise: 0.
+
+## What a plan lacks, without trying every combination (issue #932)
+
+**What changed.** With a raw material missing below n levels of two patterns each, the planner tried 2^n combinations, stopped at
+its 3000 looks and called everything it had not looked at missing. Now an alternative stops at its first lack, one that needs more
+of an ingredient than there can be is not tried (`M.lack.most`), and a failure under the same conditions is remembered
+(`M.lack.known`; see AE2.md, Planning). The bound is worked out after 8 failed alternatives and for at most 400 keys of a plan: over
+the whole pattern graph of Gregtorio it cost about 34 ms. All numbers: Factorio 2.1.28 headless on a Ryzen 7 9800X3D
+(Windows 11), against 8e3419c (`main`).
+
+**The same plans** (`bench --planner-only --compare-plans origin/main`: every recipe of the game as a processing pattern):
+
+| | vanilla | Gregtorio |
+|---|---|---|
+| compared (plans, provider scans, ignored patterns) | 378 | 1339 |
+| differ | 0 | 124 |
+| of these: stopped at the limit on main, complete now | | 37 |
+| of these: stopped at the limit on main and now, another list | | 87 |
+| complete on main and different now | 0 | 0 of 182 |
+
+So the command ends with "PROBLEMS FOUND" for Gregtorio, and each of the 124 is one whose list was wrong on main. The 87 are plans of
+an artificial network, with every recipe at once: many are really larger than the limit, and they now say so.
+
+**Why the limit stays at 3000.** On a sample of 306 plans of that Gregtorio network a limit of 10 000 completes about 18 more, for about
+three times the time of each plan that still does not end.
+
+**The planner's timings** (`bench --planner-only --runs 1`, main and the working copy in turns, three rounds, the median; the
+range over the 5 deepest targets, for 1 and for 100):
+
+| | vanilla, main | vanilla, #932 | Gregtorio, main | Gregtorio, #932 |
+|---|---|---|---|---|
+| 10 plans: fresh ms | 0.14 to 0.50 | 0.21 to 0.37 | 8.6 to 15.8 | 6.2 to 21.1 |
+| 10 plans: refresh ms | 0.028 to 0.091 | 0.029 to 0.056 | 0.089 to 0.149 | 0.061 to 0.164 |
+| 10 failing plans ms | 0.13 to 0.32 | 0.13 to 0.32 | 6.5 to 12.2 | 6.0 to 7.0 |
+| 5 job starts x10 ms | 0.65 to 2.78 | 0.69 to 2.27 | 8.1 to 16.9 | 7.9 to 11.1 |
+| mod heap alive after a collection, MB | 19.6 | 19.6 | 138.8 | 138.4 |
+
+All 10 Gregtorio plans here stop at the limit, on main too. Eight are faster than on main. Two are slower in every round:
+`umv-assembling-machine` x100 (15.8 to 21.1 ms) and `umv-circuit-assembler` x100 (9.8 to 18.4 ms). The vanilla plans never reach the limit;
+their single timings jump by a factor of two between runs of one version.
+
+**The whole mod.** `bench --planner-only --check origin/main --ticks 600`, three rounds in turns (`--check` measures the ME scene
+of 100, 1000 and 5000 blocks also with `--planner-only`):
+
+| script avg / p99 ms | vanilla, main | vanilla, #932 | Gregtorio, main | Gregtorio, #932 |
+|---|---|---|---|---|
+| 1000 | 0.253 / 1.14 | 0.237 / 1.07 | 1.701 / 28.98 | 1.673 / 30.09 |
+| 5000 | 0.714 / 2.01 | 0.725 / 1.91 | 2.835 / 74.47 | 2.756 / 74.56 |
+| 5000: Lua alloc KB per tick | 55.47 | 55.47 | 128.6 | 128.6 |
+| every size: items/s, fluid/s, provider crafts/s, latencies, starved arrivals | | identical | | identical |
+
+Regressions beyond the noise: one in vanilla, 0 with Gregtorio. The one was "gc avg ms" at size 100, 0.0179 to 0.0223 (noise
+0.0027); the allocation per tick is the same, and a second run of that size (`--check origin/main --sizes 100`) has 0.0184 and 0.0191 and no
+regression. With Gregtorio the command also reports jobs of the scene that did not start (`plank`, `primitive-wooden-casing`,
+`rail-chain-signal`: missing), the same ones for main and the working copy.

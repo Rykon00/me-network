@@ -1350,6 +1350,7 @@ RUNTIME_TESTS = (
     ("PERF420", "Performance levers (issue #420)"),
     ("CIRCUITLOCK", "ME Pattern Provider lock by the circuit condition (issue #429)"),
     ("CRAFTLOOP", "Crafting tab: the loop hint of a plan (issue #839)"),
+    ("PLANLIMIT", "Crafting plans: the real lack, and the limit of a plan (issue #932)"),
     ("ADVEMITTER", "ME Advanced Level Emitter (issue #443)"),
     ("VIEWCELL", "View Cells (issue #440)"),
     ("CREATIVECELL", "Creative ME Storage Cell (issue #441)"),
@@ -2433,7 +2434,9 @@ def plan_report(log):
         pl["kept_ms"] = kept.get((pl["key"], pl["amount"]))
     stock = bench_json(log, "PLANSTOCK")
     digests = {f"{m.group(1)} {m.group(2)}": m.group(3) for m in re.finditer(r"DEVCHECK-BENCH-PLANDIGEST (\S+) (\d+) (.*)", log)}
-    return {"plans": plans, "fails": fails, "starts": starts, "stock": stock[0] if stock else None, "digests": digests, "ignored": ignored[0].get("ignored") if ignored else None}
+    states = {f"{m.group(1)} {m.group(2)}": (m.group(3), m.group(4)) for m in re.finditer(
+        r"DEVCHECK-BENCH-PLANSTATE (\S+) (\d+) (\S+) (\S+)", log)}
+    return {"plans": plans, "fails": fails, "starts": starts, "stock": stock[0] if stock else None, "digests": digests, "states": states, "ignored": ignored[0].get("ignored") if ignored else None}
 
 
 # the scene at the maintainer's size (issue #50, #51): `--sizes base` is one network of 2158 members (1767 cables and two
@@ -2699,9 +2702,10 @@ def compare_plans(a):
     plan of its sample (the deepest items and every n-th item of the chain of usable patterns, amounts 1 and 37: fresh plans,
     never a kept one) must be the same: ok, missing, taken from storage, the patterns and their order, runs, loops, bytes.
     Issue #50, lever 6: also what the scan finds at every provider (`provider-N 0`: pattern id, ok, reason and machines per
-    slot) and the network's ignored patterns by reason."""
+    slot) and the network's ignored patterns by reason. Issue #932: the plans that differ are counted by what they were and are
+    (complete, lack = something is missing, limit = stopped at the node or depth limit)."""
     ref_dir = old_tree(a.compare_plans)
-    digests = {}
+    digests, states = {}, {}
     for tag, mod_dir in (("ref", ref_dir), ("wc", None)):
         res = bench_scene(argparse.Namespace(**{**vars(a), "runs": 1, "old_dir": mod_dir}), "planner", 0)
         if not res or not res["runs"] or not res["runs"][0].get("plan"):
@@ -2709,12 +2713,23 @@ def compare_plans(a):
             return 1
         plan = res["runs"][0]["plan"]
         digests[tag] = dict(plan.get("digests") or {})
+        states[tag] = plan.get("states") or {}
         digests[tag]["ignored"] = json.dumps(plan.get("ignored"), sort_keys=True)
     ref, wc = digests["ref"], digests["wc"]
     diff = [k for k in sorted(set(ref) | set(wc)) if ref.get(k) != wc.get(k)]
     scans = sum(1 for k in ref if k.startswith("provider-"))
     print(f"\nplans compared with {a.compare_plans}: {len(ref)} of the reference ({scans} provider scans and the ignored patterns among "
           f"them), {len(wc)} of the working copy, {len(diff)} differ")
+    kinds = {}
+    for k in diff:
+        kinds.setdefault(tuple((states[t].get(k) or ("other", "-"))[0] for t in ("ref", "wc")), []).append(k)
+    for (was, now), keys in sorted(kinds.items()):
+        print(f"  {was} -> {now}: {len(keys)}: {', '.join(keys)}")
+    for t in ("ref", "wc"):
+        count = {}
+        for state, _ in states[t].values():
+            count[state] = count.get(state, 0) + 1
+        print(f"  all plans of {t}: " + ", ".join(f"{n} {s}" for s, n in sorted(count.items())))
     for k in diff[:10]:
         print(f"  {k}:\n    ref {ref.get(k)}\n    wc  {wc.get(k)}")
     ok = not diff and len(ref) > 0 and len(ref) == len(wc)

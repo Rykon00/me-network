@@ -1828,24 +1828,252 @@ local function undo(ctx, mark)
 	ctx.logn = mark
 end
 
+--- (only outside of an alternative that is tried: what is tried stops at its first lack)
 local function add_missing(ctx, key, count)
-	jset(ctx, ctx.missing, key, (ctx.missing[key] or 0) + count)
-	jset(ctx, ctx, "missing_n", ctx.missing_n + count)
+	ctx.missing[key] = (ctx.missing[key] or 0) + count
+	ctx.missing_n = ctx.missing_n + count
+end
+
+--------------------------------------------------------------------------------
+--- Issue #932: a lack does not make a plan explode. An alternative that is tried stops at its first lack, and two things keep
+--- the planner from trying again what cannot work: (M.lack, a table of functions: the main chunk is at Lua's limit of locals)
+---   * the most of a key there can be (`M.lack.most`), an upper bound from the stock: a pattern that needs more of an
+---     ingredient is not tried;
+---   * failures that are known (`M.lack.known`): the same amount of the same key, tried from the same state.
+--- Neither may ever refuse what the planner without them would plan. The planner is greedy (the first pattern that works takes
+--- its stock, whatever comes later), so with less in stock it can find a plan that it does not find with more: a failure says
+--- nothing about another amount, another stock, or other keys on the path (loops), unless the bound says so.
+--------------------------------------------------------------------------------
+M.lack = {
+	AFTER = 8,          -- failed alternatives of a plan before the bound is worked out (most plans have fewer)
+	KEYS = 400,         -- keys the bound is worked out for in one plan, about 2 ms; with more there is no bound (a network
+	                    -- with thousands of patterns below one item: working it out costs more than it saves)
+	KEEP = 8,           -- known failures kept per key
+	WORK = 10000,       -- reads gone through in one plan to note failures; after that no more are noted
+}
+
+--- what the network holds of an ingredient { key, amount, flex } next to its own key: the fluid's other temperatures that fit;
+--- `note`: function(key, count) for each of them
+function M.lack.other_temperatures(ctx, ing, note)
+	local flex, n = ing[3], 0
+	if not (flex and ctx.usable) then return 0 end
+	local list = N.fluid_keys(ctx.net, flex[1])
+	if note and not ctx.fkeys[flex[1]] then ctx.fkeys[flex[1]] = #list end
+	for _, k in ipairs(list) do
+		if k ~= ing[1] and flex_fits(k, flex[1], flex[2], flex[3]) then
+			local have = base_count(ctx.net, k)
+			n = n + have
+			if note then note(k, have) end
+		end
+	end
+	return n
+end
+
+--- how many runs of pattern `def` the bounds of its ingredients allow, and the ingredient that allows the fewest. (Rounded up
+--- by more than the planner's tolerances for fluids add up to in one plan.)
+function M.lack.runs(ctx, def)
+	local cap, least, at = ctx.cap, math.huge, nil
+	local inputs = def_inputs(def)
+	for i = 1, #inputs do
+		local ing = inputs[i]
+		if ing[2] > 0 then
+			local have = cap[ing[1]]
+			if ing[3] then have = have + M.lack.other_temperatures(ctx, ing) end
+			have = have * (1 + 1e-6) + (is_fluid(ing[1]) and 0.01 or 1e-6)
+			local r = math.floor(have / ing[2])
+			if r < least then least, at = r, ing end
+		end
+	end
+	return least, at
+end
+
+--- The most of `key` that a plan of this network can use in all: what is in storage and what every pattern could make of it if
+--- its ingredients were used for nothing else. The least solution of these sums over all keys below `key`: raised from 0, the
+--- keys below first; what still grows after a few rounds (a loop of patterns that feeds itself) counts as unlimited, then two
+--- rounds take back what that raised too far (each round keeps an upper bound). Surplus of earlier steps is covered: it was
+--- made from the same storage. The exception is the surplus of a step that lacks something itself (ctx.phantom).
+--- Unlimited when it would take more than KEYS keys.
+function M.lack.most(ctx, key)
+	local cap = ctx.cap
+	if cap[key] then return cap[key] end
+	if ctx.bounded > M.lack.KEYS then return math.huge end
+	local items, defs = ctx.patterns.items, ctx.patterns.defs
+	local order, base, seen = {}, {}, {}
+	local function visit(k)
+		seen[k] = true
+		ctx.bounded = ctx.bounded + 1
+		if ctx.bounded > M.lack.KEYS then return end
+		base[k] = ctx.phantom[k] and math.huge or ctx.usable and base_count(ctx.net, k) or 0
+		local pids = items[k]
+		for i = 1, pids and #pids or 0 do
+			local inputs = def_inputs(defs[pids[i]])
+			for j = 1, #inputs do
+				local ing = inputs[j][1]
+				if not cap[ing] and not seen[ing] then visit(ing) end
+			end
+		end
+		order[#order + 1] = k
+	end
+	visit(key)
+	if ctx.bounded > M.lack.KEYS then return math.huge end
+	for i = 1, #order do cap[order[i]] = 0 end
+	local function sum(k)
+		local n, pids = base[k], items[k]
+		if n == math.huge then return n end
+		for i = 1, pids and #pids or 0 do
+			local def = defs[pids[i]]
+			local yield = def_yield(def, k)
+			if yield > 0 then n = n + yield * M.lack.runs(ctx, def) end
+		end
+		return n
+	end
+	local round, changed = 0, true
+	while changed do
+		round, changed = round + 1, false
+		for i = 1, #order do
+			local k = order[i]
+			local n = sum(k)
+			if n > cap[k] * (1 + 1e-9) + 1e-9 then
+				cap[k], changed = round > 3 and math.huge or n, true
+			end
+		end
+	end
+	if round > 4 then
+		for _ = 1, 2 do
+			for i = 1, #order do cap[order[i]] = math.min(cap[order[i]], sum(order[i])) end
+		end
+	end
+	return cap[key]
+end
+
+--- Kept plans (issue #50): a pattern was not tried because there cannot be enough of `key`. That holds while the keys this
+--- rests on do not grow in storage: `key`, and for each of its patterns the ingredient that allows the fewest runs.
+function M.lack.proof(ctx, key)
+	local proof = ctx.proof
+	if proof[key] then return end
+	proof[key] = ctx.usable and base_count(ctx.net, key) or 0
+	for _, pid in ipairs(ctx.patterns.items[key] or {}) do
+		local def = ctx.patterns.defs[pid]
+		if def_yield(def, key) > 0 then
+			local _, ing = M.lack.runs(ctx, def)
+			if ing then
+				M.lack.other_temperatures(ctx, ing, function(k, n) ctx.temps[k] = n end)
+				M.lack.proof(ctx, ing[1])
+			end
+		end
+	end
+end
+
+--- can there never be `count` of the ingredient `ing`?
+function M.lack.hopeless(ctx, ing, count)
+	local most = M.lack.most(ctx, ing[1])
+	if most == math.huge then return false end
+	if ing[3] then most = most + M.lack.other_temperatures(ctx, ing) end
+	if count <= most * (1 + 1e-6) + (is_fluid(ing[1]) and 0.01 or 1e-6) then return false end
+	M.lack.other_temperatures(ctx, ing, function(k, n) ctx.temps[k] = n end)
+	M.lack.proof(ctx, ing[1])
+	return true
+end
+
+--- Did every pattern of `key` fail for `count` already, from this state? Each key the attempts read must have the surplus and
+--- the stock it had, or enough for all they asked of it, now as then (every take was whole, as for the kept plans). As to the
+--- path (loops): a key that was on it must be on it, and a key that was crafted must not be. A key whose crafting failed may be
+--- on it or not, both is a lack. Deeper in the tree than then it holds only if the depth limit is still out of reach. What was
+--- read then counts as read now (`ctx.reads`, `ctx.made`, `ctx.asked`).
+function M.lack.known(ctx, key, count, path, depth)
+	local list = ctx.failed[key]
+	if not list then return false end
+	local surplus, stock = ctx.surplus, ctx.stock
+	for i = #list, 1, -1 do
+		local f = list[i]
+		local deep = f.deep + depth - f.depth
+		if f.count == count and (depth == f.depth or f.deep <= MAX_DEPTH and deep <= MAX_DEPTH) then
+			local same, n = true, #f
+			for j = 1, n, 5 do
+				local k = f[j]
+				local on = f[j + 3]                                      -- true: on the path, false: crafted, 0: neither
+				local sur, have = surplus[k] or 0, stock[k] or 0
+				if on ~= 0 and on ~= (path[k] or false) or (sur ~= f[j + 1] or have ~= f[j + 2])
+					and (sur + have < f[j + 4] or f[j + 1] + f[j + 2] < f[j + 4]) then
+					same = false
+					break
+				end
+			end
+			if same then
+				if ctx.alt > 0 then
+					local reads, made, asked, rn = ctx.reads, ctx.made, ctx.asked, ctx.readn
+					for j = 1, n, 5 do
+						rn = rn + 1
+						reads[rn], made[rn], asked[rn] = f[j], f[j + 3] == false, f[j + 4]
+					end
+					ctx.readn = rn
+				end
+				if deep > ctx.deep then ctx.deep = deep end
+				return true
+			end
+		end
+	end
+	return false
+end
+
+--- Every pattern of `key` failed for `count`, and the state is again the one they were tried from: note it, with what they read
+--- since `from` (then each key is once in ctx.reads)
+function M.lack.note(ctx, key, count, path, depth, from)
+	if ctx.nodes > MAX_PLAN_NODES then return end                    -- (they were stopped, they did not fail)
+	ctx.work = ctx.work + ctx.readn - from
+	if ctx.work > M.lack.WORK then return end
+	local reads, made, asked, at, n = ctx.reads, ctx.made, ctx.asked, {}, from
+	local f = { count = count, depth = depth, deep = ctx.deep }
+	for i = from + 1, ctx.readn do
+		local k = reads[i]
+		local j = at[k]
+		if not j then
+			j = #f
+			at[k] = j
+			f[j + 1], f[j + 2], f[j + 3], f[j + 4], f[j + 5] = k, ctx.surplus[k] or 0, ctx.stock[k] or 0, path[k] and true or 0, 0
+		end
+		if made[i] and f[j + 4] == 0 then f[j + 4] = false end
+		f[j + 5] = f[j + 5] + asked[i]
+	end
+	for j = 1, #f, 5 do
+		n = n + 1
+		reads[n], made[n], asked[n] = f[j], f[j + 3] == false, f[j + 4]
+	end
+	ctx.readn = n
+	local list = ctx.failed[key]
+	if not list then
+		list = {}
+		ctx.failed[key] = list
+	end
+	if #list >= M.lack.KEEP then table.remove(list, 1) end
+	list[#list + 1] = f
 end
 
 local need
 
---- make `count` of `key` with one pattern: its ingredients are needed `runs` times
+--- make `count` of `key` with one pattern: its ingredients are needed `runs` times. False: an alternative that is tried lacks
+--- something (what it did is undone by who tried it).
 local function apply_pattern(ctx, pid, key, count, path, depth)
 	local def = ctx.patterns.defs[pid]
+	local trying = ctx.alt > 0
 	local yield, exact = def_yield(def, key)
-	if yield <= 0 then add_missing(ctx, key, count) return end
+	if yield <= 0 then
+		if trying then return false end
+		add_missing(ctx, key, count)
+		return
+	end
 	--- (issue #918: a fluid's tolerance is an amount, the one the hand-over covers, not a share of the yield)
 	local runs = is_fluid(key) and math.ceil((count - M.fluid_slack(yield)) / yield) or math.ceil(count / yield - 1e-9)
 	local inputs = def_inputs(def)
+	if trying and ctx.fails >= M.lack.AFTER then
+		for i = 1, #inputs do
+			if M.lack.hopeless(ctx, inputs[i], inputs[i][2] * runs) then return false end
+		end
+	end
+	local lacked = ctx.missing_n + ctx.unplanned_n
 	for i = 1, #inputs do
 		local ing = inputs[i]
-		need(ctx, ing[1], ing[2] * runs, path, depth + 1, false, ing[3])
+		if need(ctx, ing[1], ing[2] * runs, path, depth + 1, false, ing[3]) == false then return false end
 	end
 	local step = ctx.steps[pid]
 	if not step then
@@ -1858,8 +2086,16 @@ local function apply_pattern(ctx, pid, key, count, path, depth)
 	if exact then                                    -- surplus of a certain yield can be used by later demand
 		local over = runs * yield - count
 		if not is_fluid(key) then over = math.floor(over + 1e-9) end
-		if over > 1e-9 then jset(ctx, ctx.surplus, key, (ctx.surplus[key] or 0) + over) end
+		if over > 1e-9 then
+			jset(ctx, ctx.surplus, key, (ctx.surplus[key] or 0) + over)
+			--- (issue #932: the surplus of a step that lacks something comes from nothing the bound knows; the bound is worked
+			--- out anew, and what failed because of the old one is no longer known)
+			if ctx.missing_n + ctx.unplanned_n > lacked and not ctx.phantom[key] then
+				ctx.phantom[key], ctx.cap, ctx.failed = true, {}, {}
+			end
+		end
 	end
+	return true
 end
 
 --- Issue #159: take up to `count` of another storage key `key` from the stock (as need does for its own key); returns
@@ -1872,6 +2108,10 @@ local function take_stock(ctx, key, count)
 		stock[key] = have
 		ctx.base[key] = have
 	end
+	if ctx.alt > 0 then                                              -- (from the stock alone: only the same stock will do)
+		ctx.readn = ctx.readn + 1
+		ctx.reads[ctx.readn], ctx.made[ctx.readn], ctx.asked[ctx.readn] = key, false, math.huge
+	end
 	jset(ctx, ctx.demand, key, (ctx.demand[key] or 0) + count)
 	if have <= 0 then return count end
 	local t = have < count and have or count
@@ -1883,17 +2123,21 @@ end
 --- `count` of `key` are needed: take from storage, else craft through a pattern. `flex` (issue #159): { fluid name, lo,
 --- hi } of a fluid ingredient without a temperature: after its own key the network's other temperatures of the fluid
 --- in that range are taken (the default first, then from the coldest), before anything is crafted.
+--- Issue #932: while an alternative is tried (ctx.alt > 0) false at the first lack. Otherwise what is lacking is noted:
+--- `missing`, or `unplanned` when the limit of the plan ended the search for it (after the look into the storage).
 function need(ctx, key, count, path, depth, top, flex)
 	ctx.nodes = ctx.nodes + 1
-	if ctx.nodes > MAX_PLAN_NODES or depth > MAX_DEPTH then
-		ctx.too_complex = true
-		add_missing(ctx, key, count)
-		return
+	local trying = ctx.alt > 0
+	if trying then
+		if depth > ctx.deep then ctx.deep = depth end
+		if ctx.nodes > MAX_PLAN_NODES or depth > MAX_DEPTH then return false end
+		ctx.readn = ctx.readn + 1
+		ctx.reads[ctx.readn], ctx.made[ctx.readn], ctx.asked[ctx.readn] = key, false, count * (1 + 1e-9)
 	end
 	if not top then
 		--- the surplus of earlier steps first, then the stock (jset written out, the hot path of a plan; the
 		--- first read of a key takes its stock from the network and keeps what was read in `ctx.base`)
-		local logging = ctx.alt > 0
+		local logging = trying
 		local log, n = ctx.log, ctx.logn
 		local surplus = ctx.surplus
 		local sur = surplus[key]
@@ -1947,33 +2191,52 @@ function need(ctx, key, count, path, depth, top, flex)
 		end
 	end
 	local pids = ctx.patterns.items[key]
-	if not pids then add_missing(ctx, key, count) return end
-	if path[key] then
-		jset(ctx, ctx.loops, key, true)
+	if not pids then
+		if trying then return false end
 		add_missing(ctx, key, count)
 		return
 	end
+	if path[key] then
+		if trying then return false end
+		ctx.loops[key] = true
+		add_missing(ctx, key, count)
+		return
+	end
+	if ctx.nodes > MAX_PLAN_NODES or depth > MAX_DEPTH then
+		ctx.too_complex = true
+		ctx.unplanned[key] = (ctx.unplanned[key] or 0) + count
+		ctx.unplanned_n = ctx.unplanned_n + count
+		return
+	end
 	path[key] = true
+	local ok
 	if #pids == 1 then
-		apply_pattern(ctx, pids[1], key, count, path, depth)
+		ok = apply_pattern(ctx, pids[1], key, count, path, depth)
 	else
 		--- several patterns (in pattern order: provider priority, provider, slot): the first one that needs
 		--- nothing that is missing; each tried from the state before the first (undone)
-		local mark, missing0 = ctx.logn, ctx.missing_n
-		ctx.alt = ctx.alt + 1
-		local chosen
-		for i, pid in ipairs(pids) do
-			undo(ctx, mark)
-			apply_pattern(ctx, pid, key, count, path, depth)
-			if ctx.missing_n == missing0 then chosen = i break end
+		if not M.lack.known(ctx, key, count, path, depth) then
+			local mark, from, deep = ctx.logn, ctx.readn, ctx.deep
+			ctx.alt, ctx.deep = ctx.alt + 1, depth
+			for i = 1, #pids do
+				ok = apply_pattern(ctx, pids[i], key, count, path, depth)
+				if ok then break end
+				undo(ctx, mark)
+				ctx.fails = ctx.fails + 1
+			end
+			ctx.alt = ctx.alt - 1
+			if not ok then M.lack.note(ctx, key, count, path, depth, from) end
+			if deep > ctx.deep then ctx.deep = deep end
+			if not trying then ctx.logn, ctx.readn = mark, from end        -- (nothing undoes what is decided)
 		end
-		if not chosen then
-			undo(ctx, mark)
-			apply_pattern(ctx, pids[1], key, count, path, depth)
-		end
-		ctx.alt = ctx.alt - 1
+		if not (ok or trying) then apply_pattern(ctx, pids[1], key, count, path, depth) end
 	end
 	path[key] = nil
+	if trying then
+		if not ok then return false end
+		ctx.readn = ctx.readn + 1
+		ctx.reads[ctx.readn], ctx.made[ctx.readn], ctx.asked[ctx.readn] = key, true, 0
+	end
 end
 
 local NO_PATTERNS = { items = {}, defs = {}, targets = {}, ignored = { total = 0 } }
@@ -2029,24 +2292,31 @@ local function kept_valid(entry, net, patterns)
 	for name, n in pairs(entry.fkeys or {}) do
 		if #N.fluid_keys(net, name) ~= n then return false end
 	end
+	--- issue #932: what was not tried because there cannot be enough of a key: more in storage could change that
+	for key, was in pairs(entry.proof) do
+		if was < (usable and base_count(net, key) or 0) then return false end
+	end
 	return true
 end
 
 --- a copy of a plan's tables a caller may change (M.start sets `biggest`, a maintainer keeps `missing`)
 local function plan_copy(p)
 	local c = copy_map(p)
-	c.missing, c.loops, c.reserve = copy_map(p.missing), copy_map(p.loops), copy_map(p.reserve)
+	c.missing, c.loops, c.reserve, c.unplanned = copy_map(p.missing), copy_map(p.loops), copy_map(p.reserve), copy_map(p.unplanned)
 	c.steps = { table.unpack(p.steps) }
 	return c
 end
 
 --- Plan `amount` of `key` for the network `net`.
 --- Returns { ok, missing = {key -> count}, loops = {key -> true}, steps = { {pid, def, runs} },
---- reserve = {key -> count taken from storage}, runs, too_complex }. `fresh_only`: never a kept plan (tests).
+--- reserve = {key -> count taken from storage}, runs, too_complex, unplanned = {key -> count} }. `fresh_only`: never a kept
+--- plan (tests). Issue #932: too_complex = the plan is not ok and was stopped at the limit of nodes or depth; `unplanned`: what
+--- has a pattern, is not in storage and was not looked at any more; `missing` never holds such a key's count.
 local function make_plan(s, net, key, amount, fresh_only)
 	local patterns = ensure_patterns(s)[net.id] or NO_PATTERNS
 	if not patterns.items[key] then
-		return { ok = false, missing = { [key] = amount }, loops = {}, steps = {}, reserve = {}, runs = 0, no_pattern = true }
+		return { ok = false, missing = { [key] = amount }, loops = {}, unplanned = {}, steps = {}, reserve = {}, runs = 0,
+			no_pattern = true }
 	end
 	local per = kept_plans[net.id]
 	local id = key .. "|" .. amount
@@ -2060,6 +2330,9 @@ local function make_plan(s, net, key, amount, fresh_only)
 		patterns = patterns, net = net, usable = N.usable(net) and true or false, stock = {}, base = {}, demand = {},
 		surplus = {}, reserve = {}, missing = {}, loops = {}, steps = {}, order = {}, missing_n = 0, nodes = 0,
 		alt = 0, log = {}, logn = 0, fkeys = {},
+		--- (issue #932: M.lack)
+		unplanned = {}, unplanned_n = 0, fails = 0, cap = {}, bounded = 0, work = 0, phantom = {}, proof = {}, temps = {},
+		failed = {}, reads = {}, made = {}, asked = {}, readn = 0, deep = 0,
 	}
 	need(ctx, key, amount, {}, 0, true)
 	local steps, runs = {}, 0
@@ -2070,15 +2343,19 @@ local function make_plan(s, net, key, amount, fresh_only)
 	end
 	local reserve, reserved = {}, 0
 	for k, v in pairs(ctx.reserve) do if v > 0 then reserve[k] = v reserved = reserved + 1 end end
-	local plan = { ok = ctx.missing_n == 0, missing = ctx.missing, loops = ctx.loops, steps = steps,
-		reserve = reserve, runs = runs, too_complex = ctx.too_complex, bytes = plan_bytes(key, amount, steps, reserved),
+	local ok = ctx.missing_n == 0 and ctx.unplanned_n == 0
+	for k, n in pairs(ctx.temps) do ctx.proof[k] = n end
+	local plan = { ok = ok, missing = ctx.missing, unplanned = ctx.unplanned, loops = ctx.loops, steps = steps,
+		reserve = reserve, runs = runs, too_complex = not ok and (ctx.too_complex or ctx.nodes > MAX_PLAN_NODES) or nil,
+		bytes = plan_bytes(key, amount, steps, reserved),
 		nodes = ctx.nodes }
 	if not fresh_only then
 		if not per or table_size(per) >= KEEP_PER_NETWORK then
 			per = {}
 			kept_plans[net.id] = per
 		end
-		per[id] = { patterns = patterns, base = ctx.base, demand = ctx.demand, fkeys = ctx.fkeys, plan = plan }
+		per[id] = { patterns = patterns, base = ctx.base, demand = ctx.demand, fkeys = ctx.fkeys, proof = ctx.proof,
+			plan = plan }
 		return plan_copy(plan)
 	end
 	return plan
@@ -4269,6 +4546,19 @@ M.missing_hooks = {}                         -- functions(net): what the failed 
 --- below are made again; cache: network id -> { ver, gver, upto, totals = { key -> { sum, base } } }; none: no needs
 M.wmiss = { ver = 0, cache = {}, none = {} }
 
+--- What a failed start (M.start's reason and plan) really lacked, for M.note_missing: nil for another reason, or when a plan
+--- stopped at the limit (issue #932) found no lack; what such a plan did not get to is no lack
+function M.lacks(why, plan)
+	if not (plan and (why == "missing" or why == "too-complex") and next(plan.missing)) then return nil end
+	return plan.missing
+end
+
+--- issue #932: `text` (LocalisedString), and what is missing (nil or empty: nothing is known to be)
+function M.with_missing(text, missing, limit)
+	if not (missing and next(missing)) then return text end
+	return { "", text, " ", { "fork-me-craft.plan-missing", M.item_list(missing, limit) } }
+end
+
 --- `owner` (a string naming the block and its row or key), the member `unit` of network `net`: its last start lacked
 --- `missing` ({ key -> count }; nil or empty: nothing, the note goes), noted until tick `upto`
 function M.note_missing(owner, unit, net, missing, upto)
@@ -4348,7 +4638,7 @@ function M.start(entity, key, amount, owner, want, waker)
 	local plan = make_plan(s, net, key, amount)
 	if rescan_plan(s, net, plan) then plan = make_plan(s, net, key, amount) end
 	if plan.no_pattern then return nil, "no-pattern", plan end
-	if not plan.ok then return nil, "missing", plan end
+	if not plan.ok then return nil, plan.too_complex and "too-complex" or "missing", plan end       -- (issue #932)
 	--- issue #418: a player's request joins a player's job for the item that has room (AE2-U's automatic choice puts the busy
 	--- CPU that can merge first; a chosen CPU merges when its job crafts the item)
 	if owner == nil then
@@ -6104,7 +6394,7 @@ function M.after_move()
 end
 
 remote.add_interface("gregtorio-me-autocraft", {
-	--- { ok, missing = {key -> count}, runs, steps, loops, reserve, pids, bytes } or nil
+	--- { ok, missing = {key -> count}, runs, steps, loops, reserve, pids, bytes, too_complex, unplanned } or nil
 	plan = function(entity, key, amount, fresh_only)
 		local net = network_of(entity)
 		local p = net and M.plan(net, key, amount, true, fresh_only)
@@ -6113,7 +6403,7 @@ remote.add_interface("gregtorio-me-autocraft", {
 		for i, st in ipairs(p.steps) do pids[i], runs_of[i] = st.pid, st.runs end
 		return { ok = p.ok, missing = p.missing, runs = p.runs, steps = #p.steps, loops = p.loops,
 			reserve = p.reserve, no_pattern = p.no_pattern, pids = pids, step_runs = runs_of, bytes = p.bytes,
-			too_complex = p.too_complex, nodes = p.nodes }
+			too_complex = p.too_complex, unplanned = p.unplanned, nodes = p.nodes }
 	end,
 	--- issue #50, lever 6 (tests): the machines of each pattern of the network of `entity` as its patterns are now (made
 	--- anew only when a scan found a change): { [pattern id] = { unit numbers } }
