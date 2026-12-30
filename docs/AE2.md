@@ -314,7 +314,12 @@ tabs (the Patterns tab is the **ME Pattern Terminal** since issue #130, below):
   "Store item in hand" stores the cursor. Amounts are shown as 999, 1.2k, 12k, 1.5M, 2.5G everywhere.
 * **Crafting:** every item and fluid a pattern can make, in the same grid (the picked one in yellow). Pick one,
   enter the amount: the plan preview lists the crafts and steps, and as slot buttons what is **missing** (red) and
-  what is taken from storage. **Craft** starts the job (see **Autocrafting** below).
+  what is taken from storage. **Craft** starts the job (see **Autocrafting** below). A large plan scrolls in an area of its
+  own (issue #931), missing ingredients first; the picked item, the amount, the CPU choice, the Craft button and the "Ready"
+  line always show, and the list above keeps at least four rows, so another item can be picked. How high the two are depends
+  on your screen and UI scale: 8 rows of craftable items on a 1080p screen at 100 %, 4 at 150 %. On a small screen (under 800
+  pixels at your UI scale) the item group tabs are in one row of smaller buttons. The line above the list counts the patterns
+  the network cannot use; point at it for the reasons.
   An item is there **once**, whatever the number of qualities the network has patterns for (issue #896; a fluid once per
   temperature, as in Storage). Its **numbers** are sums over the qualities it can be crafted in: the large one what the network
   holds of them, the other one what running jobs still craft; the tooltip lists both per quality. (A quality that is only in
@@ -2331,7 +2336,8 @@ group).
   no crafting storage").
 * **The plan preview** in the terminal's Crafting tab shows the bytes the job needs and the CPUs of the network: those
   that can take it now, those big enough but busy, those too small (each with its number, size, bytes and
-  co-processors). The Craft button is off when no CPU can take it now.
+  co-processors). The Craft button is off when no CPU can take it now. This text scrolls together with the ingredients below
+  it (issue #931).
 * **The CPU window** (click any block of the CPU): status, size, crafting storage used by its job and total,
   co-processors and speed, monitors, the mode (**Requests**, issue #350), and the job with its progress and **Cancel**.
 * **ME Crafting Monitor:** shows the item or fluid the CPU is crafting and the amount still to make on its face: it

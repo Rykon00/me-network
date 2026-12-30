@@ -630,17 +630,70 @@ function M.sort_captions(frame, p)
 	G.find(frame, "fork_me_kind").caption = { "fork-me-gui.kind-" .. p.kind }
 end
 
---- Issue #751: the rows of the Crafting tab's grid of craftable items, by the player's screen: CRAFT_ROWS_MAX where the
---- window fits with them (a 1080p screen at 100 % and 125 % UI scale), fewer on a smaller screen (720 GUI pixels: 6), never
---- fewer than the 4 it had. CRAFT_RESERVE is what the window has besides the grid: its title bar, the network line, the
---- search row, the tab headers, the tab's info line, the pick row, the plan's lines and three rows of the plan's grid.
---- (issue #770, measured in a client at 150 % UI scale: the window is 461 pixels high besides the grid with a plan of one
---- row of slots and its CPU line, so 500 leaves room for a second row; issue #896: 36 more for the row of the CPU and the
---- Craft button, which a game with qualities has below the amount and the quality)
-local CRAFT_ROWS_MIN, CRAFT_ROWS_MAX, CRAFT_RESERVE, CRAFT_RESERVE_QUALITY = 4, 8, 500, 36
-function M.craft_rows(player)
-	local reserve = CRAFT_RESERVE + (#picker.qualities() > 1 and CRAFT_RESERVE_QUALITY or 0)
-	return math.floor(G.fit_height(player, reserve, CRAFT_ROWS_MAX * 40, CRAFT_ROWS_MIN * 40) / 40)
+--- Issues #751, #931: the heights in the Crafting tab. The list of craftable items and the pane of the plan (its CPU line and
+--- its ingredients) share what the player's screen leaves beside the rest of the window, so the window fits whatever is picked.
+--- * fixed: the rest of the window in GUI pixels, measured in a client (issue #931): the title bar, the network line (three
+---   lines of text), the search row, the tab headers, the info line (two lines), the pick row, a plan line of one line and the
+---   gaps. `quality`: of these, the row of the CPU and the Craft button, which only a game with qualities has (issue #896).
+---   Not in it: the item group tabs (#848), the wireless window's mode button and further lines of the plan line.
+--- * rows_min to rows_max: the list's rows, 8 on a 1080p screen at 100 % and 125 % UI scale, 4 on 720 GUI pixels
+--- * keep: what the list leaves for the plan before it takes another row; plan_min / plan_max: the pane's limits (plan_min: a
+---   row of slots; a screen too small for it and 4 rows of the list does not fit the window)
+local CRAFT = { fixed = 420, quality = 36, rows_min = 4, rows_max = 8, keep = 108, plan_min = 48, plan_max = 8 * 40, line = 20,
+	button = 34 }
+--- the lines of text of the plan line by the preview's reason (M.craft_preview; estimated from the texts, a script cannot
+--- measure them); any other: one
+local PLAN_LINES = { ["too-many"] = 2, ["no-cpu"] = 3, ["no-pattern"] = 2, ["cpu-too-small"] = 3, ["no-free-cpu"] = 2,
+	["cpu-not-allowed"] = 3, loop = 4, merge = 3 }
+
+--- Issue #931: the layout of the Crafting tab for the player's screen. `extra`: the height of the group tabs and of the
+--- wireless window's button (nil: 0); `lines`: the lines the plan line needs (nil: 1). Returns { rows = the most rows of the
+--- list, list = its height, plan = the height of the plan's pane, lines = the most lines the plan line may show }. The list
+--- does not depend on the plan, so it stays as it is while the player picks one item after the other.
+function M.craft_layout(player, extra, lines)
+	local fixed = CRAFT.fixed - (#picker.qualities() > 1 and 0 or CRAFT.quality) + (extra or 0)
+	local room = G.fit_height(player, fixed, CRAFT.rows_max * 40 + 8 + CRAFT.plan_max, CRAFT.rows_min * 40 + 8 + CRAFT.plan_min)
+	local rows = math.floor((room - CRAFT.keep - 8) / 40)
+	rows = math.max(CRAFT.rows_min, math.min(CRAFT.rows_max, rows))
+	local list = rows * 40 + 8
+	local rest = room - list
+	local most = 1 + math.floor((rest - CRAFT.plan_min) / CRAFT.line)
+	local used = math.min(lines or 1, most)
+	return { rows = rows, list = list, lines = most, plan = math.min(CRAFT.plan_max, rest - (used - 1) * CRAFT.line) }
+end
+
+--- the most rows of the list of craftable items (without group tabs)
+function M.craft_rows(player) return M.craft_layout(player).rows end
+
+--- Issue #931: a screen of fewer GUI pixels in height than this has no room for two rows of group tabs, or a row for the wireless
+--- window's mode button, next to 4 rows of craftable items and the plan: the group tabs are then smaller and in one row (up to
+--- 16), and the button is in the search row
+local COMPACT_BELOW = 800
+function M.compact(player) return G.fit_height(player, 0, COMPACT_BELOW, 0) < COMPACT_BELOW end
+
+--- the height above the tabs that depends on the network and the window: the group tabs shown now and the wireless button
+function M.top_extra(player, st, frame)
+	local h = 0
+	local row = G.find(frame, "fork_me_groups")
+	if row and row.visible and #row.children > 0 then
+		h = math.ceil(#row.children / row.column_count) * M.group_size(row.column_count, #row.children) + 4
+	end
+	if st.entity and N.kind_of(st.entity.name) == "access-point" and not M.compact(player) then h = h + CRAFT.button end
+	return h
+end
+
+--- Issue #931: the heights of the open Crafting tab. `shown`: the entries of the list, whose content a minimal height must not
+--- exceed (a search with one hit leaves no gap); `lines` as in M.craft_layout
+function M.fit_crafting(player, st, frame, shown, lines)
+	local fit = M.craft_layout(player, M.top_extra(player, st, frame), lines)
+	local list = G.find(frame, "fork_me_craft_grid").parent
+	list.style.maximal_height = fit.list
+	list.style.minimal_height = math.min(math.ceil(shown / COLUMNS), CRAFT.rows_min) * 40
+	local pane = G.find(frame, "fork_me_plan_pane")
+	if pane then                                                   -- (nil: a window built by an older version)
+		pane.style.maximal_height = fit.plan
+		G.find(frame, "fork_me_plan").style.maximal_height = fit.lines * CRAFT.line
+	end
 end
 
 local function build_crafting(tab, player)
@@ -673,8 +726,16 @@ local function build_crafting(tab, player)
 	pick.add{ type = "button", name = "fork_me_craft", caption = { "fork-me-craft.craft" }, style = "confirm_button",
 		tags = G.act("term_craft") }
 	G.label(tab, "", WIDTH, nil, "fork_me_plan")
-	G.label(tab, "", WIDTH, nil, "fork_me_plan_cpus").visible = false
-	local plan = tab.add{ type = "table", name = "fork_me_plan_grid", column_count = COLUMNS, style = "filter_slot_table" }
+	--- issue #931: what grows with the plan is in a scroll pane (its height: M.fit_crafting), the lines above it always show. The
+	--- pane has no frame, so a small plan looks as it did without it; its scroll bar takes the 12 pixels beside the ten slots
+	local pane = tab.add{ type = "scroll-pane", name = "fork_me_plan_pane", style = "naked_scroll_pane", horizontal_scroll_policy = "never" }
+	pane.style.minimal_width = WIDTH
+	pane.style.maximal_height = M.craft_layout(player).plan
+	pane.visible = false
+	local box = pane.add{ type = "flow", direction = "vertical" }
+	box.style.vertical_spacing = 6
+	G.label(box, "", 40 * COLUMNS, nil, "fork_me_plan_cpus").visible = false
+	local plan = box.add{ type = "table", name = "fork_me_plan_grid", column_count = COLUMNS, style = "filter_slot_table" }
 	plan.visible = false
 end
 
@@ -753,13 +814,19 @@ local function add_quality_filter(parent, st)
 end
 
 --- Issue #848: the row of item group tabs (filled by M.refresh_groups)
-local GROUP_COLUMNS = 8
-local function build_groups(content)
-	local row = content.add{ type = "table", name = "fork_me_groups", column_count = GROUP_COLUMNS }
+--- (issue #931: on a small screen up to 16 smaller ones in one row, M.compact)
+local GROUP_COLUMNS, GROUP_COLUMNS_COMPACT = 8, 16
+local function build_groups(content, compact)
+	local row = content.add{ type = "table", name = "fork_me_groups", column_count = compact and GROUP_COLUMNS_COMPACT or GROUP_COLUMNS }
 	row.style.horizontal_spacing = 0
 	row.style.vertical_spacing = 0
 	row.visible = false
 	return row
+end
+
+--- the side of a group tab when `count` of them are in a table of `columns`: as large as fits, at most as in a row of 8
+function M.group_size(columns, count)
+	return math.floor(WIDTH / math.max(GROUP_COLUMNS, math.min(columns, count)))
 end
 
 --- Issue #848: the group tabs show `groups` (names, in order) after "All", the tab of `chosen` (nil: All) pressed; made
@@ -773,7 +840,7 @@ function M.refresh_groups(st, frame, groups, chosen)
 	row.clear()
 	row.visible = groups ~= nil
 	if not groups then return end
-	local size = math.floor(WIDTH / GROUP_COLUMNS)
+	local size = M.group_size(row.column_count, #groups + 1)
 	local all = row.add{ type = "button", caption = { "fork-me-terminal.group-all" }, style = "filter_group_button_tab_slightly_larger",
 		tooltip = { "fork-me-terminal.group-all-tooltip" }, tags = G.act("term_group", { group = false, what = "all" }) }
 	all.toggled = chosen == nil
@@ -873,9 +940,11 @@ local function open(player, entity)
 	st.chest, st.chest_sig = chest or nil, nil
 	if chest then build_chest(content, entity) end
 	G.label(content, "", WIDTH, nil, "fork_me_net_line")
-	if G.wireless_mode_button then G.wireless_mode_button(content, entity, "pattern") end   -- (issue #210: a wireless window)
-	M.build_top(content, st)
-	build_groups(content)                                          -- (issue #848)
+	local compact = M.compact(player)                              -- (issue #931)
+	if G.wireless_mode_button and not compact then G.wireless_mode_button(content, entity, "pattern") end   -- (issue #210: a wireless window)
+	local top = M.build_top(content, st)
+	if G.wireless_mode_button and compact then G.wireless_mode_button(top, entity, "pattern") end
+	build_groups(content, compact)                                 -- (issue #848)
 	st.groups_shown = nil
 	local tabs = content.add{ type = "tabbed-pane", name = "fork_me_tabs", tags = G.act("term_tab") }
 	for _, name in ipairs(chest and CHEST_TABS or TABS) do
@@ -1142,14 +1211,18 @@ function M.quality_pick(dd, keys, pick)
 	if dd.selected_index ~= sel then dd.selected_index = sel end
 end
 
-local function refresh_crafting(st, frame, net, index, chosen)
+local function refresh_crafting(st, frame, net, player, chosen)
+	local index = player.index
 	local total, free, _, slots = autocraft.cpu_summary(net)
 	local keys, ignored = autocraft.craftable(net)
 	local crafting = autocraft.crafting_amounts(net)               -- (issue #544: the second number, what jobs craft of it)
 	--- issue #848: the items the search and the quality filter pass, then those of the chosen item group (its output's group)
 	local passed, items, at = M.craft_groups(keys, st.filter, st.quality, index)
-	G.find(frame, "fork_me_craft_info").caption = { "fork-me-craft.info", total, free, items, ignored.total or 0,
-		autocraft.ignored_list(ignored), slots }
+	--- issue #931: the reasons why patterns cannot be used are in the tooltip (a sentence for each made the line grow without a
+	--- limit); the info sign after the number says so
+	local info, unusable = G.find(frame, "fork_me_craft_info"), (ignored.total or 0) > 0
+	info.caption = { "fork-me-craft.info", total, free, items, ignored.total or 0, unusable and "[img=info]" or "", slots }
+	info.tooltip = unusable and autocraft.ignored_list(ignored) or ""
 	local present = {}
 	for _, g in ipairs(passed) do if g.group then present[g.group] = true end end
 	local group = chosen and present[chosen] and chosen or nil
@@ -1191,12 +1264,16 @@ local function refresh_crafting(st, frame, net, index, chosen)
 	--- the picked resource: the plan preview
 	local pick, name = G.find(frame, "fork_me_pick"), G.find(frame, "fork_me_pick_name")
 	local plan_label, plan_grid, button = G.find(frame, "fork_me_plan"), G.find(frame, "fork_me_plan_grid"), G.find(frame, "fork_me_craft")
+	local pane = G.find(frame, "fork_me_plan_pane")
 	local d = st.pick and autocraft.describe(st.pick)
 	if not d then
+		M.fit_crafting(player, st, frame, #shown)
+		if pane then pane.visible = false end
+		st.plan_shown = nil
 		pick.sprite = ""
 		name.caption, name.tooltip = { "fork-me-gui.craft-pick" }, ""
 		name.style.maximal_width = 300
-		plan_label.caption = ""
+		plan_label.caption, plan_label.tooltip = "", ""
 		plan_grid.visible = false
 		G.find(frame, "fork_me_plan_cpus").visible = false
 		button.enabled = false
@@ -1225,6 +1302,15 @@ local function refresh_crafting(st, frame, net, index, chosen)
 	for k, n in pairs(p.reserve) do psig[#psig + 1] = "r" .. k .. "=" .. n end
 	for k, n in pairs(p.missing) do psig[#psig + 1] = "m" .. k .. "=" .. n end
 	psig = table.concat(psig, ",")
+	local lines = p.reason and PLAN_LINES[p.reason] or p.reason == "missing" and next(p.loops) and PLAN_LINES.loop
+		or p.ok and p.merge and PLAN_LINES.merge or nil             -- (nil: one)
+	M.fit_crafting(player, st, frame, #shown, lines)
+	--- issue #931: another item or amount shows its plan from the top; a refresh of the same one leaves the scroll bar alone
+	local plan_of = st.pick .. "|" .. tostring(st.amount)
+	if pane and st.plan_of ~= plan_of then
+		st.plan_of = plan_of
+		pane.scroll_to_top()
+	end
 	if st.plan_shown == psig then return end
 	st.plan_shown = psig
 	if p.reason == "bad-amount" then plan_label.caption = { "fork-me-craft.bad-amount" }
@@ -1240,7 +1326,9 @@ local function refresh_crafting(st, frame, net, index, chosen)
 	elseif p.merge then plan_label.caption = { "", { "fork-me-gui.plan-ok", p.runs, p.steps }, " ",
 		{ "fork-me-craft.plan-merge" } }                           -- (issue #418)
 	else plan_label.caption = { "fork-me-gui.plan-ok", p.runs, p.steps } end
-	M.plan_cpus(G.find(frame, "fork_me_plan_cpus"), p)
+	plan_label.tooltip = lines and plan_label.caption or ""         -- (issue #931: a small screen may cut a long one)
+	local cpus = G.find(frame, "fork_me_plan_cpus")
+	M.plan_cpus(cpus, p)
 	plan_grid.clear()
 	local function add(list, style, tip)
 		local keys = {}
@@ -1253,6 +1341,7 @@ local function refresh_crafting(st, frame, net, index, chosen)
 	add(p.missing, "red_slot_button", { "fork-me-gui.missing-tooltip" })
 	add(p.reserve, nil, { "fork-me-gui.uses-tooltip" })
 	plan_grid.visible = #plan_grid.children > 0
+	if pane then pane.visible = plan_grid.visible or cpus.visible end
 end
 
 --- Issue #350: the CPU drop-down of the crafting tab: "Automatic" and the CPUs that can take the job now (big enough,
@@ -1709,7 +1798,7 @@ function M.refresh(player, frame)
 	local tab = TABS[tabs.selected_tab_index or 1]
 	st.tab = tabs.selected_tab_index
 	if tab == "storage" then refresh_storage(player, st, frame, net)
-	elseif tab == "crafting" then refresh_crafting(st, frame, net, player.index, prefs(player.index).group)
+	elseif tab == "crafting" then refresh_crafting(st, frame, net, player, prefs(player.index).group)
 	else
 		M.refresh_groups(st, frame, nil)                           -- (issue #848: no group tabs on these tabs)
 		local def = M.extra_tabs[tab]
@@ -2064,6 +2153,10 @@ remote.add_interface("gregtorio-me-terminal", {
 	--- issue #751 (tests): the rows of the Crafting tab's grid on a screen of `height` pixels at UI scale `scale`
 	craft_rows = function(height, scale)
 		return M.craft_rows({ display_resolution = { width = 1920, height = height }, display_scale = scale })
+	end,
+	--- issue #931 (tests): M.craft_layout on such a screen, `extra` and `lines` as there
+	craft_layout = function(height, scale, extra, lines)
+		return M.craft_layout({ display_resolution = { width = 1920, height = height }, display_scale = scale }, extra, lines)
 	end,
 	--- the lookup of the ME windows (their entity by unit number)
 	entity_by_unit = function(unit) return G.entity_by_unit(unit) end,
