@@ -556,13 +556,14 @@ end
 --- (`robots`, issue #891: robots bring and fetch the block's storage cells, which the line for a player without an inventory says)
 local function fill_pane(box, hint, player, robots)
 	local line = remote_line(player, robots)
+	local inv = M.player_inventory(player)
+	if not inv then hint = nil end                     -- (issue #951: no inventory on the left, nothing to shift + click)
 	box.tags = { line = line or "" }                   -- (issue #950: follow_inventory builds the pane again when it changes)
 	local hub = M.platform_hub(player) ~= nil          -- (issue #749: on a space platform the pane is the hub's inventory)
 	box.add{ type = "label", name = "fork_me_pane_title", caption = { hub and "fork-me-gui.platform-hub" or "fork-me-gui.character" },
 		style = "caption_label", tooltip = hint }
 	if hint then M.label(box, hint, PANE_COLUMNS * 40) end
 	local remote = M.in_remote_view(player)
-	local inv = M.player_inventory(player)
 	if line then M.label(box, { "fork-me-gui." .. line }, PANE_COLUMNS * 40, nil, "fork_me_remote_help") end
 	if not inv then return end                         -- (no element: there is nothing to show)
 	local scroll = box.add{ type = "scroll-pane", name = "fork_me_inv_scroll", horizontal_scroll_policy = "never" }
