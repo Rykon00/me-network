@@ -2364,6 +2364,7 @@ end)
 --- entities with a vanilla window (terminal, CPU and maintainer lamps, combinator, tank, container): the ME
 --- window replaces it
 script.on_event(defines.events.on_gui_opened, function(event)
+	G.pedia_other_gui(game.get_player(event.player_index), event)             -- (issue #953)
 	if event.gui_type == defines.gui_type.entity and event.entity and event.entity.valid then
 		G.open_entity(game.get_player(event.player_index), event.entity)
 	end
@@ -2388,6 +2389,7 @@ end)
 script.on_event({ defines.events.on_gui_hover, defines.events.on_gui_leave }, function(event)
 	local el = event.element
 	if not (el and el.valid) then return end
+	if event.name == defines.events.on_gui_hover then G.pedia_hover(game.get_player(event.player_index), el) end   -- (issue #953)
 	local key = el.tags and el.tags.fork_me_fluid
 	if not key then
 		local tip = el.type == "sprite-button" and el.elem_tooltip or nil

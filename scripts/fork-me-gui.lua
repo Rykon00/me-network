@@ -278,6 +278,156 @@ function M.focus(player, frame)
 	if player.opened ~= frame then player.opened = frame end
 end
 
+--------------------------------------------------------------------------------
+--- Issues #953 and #954: the Factoriopedia on top of an ME window
+---
+--- Measured in the game (2.1.28): while a script's GUI is `player.opened`, the game's search key (Ctrl + F) never reaches
+--- the Factoriopedia on top of it, whatever mod the GUI is from and whether or not a field in it has the text focus. With
+--- `player.opened` nil it does. Letting go of it in the key's own event is too late for that key press; it works from the
+--- next one on. The Factoriopedia, its search and the ME window stay as they are when `opened` changes under them. So the ME
+--- window is *released* while the Factoriopedia is in front: it stays on the screen and is refreshed, but it is not the
+--- opened GUI (M.release). The game does not tell when the Factoriopedia closes, so the window becomes the opened GUI again
+--- (M.retake) with the first sign that the player is back at it: a click, a text or another event of its elements, the mouse
+--- over one of them, Escape or "E" (both close the Factoriopedia, with the window opened or released), or the search key
+--- with the cursor over the world (while the Factoriopedia is open every point of the screen counts as a GUI).
+--- The state is in the window's tags, so it is saved, the same for every player of a game and gone with the window:
+---   pedia        the tick at which the window takes itself back (0: never)
+---   pedia_key    the slot the Factoriopedia was opened from ("item/iron-plate"): the mouse still over it is no sign
+---   pedia_click  the tick of that key press, whose mouse click the slot must not take (M.is_pedia_click)
+---   pedia_search the search key went to the Factoriopedia: the next Escape closes its search, not the Factoriopedia
+--------------------------------------------------------------------------------
+
+local PEDIA_CLICK_TICKS = 300        -- how long an Alt + click may be held
+local confirm_tick = {}              -- [player index] = the tick "E" gave the window back (read in the same tick only)
+local releasing = false              -- true only inside M.release (on_gui_closed is raised within it)
+
+local function set_pedia(frame, values)
+	local t = frame.tags
+	for _, name in ipairs{ "pedia", "pedia_key", "pedia_click", "pedia_search" } do t[name] = values[name] end
+	frame.tags = t
+end
+
+--- the item, fluid or other prototype an element of an ME window shows, and its name as "item/iron-plate"; nil for an element
+--- that shows none (its data is what M.slot, M.render_slot and the picker give it: the fluid tag, else the game's tooltip)
+function M.shown_prototype(el)
+	if not (el and el.valid) then return nil end
+	local kind, name
+	local fluid = el.tags and el.tags.fork_me_fluid
+	local tip = el.elem_tooltip
+	if fluid then
+		local _, of = M.fluid_label(fluid)
+		kind, name = "fluid", of
+	elseif tip and tip.name then
+		kind, name = tip.type == "item-with-quality" and "item" or tip.type, tip.name
+	end
+	if kind ~= "item" and kind ~= "fluid" then return nil end
+	local proto = prototypes[kind][name]
+	if not proto then return nil end
+	return proto, kind .. "/" .. name
+end
+
+--- Every element of the window below `root` tells when the mouse comes over it, not only the slots. Set when a window is
+--- released, so an open window as such raises no more events than before (the game raises none for frames, flows and panes).
+local function watch_mouse(root)
+	local queue, i = { root }, 1
+	while queue[i] do
+		for _, child in pairs(queue[i].children) do
+			if not child.raise_hover_events then child.raise_hover_events = true end
+			queue[#queue + 1] = child
+		end
+		i = i + 1
+	end
+end
+
+--- the player's ME window is released: on the screen, but not the opened GUI
+function M.is_released(player, frame)
+	return frame ~= nil and frame.valid and frame.tags.pedia ~= nil and player.opened == nil
+end
+
+--- The Factoriopedia (or another GUI of the game) is in front of the player's ME window: the window is no longer the opened
+--- GUI. `opts`: { ticks = take it back after so many ticks, key = the slot's name, click = true: opened by a click on that slot,
+--- search = true }. True when the window is released.
+function M.release(player, opts)
+	local frame = M.window_of(player)
+	if not (frame and (player.opened == frame or M.is_released(player, frame))) then return false end
+	opts = opts or {}
+	set_pedia(frame, { pedia = opts.ticks and game.tick + opts.ticks or 0, pedia_key = opts.key,
+		pedia_click = opts.click and game.tick or nil, pedia_search = opts.search })
+	if player.opened == frame then
+		watch_mouse(frame)
+		if player.gui.screen.fork_me_picker then watch_mouse(player.gui.screen.fork_me_picker) end
+		releasing = true
+		player.opened = nil
+		releasing = false
+	end
+	return true
+end
+
+--- the player is back at their ME window: it is the opened GUI again (nothing happens when it was not released)
+function M.retake(player)
+	local frame = M.window_of(player)
+	if not (frame and frame.tags.pedia) then return false end
+	set_pedia(frame, {})
+	if player.opened ~= nil then return false end
+	player.opened = frame
+	return true
+end
+
+--- the slot `name` ("item/iron-plate") is the one the Factoriopedia in front of the player's released window was opened from
+function M.is_pedia_slot(player, name)
+	local frame = M.window_of(player)
+	return name ~= nil and frame ~= nil and frame.tags.pedia_key == name
+end
+
+--- The mouse click of the key press that opened the Factoriopedia (Alt + left click by default): the game sends it to the slot as
+--- well, which must not take anything then. With another key than a click there is none; a later click on the slot is a real one.
+function M.is_pedia_click(event, player, el)
+	if event.name ~= defines.events.on_gui_click then return false end
+	local frame = M.window_of(player)
+	local at = frame and frame.tags.pedia_click
+	if not at or not (event.alt and game.tick - at <= PEDIA_CLICK_TICKS or game.tick - at <= 30) then return false end
+	local _, name = M.shown_prototype(el)
+	return M.is_pedia_slot(player, name)
+end
+
+--- The mouse came over an element: one of the released window (or its picker) is a sign that the player is back, unless it is
+--- the slot they just used. Rather too early than too late: without any opened GUI the game's search key opens the map's search, "E" the character
+--- and Escape the menu; too early only means that the search key has to be pressed twice in the Factoriopedia.
+function M.pedia_hover(player, el)
+	local frame = M.window_of(player)
+	if not (frame and frame.tags.pedia and (M.is_below(el, frame) or M.is_below(el, player.gui.screen.fork_me_picker))) then return end
+	local _, name = M.shown_prototype(el)
+	if not M.is_pedia_slot(player, name) then M.retake(player) end
+end
+
+--- Escape or "E": it closed the Factoriopedia in front of a released window, or (after the search key) only its search
+function M.pedia_close_key(player, escape)
+	local frame = M.window_of(player)
+	if not M.is_released(player, frame) then return end
+	local t = frame.tags
+	if escape and t.pedia_search then
+		set_pedia(frame, { pedia = t.pedia, pedia_key = t.pedia_key })
+	else
+		if not escape then confirm_tick[player.index] = game.tick end
+		M.retake(player)
+	end
+end
+
+--- on_gui_opened: another GUI while the window is released (the Factoriopedia raises no such event) replaces the window, as it
+--- does when the window is the opened GUI. "E" with the Factoriopedia already closed by its X means the window, which
+--- the game does not know, so it opens the character's window: both close then.
+function M.pedia_other_gui(player, event)
+	local frame = M.window_of(player)
+	local released = frame ~= nil and frame.tags.pedia ~= nil
+	if event.gui_type == defines.gui_type.controller then
+		if not released and confirm_tick[player.index] ~= game.tick then return end
+		M.close_window(player, true)                         -- (nothing when the game closed it for the character's window)
+		player.opened = nil
+	elseif released and event.element ~= frame and player.opened ~= nil and player.opened ~= frame then
+		M.close_window(player)
+	end
+end
+
 --- Issue #177: what could not go to a player in remote view waits here, never spilled and never lost (give_back);
 --- return_parked() hands it over as soon as the player has an inventory in reach. Script inventories are saved.
 local function parked_of(player, create)
@@ -1317,6 +1467,8 @@ function M.dispatch(event)
 	local act = el.tags and el.tags.fork_me_act
 	if not act then return false end
 	local player = game.get_player(event.player_index)
+	if M.is_pedia_click(event, player, el) then return true end          -- (issue #954)
+	M.retake(player)                                                      -- (issue #953: the player is back at the window)
 	if act == "close" then
 		M.close_window(player, true)
 		return true
@@ -1345,6 +1497,8 @@ end
 --- Issue #585 (tests): the handler of element `el`'s action called for `player` (a stand-in: dispatch looks the player up by
 --- index), as dispatch calls it. False when the element has no registered action.
 function M.run_action(event, player, el)
+	if M.is_pedia_click(event, player, el) then return true end                                             -- (issue #954)
+	M.retake(player)
 	if el.tags and el.tags.fork_me_act == "back" then M.go_back(player, el.tags.via) return true end      -- (issue #902)
 	local fn = actions[el.tags and el.tags.fork_me_act]
 	if not fn then return false end
@@ -1359,6 +1513,7 @@ function M.on_inventory_action(event)
 	local el = event.element
 	local act = el and el.valid and el.tags and el.tags.fork_me_act
 	if act ~= "inventory" and act ~= "block_inventory" then return false end
+	M.retake(game.get_player(event.player_index))                    -- (issue #953)
 	M.pane_click(game.get_player(event.player_index), el.tags, el.inventory, event.slot, event.action)
 	return true
 end
@@ -1401,6 +1556,7 @@ function M.on_closed(event)
 	end
 	local el = event.element
 	if el and el.valid and el.name == "fork_me_window" then
+		if releasing then return true end                   -- (issue #953: it stays, behind the Factoriopedia)
 		--- the open key's own game action can close the window in the tick it was opened (an entity without a
 		--- vanilla window): keep it open then
 		local player = game.get_player(event.player_index)
@@ -1444,9 +1600,11 @@ function M.refresh_all()
 		if frame and n < REFRESH_MAX then
 			n = n + 1
 			local def = windows[name]
+			local due = frame.tags.pedia                         -- (issue #953: released for a time only)
+			if due and due > 0 and game.tick >= due then M.retake(player) end
 			if not def then
 				M.close_window(player, true)
-			elseif player.opened ~= frame then
+			elseif player.opened ~= frame and not M.is_released(player, frame) then
 				M.close_window(player)                     -- dying or another GUI closed it without an event
 			elseif not M.refresh_window(player, frame, def) then
 				M.close_window(player, true)

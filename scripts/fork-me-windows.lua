@@ -44,6 +44,7 @@ local lif = require("scripts.fork-me-logistic-interface")   -- (issue #531)
 local qbridge = require("scripts.fork-me-qbridge")        -- (issue #385)
 qbridge.p2p = require("scripts.fork-me-p2p")              -- (issue #629; a field: the main chunk is near Lua's 200 locals)
 local picker = require("scripts.fork-me-picker")
+local pedia = require("scripts.fork-me-pedia")            -- (issue #954: the tests press its key)
 local Robots = require("scripts.fork-me-cell-requests")   -- (issue #890)
 local Names = require("scripts.fork-me-names")
 local terminal = require("scripts.fork-me-terminal")
@@ -3249,6 +3250,11 @@ remote.add_interface("gregtorio-me-gui", {
 		if spec.gui then sp.gui = { screen = stand_in_element{ type = "empty-widget" }, relative = {} } end
 		--- (issue #768: the game's pipette, recorded: { name, quality, allow_ghost }; it leaves a ghost in the cursor)
 		sp.pipetted = {}
+		--- (issue #954: the pages of the Factoriopedia that were opened, as "item/iron-plate")
+		sp.pages = {}
+		sp.open_factoriopedia_gui = function(proto)
+			sp.pages[#sp.pages + 1] = (proto.object_name == "LuaFluidPrototype" and "fluid/" or "item/") .. proto.name
+		end
 		sp.pipette = function(id, quality, allow_ghost)
 			local name = type(id) == "string" and id or id.name
 			sp.pipetted[#sp.pipetted + 1] = { name = name, quality = quality, allow_ghost = allow_ghost }
@@ -3328,7 +3334,7 @@ remote.add_interface("gregtorio-me-gui", {
 		local opened = sp.opened
 		if spec.opened_other then sp.opened = nil end
 		local taken = picker.focus_search(sp, { in_gui = spec.in_gui == true, element = element })
-		sp.opened = opened
+		if spec.opened_other then sp.opened = opened end                -- (else what the key did to it stays, issue #953)
 		local out = { taken = taken }
 		local queue, i = { frame }, 1
 		while frame and queue[i] do
@@ -3510,6 +3516,42 @@ remote.add_interface("gregtorio-me-gui", {
 		if not el then return false end
 		local b = button == "right" and defines.mouse_button_type.right or defines.mouse_button_type.left
 		return G.run_action({ name = defines.events.on_gui_click, element = el, button = b, control = control }, sp, el)
+	end,
+	--- Issues #953, #954 (tests): what happens around the Factoriopedia with the stand-in's window open. `what`: "key" (the
+	--- Factoriopedia key; `spec`: act, field, value = the slot under the mouse as in stand_in_slot_click, or selected = the
+	--- base type of what the game has under it, picker = true: a slot of the picker), "click" (the mouse click on that slot, with
+	--- alt), "hover" (the mouse over that slot), "escape", "confirm" ("E"), "opened" (the character's window was opened), nil
+	--- (nothing, only the state). Returns { result, open = the window is there, opened = it is the opened GUI, released, pages =
+	--- the pages opened so far }.
+	stand_in_pedia = function(name, what, spec)
+		local sp = stand_ins[name]
+		spec = spec or {}
+		local window = G.window_of(sp)
+		local root = spec.picker and sp.gui.screen[picker.NAME] or window
+		local queue, i, el = { root }, 1, nil
+		while spec.act and root and queue[i] and not el do
+			for _, c in pairs(queue[i].children) do
+				local tags = c.tags or {}
+				if tags.fork_me_act == spec.act and (spec.field == nil or tags[spec.field] == spec.value) then el = c break end
+				queue[#queue + 1] = c
+			end
+			i = i + 1
+		end
+		local out = { found = el ~= nil }
+		if what == "key" then
+			out.result = pedia.open(sp, { in_gui = true, element = el,
+				selected_prototype = spec.selected and { base_type = spec.selected, name = "devcheck" } or nil })
+		elseif what == "click" then
+			out.result = el and G.run_action({ name = defines.events.on_gui_click, element = el, alt = spec.alt,
+				button = defines.mouse_button_type.left }, sp, el)
+		elseif what == "hover" then G.pedia_hover(sp, el)
+		elseif what == "escape" then G.pedia_close_key(sp, true)
+		elseif what == "confirm" then G.pedia_close_key(sp, false)
+		elseif what == "opened" then G.pedia_other_gui(sp, { gui_type = defines.gui_type.controller }) end
+		window = G.window_of(sp)
+		out.open, out.opened, out.released = window ~= nil, window ~= nil and sp.opened == window, G.is_released(sp, window)
+		out.pages = sp.pages
+		return out
 	end,
 	--- Issue #839 (tests): item `index` chosen in the drop-down of the stand-in's open window whose action is `act`, through the
 	--- action's handler (the crafting tab's CPU choice); false when there is no such drop-down
