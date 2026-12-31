@@ -2512,7 +2512,8 @@ the game's inventory window is the ghost picker and the hand holds nothing. The 
   * **The wireless link pays**: while an open window has the inventory through the terminal, the refresh takes the energy the
     wireless window takes (`M.use_rate`). An empty terminal does not close the window, only the inventory goes.
   * **The pane follows** (`follow_inventory`, once a second): when its remote line changes, it is built again. A click checks
-    the rule again, so nothing moves in the second before.
+    the rule again, so nothing moves in the second before. Without an inventory the pane leaves out the window's own line about
+    shift + click ("... in your inventory on the left"): only the reason is there (issue #951).
   * **Items on their way back are not a click**: `give_back`, `return_parked` and `drop_buffer` use `G.kept_inventory`, the old
     helper without the rule. The buttons that make items for the player through them ask the rule first: the workbench's
     Disassemble, and Clear of the pattern terminal when its blank slot has no room. So does the conversion monitor's Take,

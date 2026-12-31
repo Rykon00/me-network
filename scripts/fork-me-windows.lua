@@ -3274,7 +3274,9 @@ remote.add_interface("gregtorio-me-gui", {
 		local frame, window = G.window_of(sp)
 		local open = frame ~= nil and G.refresh_window(sp, frame, G.def_named(window))
 		local help = open and G.find(frame, "fork_me_remote_help")
-		return open, help and help.caption[1] or nil, open and G.find(frame, "fork_me_inv") ~= nil
+		local title = open and G.find(frame, "fork_me_pane_title")
+		return open, help and help.caption[1] or nil, open and G.find(frame, "fork_me_inv") ~= nil,
+			title and type(title.tooltip) == "table" and title.tooltip[1] or nil          -- (issue #951: the pane's hint)
 	end,
 	--- issue #950: a click on slot `slot` of the pane's inventory of the stand-in's open window (`inv`: what the element showed),
 	--- as the game's event does it

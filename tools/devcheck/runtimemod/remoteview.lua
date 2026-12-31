@@ -111,9 +111,12 @@ return function(H)
 			expect(ok == false and how == "too-far", who .. ": access " .. tostring(ok) .. "/" .. tostring(how))
 			inv.insert{ name = "copper-plate", count = 7 }
 			g("stand_in_open_entity", who, term)
-			open, help, shown = g("stand_in_refresh", who)
+			local hint
+			open, help, shown, hint = g("stand_in_refresh", who)
 			expect(open and help == "fork-me-gui.remote-too-far" and not shown, who .. ": the terminal's pane: " .. tostring(open) .. "/"
 				.. tostring(help) .. "/" .. tostring(shown))
+			--- issue #951: no line about shift + click on an inventory that is not there
+			expect(hint == nil, who .. ": the terminal's pane names an inventory: " .. tostring(hint))
 			for _, b in ipairs({ { "left", false }, { "right", false }, { "left", true }, { "right", true } }) do
 				g("stand_in_slot_click", who, "term_take", "key", "iron-plate", b[1], b[2])
 			end
@@ -229,11 +232,13 @@ return function(H)
 		g("stand_in_slot_click", "far", "term_take", "key", "iron-plate", "left")
 		expect(remote.call(NET, "count", sc.term, "iron-plate") == before and far_inv.get_item_count("iron-plate") == st.got,
 			"a take with an empty wireless terminal")
-		local open, help, shown = g("stand_in_refresh", "far")
-		expect(open and help == "fork-me-gui.remote-too-far" and not shown, "the pane with an empty terminal: " .. tostring(open) .. "/" .. tostring(help))
+		local open, help, shown, hint = g("stand_in_refresh", "far")
+		expect(open and help == "fork-me-gui.remote-too-far" and not shown and hint == nil, "the pane with an empty terminal: "
+			.. tostring(open) .. "/" .. tostring(help) .. "/" .. tostring(hint))
 		remote.call(WL, "set_item_energy", wt, 1e8)
-		open, help, shown = g("stand_in_refresh", "far")
-		expect(open and help == "fork-me-gui.remote-help-wireless" and shown, "the pane with the terminal charged again: " .. tostring(help))
+		open, help, shown, hint = g("stand_in_refresh", "far")
+		expect(open and help == "fork-me-gui.remote-help-wireless" and shown and hint == "fork-me-gui.store-help",
+			"the pane with the terminal charged again: " .. tostring(help) .. "/" .. tostring(hint))
 		g("stand_in_close_window", "far", false)
 		for _, who in ipairs({ "near", "far", "away" }) do g("stand_in_forget", who) end
 		for _, e in ipairs(st.bodies) do e.destroy() end
