@@ -1,5 +1,6 @@
 ---------------------------------------------------------------------------------------------------
 Version: 0.7.16
+Date: 2026-12-31
   Features:
     - Crafting jobs: a job that waits for ingredients now says which ones, in the Crafting Jobs tab, the Crafting CPU window and the Level Maintainers tab (issue #916, asked for by Sunken). The status starts with the ingredient's icon, then says what is with it, for example "Missing: Tungsten plate" or "Making: Tungsten plate" (issue #927). Its tooltip lists the steps that wait and, for each ingredient that is short, how many the next craft needs, how many the job has, and whether the job is making the rest itself, takes it from storage, or nobody makes it. Each step of the list starts with a bold line (issue #928). A job that failed for want of an ingredient keeps this, and its reason names the ingredient.
     - ME windows: Alt + left click on an item or a fluid opens its Factoriopedia page, as on the game's own slots (issue #954, asked for by Sunken). It works on every slot of an ME window that shows an item or a fluid: the ME Terminal, the crafting tab and its ingredients, crafting jobs, filters, patterns and the item picker. Nothing is taken from the network. If you changed the game's "Open Factoriopedia" key, your key works. The page is the same for all qualities.
