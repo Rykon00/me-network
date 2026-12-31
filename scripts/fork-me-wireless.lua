@@ -277,6 +277,14 @@ G.remote_reach[#G.remote_reach + 1] = function(player, anchor)
 	return M.check(player, anchor) == true
 end
 
+--- Issue #950: in remote view the windows of a linked network use the character's inventory through the terminal, as if the
+--- player opened them wirelessly
+G.remote_links[#G.remote_links + 1] = function(player, block)
+	local net = N.network_of(block)
+	local ap = net and M.check(player, nil)
+	return ap and N.network_of(ap) == net or false
+end
+
 --- what an open window uses (W): the source's use times 1 + distance / range
 function M.use_rate(src, d, r)
 	local n = numbers()
@@ -295,7 +303,19 @@ end
 --- linked: the window closes with the reason
 G.refresh_hooks[#G.refresh_hooks + 1] = function(player, frame)
 	local anchor = G.entity_by_unit(frame.tags.via) or G.entity_by_unit(frame.tags.unit)
-	if not (anchor and anchor.valid and anchor.name == AP) or player.can_reach_entity(anchor) then return true end
+	if not (anchor and anchor.valid and anchor.name == AP) or player.can_reach_entity(anchor) then
+		--- issue #950: a window in remote view that has the character's inventory through the terminal pays the same; without
+		--- energy it stays open and loses the inventory (G.inventory_access)
+		local _, how = G.inventory_access(player)
+		if how == "wireless" then
+			local ap, link, dist, range = M.check(player, nil)
+			local ps = player_state(player)
+			local dt = math.min(MAX_DT, game.tick - math.max(ps.last or 0, frame.tags.opened_tick or 0))
+			ps.last = game.tick
+			if ap and dt > 0 then M.drain(link, M.use_rate(link, dist, range) * dt / 60) end
+		end
+		return true
+	end
 	local ok, src, d, r = M.check(player, anchor)
 	if not ok then
 		flying(player, "closed-" .. src)

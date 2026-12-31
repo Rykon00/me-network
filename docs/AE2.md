@@ -148,8 +148,8 @@ and taken out, in the ME Cell Workbench, in the ME IO Port, in a mined drive; un
   * **Have a cell fetched:** **control + click** a filled slot. The cell leaves the slot at once and with it its contents
     leave the network (so nothing is counted twice); it waits for a robot, which takes it with its contents to a storage
     chest.
-  * **Without an inventory** (remote view without a character) a plain click does the same: on an empty slot it opens the
-    picker, on a filled one it has the cell fetched.
+  * **Without an inventory** (remote view without a character, or with the character too far away) a plain click does the
+    same: on an empty slot it opens the picker, on a filled one it has the cell fetched.
   * An asked slot and a slot whose cell waits are **red** with the words "Requested" and "Waiting for pickup"; **click it to
     cancel**. The cell a robot already carries goes back to the storage, a waiting cell goes back into its slot (or another
     free one; without one it goes on waiting). A waiting cell whose slot holds another cell by now is listed below the slots.
@@ -401,18 +401,27 @@ inventory window with a hand-over buffer between them, or drew your inventory th
 beside the game's inventory" is gone. Items left in a buffer of an old save come back into your inventory when you
 update; what does not fit is kept for you, see below.)
 
-**In remote view** (issues #176 and #177; a space platform, or the map): the hand holds nothing and you have no main
-inventory of your own, so the window shows your **character's inventory** on its left, even when the character stands on
-another planet. A click on a stack in it sends it to the block, like shift + click (a cell into the drive or the
-workbench, a pattern into the provider, a card into its slot, else into the network). What you take out of a block (a
+**In remote view** (issues #176, #177 and #950; a space platform, or the map): the hand holds nothing and you have no main
+inventory of your own. The window shows your **character's inventory** on its left when one of these is true:
+
+* your character could reach the block (or the block the window was opened through) from where it stands;
+* your character carries a **Wireless ME Terminal** (or wears the module) that is linked to the block's network and charged, and
+  an access point of that network has the character in range. The window then uses the terminal's energy, as the wireless
+  window does.
+
+Otherwise the character is **too far away** (also on another planet): the window opens and everything else works (looking,
+searching, settings, crafting requests, storage cells by robots), but no item moves, and the window says why. On a space
+platform the window shows the inventory of the **platform's hub** instead, always.
+
+A click on a stack in it sends it to the block, like shift + click (a cell into the drive or the workbench, a pattern into the provider, a card into its slot, else into the network). What you take out of a block (a
 click on a cell in the drive, a pattern in the provider, a card in a slot, a stack in the terminal (right click: one
 item)) goes **straight into the character's inventory**, with the message "Moved to your inventory"; it never goes
 through the hand. If the inventory is full the item stays in the block and the window says so; without a character (a
 spectator, a game played without one; the map editor has an inventory of its own) there is no inventory: the window says so, nothing can be put in or taken out
 and everything stays where it is. The storage cells of the ME Drive and the ME Chest are the exception (issue #890): a click
 on a slot there has **construction robots** bring or fetch the cell ("Cells by robots" above), and their windows say so. Items that have no place any more (cards a cell does not take, a hand-over buffer of an old save) are never
-spilled from remote view: they are kept for you ("the items are kept for you") and come back into your inventory the next
-time you have room (when you open or close a window, or within a second). The command `/me-remote-probe` prints what the
+spilled from remote view: they are kept for you ("the items are kept for you") and come back into your inventory, wherever
+your character is, the next time you have room (when you open or close a window, or within a second). The command `/me-remote-probe` prints what the
 game reports for your controller. What the hand does elsewhere has a way in remote view too (issue #179): **Store item in
 hand** of the terminal is a click on the stack in your inventory there; for **Load pattern** and **Clear pattern** of the ME
 Pattern Terminal click the encoded pattern in it (it goes into the output slot), then press the button (they work on the
@@ -518,7 +527,8 @@ they get the copy.
   again it closes the window.
 * **Energy**: the terminal holds 100 MJ and uses 0.2 MW while its window is open, more the farther you are from the access
   point (twice that at the edge of its range). Empty or out of range, the window closes (nothing is lost: the window only shows
-  the network). Charge it in an **ME Charger**: a 1x1 member with one slot (click it with the terminal in hand); it draws 1 MW
+  the network). In remote view it also gives the windows of its network's blocks your character's inventory, for the same energy;
+  empty or out of range, such a window stays open without the inventory (issue #950, "In remote view" above). Charge it in an **ME Charger**: a 1x1 member with one slot (click it with the terminal in hand); it draws 1 MW
   from the network while it charges (a full charge in 100 s) and 2 kW otherwise, and waits while the network has no power.
 * **ME Wireless Terminal Module**: equipment for the armour's grid (2 x 2) that works like the item without charging: the grid
   charges it (20 MJ) and the window is paid from it. It is used before an item. Link it by pointing at an access point or the

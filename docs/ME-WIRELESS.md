@@ -12,6 +12,9 @@ is `scripts/fork-me-wireless.lua` and `prototypes/wireless.lua`.
   the same surface).
 - **The energy is paid at the refresh** that every open ME window has anyway (`G.refresh_hooks`, once a second); out of range,
   empty or unlinked closes the window. No tick of its own.
+- **Remote view** (issue #950): `G.remote_links` lets the windows of every block of the linked network use the character's
+  inventory while the check holds; the same refresh hook takes the same energy, and the window stays open when it runs out
+  (`docs/ME-REWORK.md`, "Remote view").
 - **The ME Charger charges in the network's slow step** (`N.slow_hooks`, once a second, a loop over the chargers).
 - Issue #209's first step: a script that lowers `LuaEquipment.energy` of a battery piece is kept by the engine (the runtime
   test logs it), so the module drains like the item.

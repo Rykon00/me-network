@@ -2492,10 +2492,32 @@ On a space platform the player is in the remote controller (`player.controller_t
 2.0.7). There `LuaPlayer.get_main_inventory()` is `nil` ([forum](https://forums.factorio.com/viewtopic.php?p=638851&t=121320)),
 the game's inventory window is the ghost picker and the hand holds nothing. The windows assumed all three. The rules now:
 
-* **One helper**, `G.player_inventory(player)` (next to `G.cursor_flags`): the main inventory, else the character's main
-  inventory (`player.character.get_inventory(defines.inventory.character_main)`), else `nil` (no character). Every
-  former `player.get_main_inventory()` call of the windows uses it. The maintainer decided that the windows may use the
-  character's inventory from remote view although the character can be on another planet.
+* **One helper**, `G.player_inventory(player, block)` (next to `G.cursor_flags`): the main inventory, else the platform hub's
+  (issue #749), else the character's main inventory (`player.character.get_inventory(defines.inventory.character_main)`) when
+  the rule below allows it, else `nil`. Every former `player.get_main_inventory()` call of the windows uses it.
+* **The character's inventory needs the character's reach (issue #950).** Until 0.7.15 the windows used it wherever the character
+  was, also on another planet (the maintainer's decision for #176). That made the Wireless ME Terminal pointless, so the
+  maintainer revised it on 2026-12-31. `G.inventory_access(player, block)` is the one place of the rule: in remote view the
+  character's inventory is used only when the character reaches the window's block or the one it was opened through (tag
+  `via`), or when a hook of `G.remote_links` says so (`fork-me-wireless.lua`: the linked terminal or module has energy and an
+  access point of the block's network has the character in range, `M.check`). It returns how ("own", "hub", "reach", "ghost",
+  "wireless") or the reason ("no-inventory", "too-far"). Without `block` the open window's blocks count, so a new caller of
+  `G.hand` or `G.player_inventory` is covered without doing anything; a caller without a window (`want_cards`: a settings
+  paste) passes the block. A ghost's window keeps the inventory: its stand-in belongs to the player.
+  * **The reach**: `player.can_reach_entity` is true for everything in view in the remote controller (`player.reach_distance` is
+    the largest uint there). `can_reach_entity` is a `LuaControl` method, so the character entity has it too:
+    `player.character.can_reach_entity(block)` answers with the character's position, reach bonus and surface. Checked with a
+    real player in the remote controller (2.1.28, `--benchmark` on a save with a player): 0 tiles true, 90 tiles false, another
+    surface false, while `player.can_reach_entity` said true each time.
+  * **The wireless link pays**: while an open window has the inventory through the terminal, the refresh takes the energy the
+    wireless window takes (`M.use_rate`). An empty terminal does not close the window, only the inventory goes.
+  * **The pane follows** (`follow_inventory`, once a second): when its remote line changes, it is built again. A click checks
+    the rule again, so nothing moves in the second before.
+  * **Items on their way back are not a click**: `give_back`, `return_parked` and `drop_buffer` use `G.kept_inventory`, the old
+    helper without the rule. The buttons that make items for the player through them ask the rule first: the workbench's
+    Disassemble, and Clear of the pattern terminal when its blank slot has no room. So does the conversion monitor's Take,
+    which gave the stack to the player directly.
+  * The refusal is "too-far" (`G.reason` turns "no-inventory" into it), with texts of its own.
 * **`G.hand(player)`** gives a click its cursor, inventory and whether the player is in remote view. In remote view the
   cursor is `nil`: an item never goes through the hand (it cannot hold one, so the game moved a cell the window put into
   `cursor_stack` into the character's inventory without a word, #177). The window handlers (`drive_slot`, `prov_slot`,
@@ -2530,6 +2552,9 @@ the game's inventory window is the ghost picker and the hand holds nothing. The 
   returns, and spills outside it. The remote controller itself cannot be created headless: what the API returns there (the
   forum report: `get_main_inventory()` nil, the character's inventory reachable) and how the pane looks is checked in the
   game with `/me-remote-probe` (`scripts/fork-me-stats.lua`) on a space platform.
+  Issue #950: the stand-in gets a real character (`body`) next to the block, 25 tiles away and on another surface: what moves,
+  what stays and the text, in the terminal, the drive, the monitor, the workbench and the pattern terminal; the wireless
+  terminal unlinked, empty, charged and on another surface; the energy paid; parked items.
 
 ### The game's inventory element (me-network issue #542)
 

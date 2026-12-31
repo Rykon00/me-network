@@ -316,7 +316,7 @@ function M.new(def)
 		local _, extra = missing_cards(rec, list)
 		local net = N.active_of(entity)
 		if player and not player.valid then player = nil end
-		pinv = pinv and pinv.valid and pinv or player and G.player_inventory(player) or nil
+		pinv = pinv and pinv.valid and pinv or player and G.player_inventory(player, entity) or nil   -- (issue #950: in remote view in reach only)
 		for slot = 1, rules.slots do
 			local name = rec.cards and rec.cards[slot]
 			local stack = inv[slot]

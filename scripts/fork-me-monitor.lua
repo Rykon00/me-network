@@ -381,7 +381,15 @@ end
 G.on("mon_take", function(event, player, el)
 	if event.name ~= defines.events.on_gui_click then return end
 	local entity = window_entity(player)
-	if entity then M.take(entity, player) G.refresh_one(player) end
+	if not entity then return end
+	--- issue #950: in remote view into the inventory the windows may use, never past it through the player
+	local _, inv, remote = G.hand(player)
+	if remote and not inv then
+		player.create_local_flying_text{ text = G.net_message(G.reason(player, "no-inventory")), create_at_cursor = true }
+		return
+	end
+	if M.take(entity, remote and inv or player) > 0 and remote then G.moved_text(player) end
+	G.refresh_one(player)
 end)
 
 remote.add_interface("gregtorio-me-monitor", {

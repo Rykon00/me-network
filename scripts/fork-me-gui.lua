@@ -255,6 +255,8 @@ end
 --- is taken out of a block goes into that inventory with a flying text (hand hands the windows their cursor, inventory
 --- and "remote"). Without an inventory nothing moves and the window says why. give_back never spills from remote view:
 --- what has no place is parked (storage.fork_me_gui_parked[player_index]) and returned by return_parked.
+--- Issue #950: the character's inventory is there only when the character reaches the window's block, or through a wireless
+--- terminal (M.inventory_access, the one place of that rule); else the window is as without an inventory.
 --------------------------------------------------------------------------------
 
 local PARK_SLOTS = 20
@@ -306,7 +308,7 @@ local function park(player, stack)
 	stack.clear()
 	if p.told ~= game.tick and player.connected ~= false then
 		p.told = game.tick
-		player.create_local_flying_text{ text = { M.player_inventory(player) and "fork-me-gui.parked-full" or "fork-me-gui.parked" },
+		player.create_local_flying_text{ text = { M.kept_inventory(player) and "fork-me-gui.parked-full" or "fork-me-gui.parked" },
 			create_at_cursor = true }
 	end
 end
@@ -326,7 +328,7 @@ end
 function M.return_parked(player)
 	local p = parked_of(player, false)
 	if not p then return 0 end
-	local inv = M.player_inventory(player)
+	local inv = M.kept_inventory(player)
 	if inv then
 		for i = 1, #p.inv do
 			local st = p.inv[i]
@@ -361,7 +363,7 @@ function M.drop_buffer(player)
 		if next(s) == nil then storage.fork_me_gui_buffer = nil end
 		local inv = b.inv
 		if inv and inv.valid then
-			local to = M.player_inventory(player)
+			local to = M.kept_inventory(player)
 			for i = 1, #inv do
 				local st = inv[i]
 				if st.valid_for_read then
@@ -530,22 +532,38 @@ function M.pane_flags(remote)
 		handle_open_mod_item = true, handle_send_stack_to_trash = true, handle_send_stacks_to_trash = true }
 end
 
+--- what the pane says about remote view (issues #176, #177): the key of its line, nil outside remote view
+local function remote_line(player, robots)
+	if not M.in_remote_view(player) then return nil end
+	local access, how = M.inventory_access(player)
+	if access then
+		return how == "hub" and "hub-help" or how == "wireless" and "remote-help-wireless" or "remote-help"
+	end
+	return (how == "too-far" and "remote-too-far" or "remote-no-inventory") .. (robots and "-cells" or "")
+end
+
+--- the hint and the `robots` of the window `name` for the block `unit` (issues #835, #891)
+local function pane_words(name, unit)
+	local def = windows[name]
+	local hint, robots = def and def.hint, def and def.robots
+	if type(hint) == "function" then hint = hint(M.entity_by_unit(unit)) end   -- (issue #835: the block's own line)
+	if type(robots) == "function" then robots = robots(M.entity_by_unit(unit)) end
+	return hint, robots
+end
+
 --- the left pane: "Character" (`hint`: what shift + click does there, as its tooltip and a line below), a scroll pane,
 --- the inventory element bound to the player's inventory (issue #542: the game draws and updates its slots)
 --- (`robots`, issue #891: robots bring and fetch the block's storage cells, which the line for a player without an inventory says)
-local function build_pane(parent, hint, player, robots)
-	local box = parent.add{ type = "frame", name = "fork_me_pane", style = "inside_shallow_frame_with_padding", direction = "vertical" }
+local function fill_pane(box, hint, player, robots)
+	local line = remote_line(player, robots)
+	box.tags = { line = line or "" }                   -- (issue #950: follow_inventory builds the pane again when it changes)
 	local hub = M.platform_hub(player) ~= nil          -- (issue #749: on a space platform the pane is the hub's inventory)
 	box.add{ type = "label", name = "fork_me_pane_title", caption = { hub and "fork-me-gui.platform-hub" or "fork-me-gui.character" },
 		style = "caption_label", tooltip = hint }
 	if hint then M.label(box, hint, PANE_COLUMNS * 40) end
 	local remote = M.in_remote_view(player)
 	local inv = M.player_inventory(player)
-	if remote then                                     -- issues #176, #177: what remote view does
-		M.label(box, { hub and "fork-me-gui.hub-help" or inv and "fork-me-gui.remote-help"
-			or robots and "fork-me-gui.remote-no-inventory-cells" or "fork-me-gui.remote-no-inventory" },
-			PANE_COLUMNS * 40, nil, "fork_me_remote_help")
-	end
+	if line then M.label(box, { "fork-me-gui." .. line }, PANE_COLUMNS * 40, nil, "fork_me_remote_help") end
 	if not inv then return end                         -- (no element: there is nothing to show)
 	local scroll = box.add{ type = "scroll-pane", name = "fork_me_inv_scroll", horizontal_scroll_policy = "never" }
 	--- (issue #469: at most what the screen leaves below the title bar, the caption and the hint: a 1080p screen at 150 % UI
@@ -557,9 +575,25 @@ local function build_pane(parent, hint, player, robots)
 	el.inventory = inv
 end
 
+local function build_pane(parent, hint, player, robots)
+	fill_pane(parent.add{ type = "frame", name = "fork_me_pane", style = "inside_shallow_frame_with_padding", direction = "vertical" },
+		hint, player, robots)
+end
+
 --- Issue #542: the pane follows the player at the refresh (once a second): another inventory (the character died, remote
 --- view was entered or left) is bound and the handling flags are set for it. Nothing to do per slot: the game draws them.
+--- Issue #950: when the inventory came or went (the character moved, the wireless terminal ran empty) the pane is built again.
 local function follow_inventory(player, frame)
+	local main = frame.fork_me_main
+	local pane = main and main.fork_me_body and main.fork_me_body.fork_me_pane
+	if pane then
+		local hint, robots = pane_words(frame.tags.fork_me_window, frame.tags.unit)
+		if (remote_line(player, robots) or "") ~= pane.tags.line then
+			pane.clear()
+			fill_pane(pane, hint, player, robots)
+			return
+		end
+	end
 	local el = pane_element(frame)
 	if not el then return end
 	local inv = M.player_inventory(player)
@@ -605,10 +639,7 @@ function M.open_window(player, name, caption, tags, pane)
 	local body = main.add{ type = "flow", name = "fork_me_body", direction = "horizontal" }
 	body.style.horizontal_spacing = 12
 	if pane ~= false then
-		local hint = windows[name] and windows[name].hint
-		if type(hint) == "function" then hint = hint(M.entity_by_unit(t.unit)) end   -- (issue #835: the block's own line)
-		local robots = windows[name] and windows[name].robots
-		if type(robots) == "function" then robots = robots(M.entity_by_unit(t.unit)) end
+		local hint, robots = pane_words(name, t.unit)
 		build_pane(body, hint, player, robots)
 	end
 	local inner = body.add{ type = "frame", style = "inside_shallow_frame_with_padding", direction = "vertical" }
@@ -817,6 +848,7 @@ end
 --- the short message of a refusal: the window's own text for its reasons (def.message), else fork-me-gui.refused-*
 local function refused(player, why, def)
 	if not why then return end
+	why = M.reason(player, why)
 	local text = def and def.message and def.message(why) or { "fork-me-gui.refused-" .. why }
 	player.create_local_flying_text{ text = text, create_at_cursor = true }
 end
@@ -839,7 +871,7 @@ function M.give_back(to, stack, entity, count)
 	end
 	local surface, position
 	if to and to.valid and to.object_name == "LuaPlayer" then
-		local inv = M.player_inventory(to)
+		local inv = M.kept_inventory(to)
 		if inv then
 			local n = inv.insert(stack)
 			if n >= stack.count then stack.clear() return end
@@ -1129,21 +1161,74 @@ function M.own_inventory(player)
 	return c and c.valid and c.get_inventory(defines.inventory.character_main) or nil
 end
 
---- The inventory the windows work with for the player: their main inventory; in remote view of a space platform the
---- platform hub's (issue #749: the window's block stands there, and so does everything the platform has); else in remote
---- view their character's; else nil.
-function M.player_inventory(player)
+--- Where items that are the player's already go back to (give_back, return_parked, a 0.5.10 buffer: issue #177): their main
+--- inventory, the platform hub's (issue #749) or their character's, wherever the character is; else nil. Never for a click
+--- that moves items in or out of a block: that is M.player_inventory.
+function M.kept_inventory(player)
 	if not (player and player.valid) then return nil end
 	local inv = player.get_main_inventory()
 	if inv then return inv end
 	return M.platform_hub(player) or M.own_inventory(player)
 end
 
+--- Issue #950: functions(player, block) -> true when the player's wireless terminal gives them the network of `block`
+--- (scripts/fork-me-wireless.lua)
+M.remote_links = {}
+
+--- Issue #950, the one place of the rule: may the windows use the player's inventory for `block` (nil: the block of the open
+--- window and the one it was opened through, tag `via`)? Outside remote view always, and on a space platform (the hub's
+--- inventory, issue #749). In remote view the character's inventory only when the character itself reaches one of the blocks
+--- (player.can_reach_entity answers for the remote controller, which reaches everything it sees; asked of the character, as
+--- LuaControl has it for an entity too, it is the character's reach), or through their wireless terminal, or in the window of
+--- a ghost (its stand-in belongs to the player, issue #659). Returns true and how ("own", "hub", "reach", "ghost",
+--- "wireless"), or false and "no-inventory" (no character) or "too-far".
+function M.inventory_access(player, block)
+	if not M.in_remote_view(player) then return true, "own" end
+	if M.platform_hub(player) then return true, "hub" end
+	if not M.own_inventory(player) then return false, "no-inventory" end
+	local blocks = { block }
+	if not block then
+		local frame = player.gui and M.window_of(player)
+		blocks[1] = frame and M.entity_by_unit(frame.tags.unit)
+		blocks[#blocks + 1] = frame and M.entity_by_unit(frame.tags.via)
+	end
+	local c = player.character
+	for _, b in ipairs(blocks) do
+		if b.valid then
+			if M.ghost_of(b) then return true, "ghost" end
+			if c and c.valid and c.surface == b.surface and c.can_reach_entity(b) then return true, "reach" end
+		end
+	end
+	for _, b in ipairs(blocks) do
+		for _, linked in ipairs(b.valid and M.remote_links or {}) do
+			if linked(player, b) then return true, "wireless" end
+		end
+	end
+	return false, "too-far"
+end
+
+--- The inventory the windows work with for the player: their main inventory; in remote view of a space platform the
+--- platform hub's (issue #749: the window's block stands there, and so does everything the platform has); else in remote
+--- view their character's, when inventory_access lets them (issue #950; `block` as there); else nil.
+function M.player_inventory(player, block)
+	if not (player and player.valid and M.inventory_access(player, block)) then return nil end
+	return M.kept_inventory(player)
+end
+
+--- the reason `why` of a refused click for the player: "no-inventory" is "too-far" when they have one that is out of reach
+--- (issue #950)
+function M.reason(player, why)
+	if why ~= "no-inventory" then return why end
+	local ok, how = M.inventory_access(player)
+	return not ok and how or why
+end
+
 --- What a click in a window works with: the cursor stack, the player's inventory (nil when there is none) and whether
 --- the player is in remote view. There the cursor is nil (the hand holds nothing: items never go through it, the game
 --- would move them into the character's inventory unannounced) and the caller treats every take-out as a shift + click.
-function M.hand(player)
-	if M.in_remote_view(player) then return nil, M.player_inventory(player), true end
+--- (`block`: as M.inventory_access takes it)
+function M.hand(player, block)
+	if M.in_remote_view(player) then return nil, M.player_inventory(player, block), true end
 	return player.cursor_stack, M.player_inventory(player), false
 end
 
@@ -1273,23 +1358,29 @@ function M.on_inventory_action(event)
 	local el = event.element
 	local act = el and el.valid and el.tags and el.tags.fork_me_act
 	if act ~= "inventory" and act ~= "block_inventory" then return false end
-	local player = game.get_player(event.player_index)
+	M.pane_click(game.get_player(event.player_index), el.tags, el.inventory, event.slot, event.action)
+	return true
+end
+
+--- what on_inventory_action does for `player` (or a stand-in): the element's `tags`, its inventory, the slot and the action
+function M.pane_click(player, tags, shown, slot, action)
 	local frame, name = M.window_of(player)
 	local def = name and windows[name]
 	local entity = frame and M.entity_of(player, frame)
-	if not entity then return true end
+	if not entity then return end
 	local why
-	if act == "block_inventory" then                     -- issue #543: a block's slots
+	if tags.fork_me_act == "block_inventory" then                     -- issue #543: a block's slots
 		local cursor, inv, remote = M.hand(player)
 		local out
-		why, out = M.block_action(def, entity, el.inventory, event.slot, event.action, cursor, inv, remote, el.tags.offset)
+		why, out = M.block_action(def, entity, shown, slot, action, cursor, inv, remote, tags.offset)
 		if remote and not why and out then M.moved_text(player) end
+	elseif not M.player_inventory(player) then           -- (issue #950: out of reach since the pane was built)
+		why = "no-inventory"
 	else
-		why = M.inventory_action(el.inventory, event.slot, event.action, def, entity, M.in_remote_view(player))
+		why = M.inventory_action(shown, slot, action, def, entity, M.in_remote_view(player))
 	end
 	refused(player, why, def)
 	M.refresh_one(player)
-	return true
 end
 
 --- Hooks that see an ME window being closed before it is treated as closed: fn(player, window) returns true when the
@@ -1327,6 +1418,18 @@ function M.on_closed(event)
 	return false
 end
 
+--- the refresh of one open window: the hooks, the window's own, the pane; false when it is to close
+function M.refresh_window(player, frame, def)
+	local ok = true
+	for _, hook in ipairs(M.refresh_hooks) do
+		if hook(player, frame) == false then ok = false end
+	end
+	ok = ok and (def.refresh and def.refresh(player, frame))
+	if ok == false then return false end
+	if frame.valid then follow_inventory(player, frame) end
+	return true
+end
+
 --- every 60 ticks (terminal module): refresh the open windows (one per player), close those whose entity is
 --- gone or out of reach; the pane follows the player's inventory (follow_inventory)
 function M.refresh_all()
@@ -1344,17 +1447,8 @@ function M.refresh_all()
 				M.close_window(player, true)
 			elseif player.opened ~= frame then
 				M.close_window(player)                     -- dying or another GUI closed it without an event
-			else
-				local ok = true
-				for _, hook in ipairs(M.refresh_hooks) do
-					if hook(player, frame) == false then ok = false end
-				end
-				ok = ok and (def.refresh and def.refresh(player, frame))
-				if ok == false then
-					M.close_window(player, true)
-				elseif frame.valid then
-					follow_inventory(player, frame)
-				end
+			elseif not M.refresh_window(player, frame, def) then
+				M.close_window(player, true)
 			end
 		end
 	end

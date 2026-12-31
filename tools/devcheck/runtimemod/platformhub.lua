@@ -80,7 +80,8 @@ return function(H)
 
 		expect(g("stand_in_inventory", "on-platform") == hub_inv, "remote view of the platform: the hub's inventory")
 		expect(g("stand_in_hub", "on-platform") == hub_inv and g("stand_in_hub", "on-planet") == nil, "the hub of the platform in view")
-		expect(g("stand_in_inventory", "on-planet") == char, "remote view of a planet: the character's inventory")
+		expect(g("stand_in_inventory", "on-planet", drive) == nil and select(2, g("stand_in_access", "on-planet", drive)) == "too-far",
+			"a character on a planet and a block of the platform (issue #950)")
 		local c, inv, remote_view = g("stand_in_hand", "on-platform")
 		expect(c == nil and inv == hub_inv and remote_view == true, "the hand on a platform: no cursor, the hub's inventory, remote")
 
@@ -89,8 +90,8 @@ return function(H)
 			and view.inventory_bound and view.cursor_transfer == false, "the drive's window on the platform: " .. serpent.line(view))
 		g("stand_in_close_window", "on-platform", false)
 		view = g("stand_in_open_window", "on-planet", "drive", drive.unit_number)
-		expect(view and view.pane_title == "fork-me-gui.character" and view.pane_help == "fork-me-gui.remote-help",
-			"the drive's window in remote view of a planet: " .. serpent.line(view))
+		expect(view and view.pane_title == "fork-me-gui.character" and view.pane_help == "fork-me-gui.remote-too-far-cells",
+			"the platform's drive for a character on a planet: " .. serpent.line(view))
 		g("stand_in_close_window", "on-planet", false)
 
 		--- a cell from the hub into the drive by a click in the pane, and back by a click on the drive's slot
