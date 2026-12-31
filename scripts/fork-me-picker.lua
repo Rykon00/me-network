@@ -756,6 +756,9 @@ end)
 
 script.on_event("fork-me-picker-confirm", function(event)
 	local player = game.get_player(event.player_index)
+	--- issue #953: "E" closes the Factoriopedia in front of the window (a GUI, and none of ours, under the cursor); without it
+	--- the game opens the character's window next (G.pedia_other_gui)
+	if player and event.in_gui and event.element == nil then G.pedia_close_key(player, false) end
 	local frame = player and picker_of(player)
 	if not frame then return end
 	if not (frame.visible or frame.tags.cancel_tick == game.tick) then return end
@@ -789,26 +792,33 @@ for name, delta in pairs({ ["fork-me-picker-quality-up"] = 1, ["fork-me-picker-q
 end
 
 --- Issue #873: whether the search key is the mod's to take. The key is linked to the game's "focus-search" without
---- consuming it, so the game's own search (the Factoriopedia's, the technology screen's) reacts as well, and the mod must
---- only take it while its window is the GUI in front. Factorio 2.1 tells a script neither that the Factoriopedia is
---- open nor which element has the text focus: the Factoriopedia has no defines.gui_type and leaves `player.opened` (our
---- window) as it is. So the rule is the safest one the API allows, rather a missed focus than a stolen one:
+--- consuming it, and the mod must only take it while its window is the GUI in front. Factorio 2.1 tells a script neither that
+--- the Factoriopedia is open nor which element has the text focus: the Factoriopedia has no defines.gui_type and leaves
+--- `player.opened` (our window) as it is. So the rule is the safest one the API allows, rather a missed focus than a stolen
+--- one:
 ---   * `ours`: the ME window is the player's opened GUI (`player.opened`; the picker is not opened itself, it sits next
 ---     to its window and counts through it).
 ---   * `in_gui`, `over_ours` (CustomInputEvent.in_gui and .element): a cursor over a GUI that is not the mod's window or
 ---     picker (the Factoriopedia, any other GUI on top) means that GUI is the one the player works in; the key is left
 ---     to it. A cursor over the world or over the mod's window takes the key.
---- Seen in the game (2.1.25, issue #876): `element` is reported over the mod's labels, buttons and fields, but nil over
---- the empty parts of a frame or flow, over a scroll pane's empty area and over the `inventory` element of the pane
---- (raise_hover_events does not change that); a GUI of the game on top hides the elements below it (nil). While the
---- Factoriopedia is open `in_gui` is true even with the cursor over the world. So over an empty part of an ME window
---- or its inventory pane the key does nothing: that cursor looks like one over the Factoriopedia, and LuaGuiElement has
---- no size to test the cursor against the window's frame.
+--- Seen in the game (2.1.28, issue #953): `element` is set over every part of an ME window (labels, slots, the empty parts of
+--- a frame, a scroll pane or a flow, the inventory pane), and nil over a GUI of the game, also where it hides our elements.
+--- (2.1.25 left it nil over the empty parts, issue #876.) While the Factoriopedia is open `in_gui` is true everywhere, also
+--- with the cursor over the world.
+--- Leaving the key alone is not enough: as long as a script's GUI is `player.opened`, the game does not give the key to the
+--- Factoriopedia either, with or without the text focus in our field. So the window is released while the Factoriopedia
+--- is in front (G.release): when the mod opens it (Alt + click on a slot, issue #954) and when the player opens it from an item
+--- or entity under the mouse (scripts/fork-me-pedia.lua). What the API does not tell is that it was opened without one, by its
+--- button in the tool bar: the first Ctrl + F then only releases the window and the second one works.
 function M.takes_search_key(ours, in_gui, over_ours)
 	if not ours then return false end
 	if in_gui and not over_ours then return false end
 	return true
 end
+
+--- How long the window stays released after a search key that was not the mod's when nothing else says that the Factoriopedia is
+--- open: the GUI under the mouse can be the game's tool bar as well, and Escape must close the ME window then
+local SEARCH_TICKS = 600
 
 --- Focus the search field of the player's open ME picker, else of the open ME window, and select its text so that
 --- typing replaces the old search (issue #148). Returns true when a field was focused. The picker sits on top of its
@@ -818,14 +828,27 @@ end
 --- M.takes_search_key whether the key is the mod's (issue #873).
 function M.focus_search(player, event)
 	local window = G.window_of(player)
-	if not (window and player.opened == window) then return false end
+	local released = G.is_released(player, window)
+	if not (window and (player.opened == window or released)) then return false end
 	local frame = picker_of(player)
 	if frame and not frame.visible then frame = nil end
 	if event then
 		local el = event.element
 		local over_ours = G.is_below(el, window) or (frame ~= nil and G.is_below(el, frame))
-		if not M.takes_search_key(true, event.in_gui, over_ours) then return false end
+		--- the mouse still over the slot that opened the Factoriopedia, which does not cover it (issue #953)
+		if released and over_ours then
+			local _, name = G.shown_prototype(el)
+			if G.is_pedia_slot(player, name) then over_ours = false end
+		end
+		if not M.takes_search_key(true, event.in_gui, over_ours) then
+			if event.in_gui and (el == nil or released) then
+				local due = window.tags.pedia
+				G.release(player, { ticks = (not released or due > 0) and SEARCH_TICKS or nil, key = window.tags.pedia_key, search = released or nil })
+			end
+			return false
+		end
 	end
+	G.retake(player)
 	local field = frame and G.search_field(frame) or G.search_field(window)
 	if not (field and field.valid) then return false end
 	field.focus()

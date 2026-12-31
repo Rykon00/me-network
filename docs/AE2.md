@@ -305,7 +305,11 @@ tabs (the Patterns tab is the **ME Pattern Terminal** since issue #130, below):
   its place, greyed, with 0, until you close the window (or change the sort, the search or a filter); clicking it does
   nothing, and it is a normal slot again when the network has the item again. **Left click** an item: a stack into
   your hand; with something in hand, the click stores that instead. **Right click**: one item into your hand (one
-  more of the same item). **Shift click**: a stack into your inventory. Items with tags (loaded cells), a label or damage
+  more of the same item). **Shift click**: a stack into your inventory. **Alt + left click** (the game's "Open Factoriopedia"
+  key, also when rebound) on an item or a fluid opens its Factoriopedia page and takes nothing, as on any slot of an ME
+  window that shows an item or a fluid (issue #954); **Ctrl + F** then searches the Factoriopedia, and in the ME window again
+  after you close it (issue #953). When you open the Factoriopedia with its button in the tool bar, the first Ctrl + F does
+  nothing and the second one works. Items with tags (loaded cells), a label or damage
   have a yellow frame. After the items, the fluids of the fluid cells with their amounts (they cannot be taken by hand).
   **Storing:** your inventory is on the left of the window (issue #28): **shift + click** a stack there to store it
   in the network, **control + click** to store every stack of that item (a stack the network refuses stays, the others
