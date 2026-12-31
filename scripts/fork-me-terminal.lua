@@ -581,7 +581,7 @@ end
 
 local function report(player, why)
 	if why and why ~= "empty" then
-		player.create_local_flying_text{ text = { "fork-me-net.error-" .. why }, create_at_cursor = true }
+		player.create_local_flying_text{ text = { "fork-me-net.error-" .. G.reason(player, why) }, create_at_cursor = true }
 	end
 end
 

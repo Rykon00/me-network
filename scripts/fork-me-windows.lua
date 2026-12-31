@@ -126,7 +126,7 @@ local function cell_into_drive(drive, stack)
 end
 
 local function flying(player, why)
-	if why then player.create_local_flying_text{ text = { "fork-me-net.error-" .. why }, create_at_cursor = true } end
+	if why then player.create_local_flying_text{ text = { "fork-me-net.error-" .. G.reason(player, why) }, create_at_cursor = true } end
 end
 
 --- an item or fluid key from a choose-elem value (item-with-quality, fluid name or SignalID)
@@ -1122,6 +1122,8 @@ G.on("wb_disassemble", function(event, player)
 	if event.name ~= defines.events.on_gui_click then return end
 	local entity = window_entity(player)
 	if not entity then return end
+	local access, far = G.inventory_access(player)
+	if not access and far == "too-far" then flying(player, far) return end     -- (issue #950: the parts would go to the character)
 	local ok, why = bench.disassemble(entity, player)
 	if not ok then
 		player.create_local_flying_text{ text = { "fork-me-gui.workbench-disassemble-" .. tostring(why) }, create_at_cursor = true }
@@ -3228,6 +3230,7 @@ remote.add_interface("gregtorio-me-gui", {
 	--- LuaPlayer is made here from plain data: `spec` = { remote = in remote view, main = the main inventory (not in remote
 	--- view), character = the character's main inventory (nil: no character), index = a number, gui = true: a stand-in of
 	--- player.gui (issue #545: the window functions run on it) }; kept under `name`. Its sounds are recorded.
+	--- (issue #950: `body`, a real character entity, stands for the player's: its inventory, position and reach are the game's)
 	stand_in = function(name, spec)
 		local texts, sounds = {}, {}
 		local sp = { object_name = "LuaPlayer", valid = true, index = spec.index or 9001, texts = texts, sounds = sounds,
@@ -3253,14 +3256,31 @@ remote.add_interface("gregtorio-me-gui", {
 			return true
 		end
 		if spec.character then
-			sp.character = { valid = true, surface = game.surfaces[1], position = { x = 0, y = 0 },
-				get_inventory = function() return spec.character end }
+			sp.character = { valid = true, surface = sp.surface, position = { x = 0, y = 0 },
+				can_reach_entity = function() return true end, get_inventory = function() return spec.character end }
 		end
+		if spec.body then sp.character = spec.body end
 		stand_ins[name] = sp
 		return true
 	end,
-	stand_in_inventory = function(name) return G.player_inventory(stand_ins[name]) end,
-	stand_in_hand = function(name) return G.hand(stand_ins[name]) end,
+	--- (`block`, issue #950: the block they are asked for, nil: the open window's)
+	stand_in_inventory = function(name, block) return G.player_inventory(stand_ins[name], block) end,
+	stand_in_hand = function(name, block) return G.hand(stand_ins[name], block) end,
+	--- issue #950: may the windows use the stand-in's inventory (G.inventory_access), and the refresh of its open window as the
+	--- step does it once a second; returns whether it stays open, the pane's remote line and whether the pane shows an inventory
+	stand_in_access = function(name, block) return G.inventory_access(stand_ins[name], block) end,
+	stand_in_refresh = function(name)
+		local sp = stand_ins[name]
+		local frame, window = G.window_of(sp)
+		local open = frame ~= nil and G.refresh_window(sp, frame, G.def_named(window))
+		local help = open and G.find(frame, "fork_me_remote_help")
+		return open, help and help.caption[1] or nil, open and G.find(frame, "fork_me_inv") ~= nil
+	end,
+	--- issue #950: a click on slot `slot` of the pane's inventory of the stand-in's open window (`inv`: what the element showed),
+	--- as the game's event does it
+	stand_in_pane_click = function(name, inv, slot)
+		return G.pane_click(stand_ins[name], { fork_me_act = "inventory" }, inv, slot, defines.inventory_actions.cursor_transfer)
+	end,
 	stand_in_hub = function(name) return G.platform_hub(stand_ins[name]) end,           -- (issue #749)
 	stand_in_drop_buffer = function(name) return G.drop_buffer(stand_ins[name]) end,    -- (issue #542)
 	parked_count = function(player) return G.parked_count(player) end,                  -- (a real player's, issue #542)
@@ -3276,9 +3296,10 @@ remote.add_interface("gregtorio-me-gui", {
 	--- Issue #545: the window `window` (a registered name) of the unit `unit` opened for a stand-in with `gui` (G.open_window, as the
 	--- windows' open functions call it), what it built: { open, opened = it is the opened GUI, and the pane's inventory element
 	--- (issue #542): inventory_bound, cursor_transfer, slots_per_row }; closing it (`sound`: for good), the sounds it got
-	stand_in_open_window = function(name, window, unit)
+	--- (`via`: the unit of the block it was opened through)
+	stand_in_open_window = function(name, window, unit, via)
 		local sp = stand_ins[name]
-		local frame = G.open_window(sp, window, "devcheck", { unit = unit })
+		local frame = G.open_window(sp, window, "devcheck", { unit = unit, via = via })
 		local el = G.find(frame, "fork_me_inv")
 		local title, help = G.find(frame, "fork_me_pane_title"), G.find(frame, "fork_me_remote_help")
 		return { open = sp.gui.screen.fork_me_window == frame, opened = sp.opened == frame,

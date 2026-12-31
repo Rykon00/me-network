@@ -330,7 +330,7 @@ end
 --------------------------------------------------------------------------------
 
 local function flying(player, why)
-	if why then player.create_local_flying_text{ text = M.message(why), create_at_cursor = true } end
+	if why then player.create_local_flying_text{ text = M.message(G.reason(player, why)), create_at_cursor = true } end
 end
 
 function M.message(why)

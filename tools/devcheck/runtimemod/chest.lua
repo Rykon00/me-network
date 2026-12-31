@@ -157,8 +157,8 @@ return function(H)
 			local GUI = "gregtorio-me-gui"
 			local char = game.create_inventory(10)
 			remote.call(GUI, "stand_in", "chest-835", { remote = true, character = char, index = 9835, gui = true })
-			expect(remote.call(GUI, "stand_in_inventory", "chest-835") == char, "remote view of a planet: the character's inventory")
-			local cur, hinv, rview = remote.call(GUI, "stand_in_hand", "chest-835")
+			expect(remote.call(GUI, "stand_in_inventory", "chest-835", d) == char, "remote view of a planet: the character's inventory")
+			local cur, hinv, rview = remote.call(GUI, "stand_in_hand", "chest-835", d)
 			expect(cur == nil and hinv == char and rview == true, "remote view: no hand")
 			local view = remote.call(GUI, "stand_in_open_window", "chest-835", "terminal", d and d.unit_number)
 			expect(view and view.pane_help == "fork-me-gui.remote-help" and view.pane_hint == "fork-me-terminal.chest-store-help",
