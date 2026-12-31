@@ -632,6 +632,37 @@ def check_locale(sec):
     return sorted({f"{kind} {name}" for kind, name in sec.get("LOCALE", []) if name not in have.get(kind, set())})
 
 
+def check_row_state():
+    """issue #927: a job's row cuts the end of its status, so the state of an ingredient comes before its name"""
+    text = (ROOT / "locale" / "en" / "me-network.cfg").read_text(encoding="utf-8")
+    rows = re.findall(r"^(row-lack-\w+)=(.*)$", text, re.M)
+    return ["no row-lack-* text"] if not rows else [f"{k}: {v}" for k, v in rows if not v.strip().endswith(": __1__")]
+
+
+# the attributes of LuaStyle a mod can write at runtime (Factorio 2.1, doc-html/runtime-api.json); a prototype style has others,
+# such as horizontal_padding, and writing one of those ends the game
+LUA_STYLE_KEYS = set("""badge_font badge_horizontal_spacing bar_width bottom_cell_padding bottom_margin bottom_padding cell_padding
+clicked_font_color clicked_vertical_offset color column_alignments default_badge_font_color disabled_badge_font_color disabled_font_color
+draw_grayscale_picture extra_bottom_margin_when_activated extra_bottom_padding_when_activated extra_left_margin_when_activated
+extra_left_padding_when_activated extra_margin_when_activated extra_padding_when_activated extra_right_margin_when_activated
+extra_right_padding_when_activated extra_top_margin_when_activated extra_top_padding_when_activated font font_color height
+horizontal_align horizontal_spacing horizontally_squashable horizontally_stretchable hovered_font_color left_cell_padding
+left_margin left_padding margin maximal_height maximal_width minimal_height minimal_width natural_height natural_width padding
+pie_progress_color rich_text_setting right_cell_padding right_margin right_padding selected_badge_font_color
+selected_clicked_font_color selected_font_color selected_hovered_font_color single_line size stretch_image_to_widget_size
+strikethrough_color top_cell_padding top_margin top_padding use_header_filler vertical_align vertical_spacing
+vertically_squashable vertically_stretchable width""".split())
+
+
+def check_style_keys():
+    """issue #940: the runtime test has no player, so nothing else runs the lines that set the style of a window's element"""
+    bad = []
+    for path in sorted((ROOT / "scripts").rglob("*.lua")):
+        for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            bad += [f"{path.name}:{n}: {key}" for key in re.findall(r"\.style\.(\w+)", line.split("--")[0]) if key not in LUA_STYLE_KEYS]
+    return bad
+
+
 # issue #474: every item of me-network (ME_NETWORK.items) sits in a subgroup of the item group "me-network" (the tab "ME
 # Network", prototypes/network.lua), and so does every recipe of ME_NETWORK.recipes. TAB_ALLOW: the items that may sit
 # elsewhere, item -> reason (none so far).
@@ -853,6 +884,8 @@ def check_map(a, mapfile, textures=None):
     report("sprite sheets too small", sprites)
     report("icons whose image does not fit their icon_size", icons)
     report("names missing in locale/en", locale)
+    report("job rows that cut the state of an ingredient (issue #927)", check_row_state())
+    report("element styles the game does not know at runtime (issue #940)", check_style_keys())
     # issue #487: a key Factorio removed (2.0 -> 2.1): 2.1 refuses a few with an error (a recipe's category, a product's
     # probability, an item's fuel_category, a fluid box's temperatures) and ignores the others: those fail silently
     rows = [r for r in sec.get("REMOVEDKEYS", []) if len(r) > 1]
@@ -1342,6 +1375,7 @@ RUNTIME_TESTS = (
     ("PERF420", "Performance levers (issue #420)"),
     ("CIRCUITLOCK", "ME Pattern Provider lock by the circuit condition (issue #429)"),
     ("CRAFTLOOP", "Crafting tab: the loop hint of a plan (issue #839)"),
+    ("PLANLIMIT", "Crafting plans: the real lack, and the limit of a plan (issue #932)"),
     ("ADVEMITTER", "ME Advanced Level Emitter (issue #443)"),
     ("VIEWCELL", "View Cells (issue #440)"),
     ("CREATIVECELL", "Creative ME Storage Cell (issue #441)"),
@@ -1360,6 +1394,7 @@ RUNTIME_TESTS = (
     ("SHARE", "ME export buses sharing a scarce item (issue #836)"),
     ("BIGFLUID", "Fluid above the prototype's box (issue #821)"),
     ("FLUIDPAIR", "Two fluid products of different amounts (issue #861)"),
+    ("FLUIDFLOOR", "Crafting jobs never hand out less fluid than needed and lose none (issue #918)"),
     ("FLUIDOUT", "A job on a machine with a full fluid output (issue #827)"),
     ("OUTBOX", "No bus fills a machine's fluid output box (issue #880)"),
     ("OUTBOX2", "A refinery with pipes, an unfiltered import bus, a Crafting Card, water (Task-Ingame #882)"),
@@ -1370,6 +1405,11 @@ RUNTIME_TESTS = (
     ("MAINTTAB", "ME Terminal level maintainers tab (issue #902)"),
     ("WORKPROGRESS", "Crafting jobs: machines that are working are progress (issue #906)"),
     ("WAITMACHINE", "Crafting jobs: which step waits for a free machine, and which machine (issue #904)"),
+    ("FURNACEFLUID", "Crafting jobs: processing patterns with a fluid at a furnace (issue #917)"),
+    ("JOBLOOKS", "Crafting jobs: machines at work use up nothing of a step (issue #915)"),
+    ("SLOWBATCH", "Crafting jobs: slow recipes use every free machine (issue #929)"),
+    ("SHAREJOBS", "Crafting jobs: jobs share the machines of a network (issue #935)"),
+    ("WAITLACK", "Crafting jobs: which ingredients a job waits for, and whether it makes them (issue #916)"),
     ("CELLROBOTS", "Storage cells by construction robots (issue #890)"),
     ("ASMNET", "ME Molecular Assembler carries the network (issue #560)"),
     ("CELLLIGHT", "Cell light with all types used (issue #468)"),
@@ -1398,7 +1438,7 @@ RUNTIME_TESTS = (
     ("BPBRIDGE", "Super-forced blueprint over an ME cable line (issue #831)"),
     ("DRAGUNDO", "Undo of a cable drag with underground cables (issue #830)"),
     ("REMOTEVIEW", "ME windows in remote view (issues #176, #177)"),
-    ("SEARCHKEY", "The search key in the ME windows (issues #873, #874)"),
+    ("SEARCHKEY", "The search key and the Factoriopedia key in the ME windows (issues #873, #874, #953, #954)"),
     ("GRIDFLUID", "ME pattern fluid amounts on the engine's grid (issue #261)"),
     ("IFACEWAKE", "ME interface wake (issue #313)"),
     ("IFACEFLUIDS", "ME interface window fluids (issue #311)"),
@@ -2420,7 +2460,9 @@ def plan_report(log):
         pl["kept_ms"] = kept.get((pl["key"], pl["amount"]))
     stock = bench_json(log, "PLANSTOCK")
     digests = {f"{m.group(1)} {m.group(2)}": m.group(3) for m in re.finditer(r"DEVCHECK-BENCH-PLANDIGEST (\S+) (\d+) (.*)", log)}
-    return {"plans": plans, "fails": fails, "starts": starts, "stock": stock[0] if stock else None, "digests": digests, "ignored": ignored[0].get("ignored") if ignored else None}
+    states = {f"{m.group(1)} {m.group(2)}": (m.group(3), m.group(4)) for m in re.finditer(
+        r"DEVCHECK-BENCH-PLANSTATE (\S+) (\d+) (\S+) (\S+)", log)}
+    return {"plans": plans, "fails": fails, "starts": starts, "stock": stock[0] if stock else None, "digests": digests, "states": states, "ignored": ignored[0].get("ignored") if ignored else None}
 
 
 # the scene at the maintainer's size (issue #50, #51): `--sizes base` is one network of 2158 members (1767 cables and two
@@ -2686,9 +2728,10 @@ def compare_plans(a):
     plan of its sample (the deepest items and every n-th item of the chain of usable patterns, amounts 1 and 37: fresh plans,
     never a kept one) must be the same: ok, missing, taken from storage, the patterns and their order, runs, loops, bytes.
     Issue #50, lever 6: also what the scan finds at every provider (`provider-N 0`: pattern id, ok, reason and machines per
-    slot) and the network's ignored patterns by reason."""
+    slot) and the network's ignored patterns by reason. Issue #932: the plans that differ are counted by what they were and are
+    (complete, lack = something is missing, limit = stopped at the node or depth limit)."""
     ref_dir = old_tree(a.compare_plans)
-    digests = {}
+    digests, states = {}, {}
     for tag, mod_dir in (("ref", ref_dir), ("wc", None)):
         res = bench_scene(argparse.Namespace(**{**vars(a), "runs": 1, "old_dir": mod_dir}), "planner", 0)
         if not res or not res["runs"] or not res["runs"][0].get("plan"):
@@ -2696,12 +2739,23 @@ def compare_plans(a):
             return 1
         plan = res["runs"][0]["plan"]
         digests[tag] = dict(plan.get("digests") or {})
+        states[tag] = plan.get("states") or {}
         digests[tag]["ignored"] = json.dumps(plan.get("ignored"), sort_keys=True)
     ref, wc = digests["ref"], digests["wc"]
     diff = [k for k in sorted(set(ref) | set(wc)) if ref.get(k) != wc.get(k)]
     scans = sum(1 for k in ref if k.startswith("provider-"))
     print(f"\nplans compared with {a.compare_plans}: {len(ref)} of the reference ({scans} provider scans and the ignored patterns among "
           f"them), {len(wc)} of the working copy, {len(diff)} differ")
+    kinds = {}
+    for k in diff:
+        kinds.setdefault(tuple((states[t].get(k) or ("other", "-"))[0] for t in ("ref", "wc")), []).append(k)
+    for (was, now), keys in sorted(kinds.items()):
+        print(f"  {was} -> {now}: {len(keys)}: {', '.join(keys)}")
+    for t in ("ref", "wc"):
+        count = {}
+        for state, _ in states[t].values():
+            count[state] = count.get(state, 0) + 1
+        print(f"  all plans of {t}: " + ", ".join(f"{n} {s}" for s, n in sorted(count.items())))
     for k in diff[:10]:
         print(f"  {k}:\n    ref {ref.get(k)}\n    wc  {wc.get(k)}")
     ok = not diff and len(ref) > 0 and len(ref) == len(wc)

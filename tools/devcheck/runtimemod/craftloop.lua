@@ -75,9 +75,9 @@ return function(H)
 			expect(picked, A .. " is in the crafting grid: " .. line(keys))
 			expect(step("the CPU choice", "stand_in_choose", "craftloop839", "term_cpu", 1), "the CPU drop-down is there")
 			local caption = step("the plan line", "stand_in_caption", "craftloop839", "fork_me_plan")
-			local loop = type(caption) == "table" and caption[3]
-			expect(type(caption) == "table" and caption[1] == "" and type(caption[2]) == "table"
-				and caption[2][1] == "fork-me-gui.plan-missing" and type(loop) == "table" and loop[1] == "fork-me-craft.plan-loop",
+			local loop = type(caption) == "table" and caption[2]
+			expect(type(caption) == "table" and caption[1] == "" and type(caption[4]) == "table"
+				and caption[4][1] == "fork-me-gui.plan-missing" and type(loop) == "table" and loop[1] == "fork-me-craft.plan-loop",
 				"the plan line says what is missing and names the loop: " .. line(caption))
 			--- the loop hint's list: one entry per loop key, its name only ("", separator, localised name), no amount
 			local list = type(loop) == "table" and loop[2]

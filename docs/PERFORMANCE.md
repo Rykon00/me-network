@@ -5529,3 +5529,216 @@ provider, a pattern or a machine next to one changes, not per tick.
 
 Regressions beyond the noise: 0. `bench --compare-plans origin/main` (the planner scene: every recipe of the game as a processing
 pattern): 378 plans and provider scans, 0 differ.
+
+## A look at a working machine is no operation (issue #915)
+
+**What changed.** A crafting job's step counted every machine it looked at as one of its operations (6 for a CPU without
+co-processors), also one that was still working. Now only collecting, topping up and handing over count. So such a job holds more
+machines and looks at more of them; a step looks at 64 at least (`M.MIN_LOOKS`) or as many as it has operations, in turn when the
+job has more.
+
+**One job step.** The scene of the runtime test JOBLOOKS (a CPU without co-processors, 80 machines with a recipe of 10 minutes at 40
+providers), each step timed with a `LuaProfiler` in a throw-away copy; one run, Factorio 2.1.28 headless on a Ryzen 7 9800X3D
+(Windows 11, other Factorio processes running):
+
+| | ms |
+|---|---|
+| a step that hands out 6 crafts, 0 to 12 machines at work | 0.43 to 0.48 |
+| a step that hands out 6 crafts, 42 to 48 machines at work | 0.53 |
+| a step with all 80 at work: 64 looks, and a search among 80 busy machines | 0.46 to 0.49 |
+
+About 2 to 3 µs per look, so the 64 looks are about 0.15 to 0.2 ms of a step (every 20 ticks). Main used 6 of the 80 machines and stood still there;
+now the job has given work to all 80 after 280 ticks.
+
+**The whole mod.** `bench --check origin/main --sizes 100,1000,5000`, three rounds in turns, the same machine (the jobs of this scene
+have a CPU with three co-processors):
+
+| | main | #915 |
+|---|---|---|
+| 100: script avg / p99 ms | 0.098 / 0.77 | 0.099 / 0.77 |
+| 1000: script avg / p99 ms | 0.163 / 0.85 | 0.163 / 0.85 |
+| 5000: script avg / p99 ms | 0.435 / 1.28 | 0.440 / 1.27 |
+| 5000: ticks over 5 ms | 1 ± 1 | 4 ± 1.5 |
+| 5000: Lua alloc KB per tick | 53.71 | 53.71 |
+| every size: items/s, fluid/s, provider crafts/s, latencies, starved arrivals | | identical |
+
+Regressions beyond the noise: 0. (Main is 8199bda, with #917 and #918. The ticks over 5 ms are a few of 3600 and came out as 4 and 6
+in an earlier run against ead671a.)
+
+## Which ingredient a job waits for (issue #916)
+
+**What changed.** A step of a crafting job that hands out nothing and has steps waiting for ingredients now decides whether one of these
+ingredients is really lacking or the job is making it (`M.lack_wait`): one pass over the job's steps, one over the ingredients of the waiting ones. The
+details for the windows are collected only when a window shows the job.
+
+**One call**, on a made-up chain of steps with three ingredients and three products each, every step but the first waiting and nothing
+lacking (the longest way), mean of 1000 calls, Factorio 2.1.28 headless on a Ryzen 7 9800X3D (Windows 11):
+
+| steps | µs |
+|---|---|
+| 2 | 2 |
+| 10 | 17 |
+| 40 | 70 |
+
+At most once per job and step (every 20 ticks).
+
+**The whole mod.** `bench --check` against the branch of #915, size 5000, five rounds in turns, the same machine:
+
+| | #915 | #916 |
+|---|---|---|
+| script avg / p99 ms | 0.442 / 1.32 | 0.450 / 1.31 |
+| ticks over 5 ms | 2 ± 1 | 3 ± 1.5 |
+| Lua alloc KB per tick | 53.71 | 53.71 |
+| items/s, fluid/s, provider crafts/s, latencies, starved arrivals | | identical |
+
+Regressions beyond the noise: 0.
+
+## Hand-overs of slow recipes are limited by time (issue #929)
+
+**What changed.** A machine got up to 16 crafts at a hand-over whatever they took. Now it gets the crafts of about 20 s
+(`M.BATCH_SECONDS`), at least one, where it is topped up while it works (`M.topped_up`). The top-up of such a machine counts the craft
+it works on by what is still to do of it, so a machine with a single craft gets the next one in the second half of it. A hand-over
+also takes its fluid margin only out of what the later runs do not need.
+
+**A single craft per hand-over.** 9 machines (one tile, no power), a recipe of 25 s, a CPU without co-processors, in real time; other
+running jobs that wait for a machine take their turns (at most two jobs are stepped per tick, so with more than 40 a job is stepped
+less often than every 20 ticks). Ticks for the whole job, Factorio 2.1.28 headless:
+
+| crafts | other jobs | optimum | one, topped up only by whole crafts | two at least | one, the next in the second half (this change) |
+|---|---|---|---|---|---|
+| 27 | 0 | 4500 | 4630 | 4550 | 4550 |
+| 27 | 100 | 4500 | 4690 | 4640 | 4640 |
+| 27 | 200 | 4500 | 4780 | 4680 | 4680 |
+| 9 | 0 | 1500 | 1550 | 3030 | 1550 |
+
+Without the top-up a machine stood still for 1.8 to 3.2 % of the time; two crafts at least close that gap but double the time of a small order.
+
+**A second job at the same machines.** 9 machines, 9.15 s per craft, a second job of 10 crafts started 60 ticks after the first (measured
+with the crafts sped up to 45 ticks, converted to seconds):
+
+| crafts of the first job | first job, main / #929 | second job's first craft, main / #929 | second job done, main / #929 |
+|---|---|---|---|
+| 60 | 140 / 63 s | 2 / 47 s | 92 / 75 s |
+| 100 | 140 / 108 s | 2 / 87 s | 92 / 116 s |
+| 144 | 144 / 144 s | 128 / 128 s | 218 / 157 s |
+| 200 | 214 / 201 s | 132 / 181 s | 222 / 209 s |
+
+**The whole mod.** `bench --check` against main (8e3419c), sizes 100, 1000 and 5000, three rounds in turns, Ryzen 7 9800X3D (Windows 11,
+other Factorio processes running):
+
+| | main | #929 |
+|---|---|---|
+| 100: script avg / p99 ms | 0.117 / 0.91 | 0.108 / 0.87 |
+| 1000: script avg / p99 ms | 0.206 / 1.06 | 0.211 / 1.15 |
+| 5000: script avg / p99 ms | 0.594 / 1.92 | 0.577 / 1.85 |
+| 5000: ticks over 5 ms | 3 ± 1 | 3 ± 0.5 |
+| 5000: Lua alloc KB per tick | 53.71 | 52.98 |
+| every size: items/s, fluid/s, provider crafts/s, latencies, starved arrivals | | identical |
+
+Regressions beyond the noise: 0.
+
+## What a plan lacks, without trying every combination (issue #932)
+
+**What changed.** With a raw material missing below n levels of two patterns each, the planner tried 2^n combinations, stopped at
+its 3000 looks and called everything it had not looked at missing. Now an alternative stops at its first lack, one that needs more
+of an ingredient than there can be is not tried (`M.lack.most`), and a failure under the same conditions is remembered
+(`M.lack.known`; see AE2.md, Planning). The bound is worked out after 8 failed alternatives and for at most 400 keys of a plan: over
+the whole pattern graph of Gregtorio it cost about 34 ms. All numbers: Factorio 2.1.28 headless on a Ryzen 7 9800X3D
+(Windows 11), against 8e3419c (`main`).
+
+**The same plans** (`bench --planner-only --compare-plans origin/main`: every recipe of the game as a processing pattern):
+
+| | vanilla | Gregtorio |
+|---|---|---|
+| compared (plans, provider scans, ignored patterns) | 378 | 1339 |
+| differ | 0 | 124 |
+| of these: stopped at the limit on main, complete now | | 37 |
+| of these: stopped at the limit on main and now, another list | | 87 |
+| complete on main and different now | 0 | 0 of 182 |
+
+So the command ends with "PROBLEMS FOUND" for Gregtorio, and each of the 124 is one whose list was wrong on main. The 87 are plans of
+an artificial network, with every recipe at once: many are really larger than the limit, and they now say so.
+
+**Why the limit stays at 3000.** On a sample of 306 plans of that Gregtorio network a limit of 10 000 completes about 18 more, for about
+three times the time of each plan that still does not end.
+
+**The planner's timings** (`bench --planner-only --runs 1`, main and the working copy in turns, three rounds, the median; the
+range over the 5 deepest targets, for 1 and for 100):
+
+| | vanilla, main | vanilla, #932 | Gregtorio, main | Gregtorio, #932 |
+|---|---|---|---|---|
+| 10 plans: fresh ms | 0.14 to 0.50 | 0.21 to 0.37 | 8.6 to 15.8 | 6.2 to 21.1 |
+| 10 plans: refresh ms | 0.028 to 0.091 | 0.029 to 0.056 | 0.089 to 0.149 | 0.061 to 0.164 |
+| 10 failing plans ms | 0.13 to 0.32 | 0.13 to 0.32 | 6.5 to 12.2 | 6.0 to 7.0 |
+| 5 job starts x10 ms | 0.65 to 2.78 | 0.69 to 2.27 | 8.1 to 16.9 | 7.9 to 11.1 |
+| mod heap alive after a collection, MB | 19.6 | 19.6 | 138.8 | 138.4 |
+
+All 10 Gregtorio plans here stop at the limit, on main too. Eight are faster than on main. Two are slower in every round:
+`umv-assembling-machine` x100 (15.8 to 21.1 ms) and `umv-circuit-assembler` x100 (9.8 to 18.4 ms). The vanilla plans never reach the limit;
+their single timings jump by a factor of two between runs of one version.
+
+**The whole mod.** `bench --planner-only --check origin/main --ticks 600`, three rounds in turns (`--check` measures the ME scene
+of 100, 1000 and 5000 blocks also with `--planner-only`):
+
+| script avg / p99 ms | vanilla, main | vanilla, #932 | Gregtorio, main | Gregtorio, #932 |
+|---|---|---|---|---|
+| 1000 | 0.253 / 1.14 | 0.237 / 1.07 | 1.701 / 28.98 | 1.673 / 30.09 |
+| 5000 | 0.714 / 2.01 | 0.725 / 1.91 | 2.835 / 74.47 | 2.756 / 74.56 |
+| 5000: Lua alloc KB per tick | 55.47 | 55.47 | 128.6 | 128.6 |
+| every size: items/s, fluid/s, provider crafts/s, latencies, starved arrivals | | identical | | identical |
+
+Regressions beyond the noise: one in vanilla, 0 with Gregtorio. The one was "gc avg ms" at size 100, 0.0179 to 0.0223 (noise
+0.0027); the allocation per tick is the same, and a second run of that size (`--check origin/main --sizes 100`) has 0.0184 and 0.0191 and no
+regression. With Gregtorio the command also reports jobs of the scene that did not start (`plank`, `primitive-wooden-casing`,
+`rail-chain-signal`: missing), the same ones for main and the working copy.
+
+## Jobs of a network share their machines (issue #935)
+
+**What changed.** A job kept its machines by topping them up until all its crafts were handed out; a second job for the same machines waited
+until then. Now a job that has the ingredients of a step and finds no machine asks for some of another job's (`M.claim`, see AE2.md): their
+hand-overs run out and the machines are held for it. The last crafts of a slow recipe go out in even shares (`M.last_share`).
+
+**A second job at the same machines.** 9 machines, 9.15 s per craft, CPUs without co-processors, a second job of 10 crafts started 60 ticks after
+the first, both of the same kind. In real time, Factorio 2.1.28 headless (`MEASURE` in `tools/devcheck/runtimemod/sharejobs.lua`, `runtime
+--ticks 17600`; the numbers under #929 were measured with sped-up crafts, so they differ a little). "Both" is the time the machines
+need for the crafts of both jobs:
+
+| crafts of the first job | both | first job, main / #935 | second job's first machine, main / #935 | second job done, main / #935 |
+|---|---|---|---|---|
+| 60 | 73 s | 64 / 74 s | 54 / 27 s | 82 / 55 s |
+| 100 | 119 s | 110 / 119 s | 100 / 27 s | 128 / 55 s |
+| 144 | 165 s | 147 / 165 s | 146 / 27 s | 174 / 55 s |
+| 200 | 220 s | 211 / 220 s | 201 / 27 s | 229 / 55 s |
+| 1000 | 1034 s | | about 1000 / 27 s | / 55 s |
+
+The second job is done sooner in every row, and the last craft of both comes no later than before (main: with the second job, now with the first one).
+The first job loses only the machine time of the second one's crafts. The 27 s are the three crafts a machine got at its hand-over.
+(1000 crafts: the run ended before the second job got a machine on main; its value is calculated.) A processing pattern: the row of 100 crafts, to
+the second. Without `M.last_share` the first job of 60 crafts took 83 s.
+
+**A single machine**, a first job of 1000 crafts and a second one of 10: it got the machine after 36 s and was done after 201 s (the jobs take turns of 20 s and
+the hand-over that is in the machine); before, it waited for all 1000 crafts, more than two hours.
+
+**One call** of `M.claim` (a LuaProfiler around it in the runtime test, Ryzen 7 9800X3D, Windows 11): mean and worst in µs. It runs only in a visit
+after which a step waits for a machine, and looks at the machines once in 60 ticks:
+
+| | calls | mean | worst |
+|---|---|---|---|
+| not due yet | 333 | 1 | 3 |
+| 9 machines, nothing to ask for | 76 | 10 | 50 |
+| 9 machines, 4 asked for | 8 | 33 | 61 |
+| 80 machines, nothing to ask for | 1 | 16 | 16 |
+
+**The whole mod.** `bench --check` against main (9d81a00), three rounds in turns, the same machine:
+
+| | main | #935 |
+|---|---|---|
+| 100: script avg / p99 ms | 0.09433 / 0.7736 | 0.09481 / 0.7787 |
+| 100: Lua alloc KB per tick | 22.17 | 22.2 |
+| 1000: script avg / p99 ms | 0.1611 / 0.8422 | 0.1615 / 0.8435 |
+| 1000: Lua alloc KB per tick | 32.08 | 32.17 |
+| 5000: script avg / p99 ms | 0.428 / 1.256 | 0.4333 / 1.277 |
+| 5000: Lua alloc KB per tick | 52.98 | 53.6 |
+| every size: items/s, fluid/s, provider crafts/s, latencies, starved arrivals | | identical |
+
+Regressions beyond the noise: 0.

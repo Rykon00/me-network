@@ -148,8 +148,8 @@ and taken out, in the ME Cell Workbench, in the ME IO Port, in a mined drive; un
   * **Have a cell fetched:** **control + click** a filled slot. The cell leaves the slot at once and with it its contents
     leave the network (so nothing is counted twice); it waits for a robot, which takes it with its contents to a storage
     chest.
-  * **Without an inventory** (remote view without a character) a plain click does the same: on an empty slot it opens the
-    picker, on a filled one it has the cell fetched.
+  * **Without an inventory** (remote view without a character, or with the character too far away) a plain click does the
+    same: on an empty slot it opens the picker, on a filled one it has the cell fetched.
   * An asked slot and a slot whose cell waits are **red** with the words "Requested" and "Waiting for pickup"; **click it to
     cancel**. The cell a robot already carries goes back to the storage, a waiting cell goes back into its slot (or another
     free one; without one it goes on waiting). A waiting cell whose slot holds another cell by now is listed below the slots.
@@ -305,7 +305,11 @@ tabs (the Patterns tab is the **ME Pattern Terminal** since issue #130, below):
   its place, greyed, with 0, until you close the window (or change the sort, the search or a filter); clicking it does
   nothing, and it is a normal slot again when the network has the item again. **Left click** an item: a stack into
   your hand; with something in hand, the click stores that instead. **Right click**: one item into your hand (one
-  more of the same item). **Shift click**: a stack into your inventory. Items with tags (loaded cells), a label or damage
+  more of the same item). **Shift click**: a stack into your inventory. **Alt + left click** (the game's "Open Factoriopedia"
+  key, also when rebound) on an item or a fluid opens its Factoriopedia page and takes nothing, as on any slot of an ME
+  window that shows an item or a fluid (issue #954); **Ctrl + F** then searches the Factoriopedia, and in the ME window again
+  after you close it (issue #953). When you open the Factoriopedia with its button in the tool bar, the first Ctrl + F does
+  nothing and the second one works. Items with tags (loaded cells), a label or damage
   have a yellow frame. After the items, the fluids of the fluid cells with their amounts (they cannot be taken by hand).
   **Storing:** your inventory is on the left of the window (issue #28): **shift + click** a stack there to store it
   in the network, **control + click** to store every stack of that item (a stack the network refuses stays, the others
@@ -313,8 +317,14 @@ tabs (the Patterns tab is the **ME Pattern Terminal** since issue #130, below):
   with a short message that says why. What you take out appears there at once.
   "Store item in hand" stores the cursor. Amounts are shown as 999, 1.2k, 12k, 1.5M, 2.5G everywhere.
 * **Crafting:** every item and fluid a pattern can make, in the same grid (the picked one in yellow). Pick one,
-  enter the amount: the plan preview lists the crafts and steps, and as slot buttons what is **missing** (red) and
-  what is taken from storage. **Craft** starts the job (see **Autocrafting** below).
+  enter the amount: the plan preview lists the crafts and steps, and as slot buttons what is **missing** (red), what was
+  **not planned** because the plan was too big (yellow, issue #932) and what is taken from storage. **Craft**
+  starts the job (see **Autocrafting** below). A large plan scrolls in an area of its
+  own (issue #931), missing ingredients first; the picked item, the amount, the CPU choice, the Craft button and the "Ready"
+  line always show, and the list above keeps at least four rows, so another item can be picked. How high the two are depends
+  on your screen and UI scale: 8 rows of craftable items on a 1080p screen at 100 %, 4 at 150 %. On a small screen (under 800
+  pixels at your UI scale) the item group tabs are in one row of smaller buttons. The line above the list counts the patterns
+  the network cannot use; point at it for the reasons.
   An item is there **once**, whatever the number of qualities the network has patterns for (issue #896; a fluid once per
   temperature, as in Storage). Its **numbers** are sums over the qualities it can be crafted in: the large one what the network
   holds of them, the other one what running jobs still craft; the tooltip lists both per quality. (A quality that is only in
@@ -327,8 +337,8 @@ tabs (the Patterns tab is the **ME Pattern Terminal** since issue #130, below):
 * **Jobs:** the crafting jobs of the network with amount, progress bar, status and **Cancel**. Issue #878: oldest first; a
   new job is added at the bottom and a job keeps its place until it is gone, and the rows are updated where they are (the
   list does not scroll back, the Cancel button under the mouse stays its job's). Three groups with a heading and their
-  number: **Needs attention** (failed, done with less than asked for, waiting for ingredients, without power or network,
-  and a player's job waiting for a free CPU), **Player requests** (started in a terminal) and **Automation** (Level
+  number: **Needs attention** (failed, done with less than asked for, waiting for an ingredient that nobody makes, without power or
+  network, and a player's job waiting for a free CPU), **Player requests** (started in a terminal) and **Automation** (Level
   Maintainers, Crafting Cards, Circuit Interfaces; an automation job waiting for a CPU stays here, as that is its rule).
   The Automation group folds with its Show/Hide button and starts folded above 10 jobs. **Show automation jobs** and
   **Show finished jobs** (done or cancelled; a failed job and one done short stay under Needs attention) hide those jobs.
@@ -340,6 +350,17 @@ tabs (the Patterns tab is the **ME Pattern Terminal** since issue #130, below):
   them are busy. All busy: build more of them next to a provider with the pattern. No machine, or one the job cannot use: the
   reason is there instead (no machine next to the provider, pipes at a fluid box it uses, ...). A job that failed for want
   of progress keeps these lines while it is listed, as they were when it failed. The Crafting CPU window shows the same.
+  **Which ingredient a job waits for** (issue #916): most of these waits are normal, a step waits for what an earlier step of the same
+  job is making. Such a job stays under Player requests or Automation; when the earlier step waits for a machine, the status
+  names that machine, else it names the ingredient ("Making: Tungsten plate"). "Missing: Tungsten plate" means that no step makes
+  it any more and the network does not have it, for example because a product came by chance or in another quality: that job is
+  under **Needs attention**, and it goes on by itself once the item is in the network and its machines are done. Point at the status for each step that waits (four, then
+  "+N more"): what it makes, the crafts not started yet, and for each ingredient that is short what the next craft needs, what the job
+  has, and where the rest comes from: made by this job, from storage (taken when the job's machines are done), or not being made,
+  with the amount in storage. A failed job keeps these lines and its reason names the ingredient. The Crafting CPU window and
+  the Level Maintainers tab show the same.
+  "Machines are crafting" means that every craft is handed out, "Crafting CPU at its limit (add co-processors)" that the CPU
+  used up its operations of this step while there was more to hand out (issue #915).
 * **Cells:** the drives of the network, highest priority first, with their cells (number: fill in percent;
   yellow: partitioned). Click a drive for its window, a cell for its cell window; both have a **Back** button
   to the terminal and need only the terminal in reach.
@@ -384,18 +405,27 @@ inventory window with a hand-over buffer between them, or drew your inventory th
 beside the game's inventory" is gone. Items left in a buffer of an old save come back into your inventory when you
 update; what does not fit is kept for you, see below.)
 
-**In remote view** (issues #176 and #177; a space platform, or the map): the hand holds nothing and you have no main
-inventory of your own, so the window shows your **character's inventory** on its left, even when the character stands on
-another planet. A click on a stack in it sends it to the block, like shift + click (a cell into the drive or the
-workbench, a pattern into the provider, a card into its slot, else into the network). What you take out of a block (a
+**In remote view** (issues #176, #177 and #950; a space platform, or the map): the hand holds nothing and you have no main
+inventory of your own. The window shows your **character's inventory** on its left when one of these is true:
+
+* your character could reach the block (or the block the window was opened through) from where it stands;
+* your character carries a **Wireless ME Terminal** (or wears the module) that is linked to the block's network and charged, and
+  an access point of that network has the character in range. The window then uses the terminal's energy, as the wireless
+  window does.
+
+Otherwise the character is **too far away** (also on another planet): the window opens and everything else works (looking,
+searching, settings, crafting requests, storage cells by robots), but no item moves, and the window says why. On a space
+platform the window shows the inventory of the **platform's hub** instead, always.
+
+A click on a stack in it sends it to the block, like shift + click (a cell into the drive or the workbench, a pattern into the provider, a card into its slot, else into the network). What you take out of a block (a
 click on a cell in the drive, a pattern in the provider, a card in a slot, a stack in the terminal (right click: one
 item)) goes **straight into the character's inventory**, with the message "Moved to your inventory"; it never goes
 through the hand. If the inventory is full the item stays in the block and the window says so; without a character (a
 spectator, a game played without one; the map editor has an inventory of its own) there is no inventory: the window says so, nothing can be put in or taken out
 and everything stays where it is. The storage cells of the ME Drive and the ME Chest are the exception (issue #890): a click
 on a slot there has **construction robots** bring or fetch the cell ("Cells by robots" above), and their windows say so. Items that have no place any more (cards a cell does not take, a hand-over buffer of an old save) are never
-spilled from remote view: they are kept for you ("the items are kept for you") and come back into your inventory the next
-time you have room (when you open or close a window, or within a second). The command `/me-remote-probe` prints what the
+spilled from remote view: they are kept for you ("the items are kept for you") and come back into your inventory, wherever
+your character is, the next time you have room (when you open or close a window, or within a second). The command `/me-remote-probe` prints what the
 game reports for your controller. What the hand does elsewhere has a way in remote view too (issue #179): **Store item in
 hand** of the terminal is a click on the stack in your inventory there; for **Load pattern** and **Clear pattern** of the ME
 Pattern Terminal click the encoded pattern in it (it goes into the output slot), then press the button (they work on the
@@ -501,7 +531,8 @@ they get the copy.
   again it closes the window.
 * **Energy**: the terminal holds 100 MJ and uses 0.2 MW while its window is open, more the farther you are from the access
   point (twice that at the edge of its range). Empty or out of range, the window closes (nothing is lost: the window only shows
-  the network). Charge it in an **ME Charger**: a 1x1 member with one slot (click it with the terminal in hand); it draws 1 MW
+  the network). In remote view it also gives the windows of its network's blocks your character's inventory, for the same energy;
+  empty or out of range, such a window stays open without the inventory (issue #950, "In remote view" above). Charge it in an **ME Charger**: a 1x1 member with one slot (click it with the terminal in hand); it draws 1 MW
   from the network while it charges (a full charge in 100 s) and 2 kW otherwise, and waits while the network has no power.
 * **ME Wireless Terminal Module**: equipment for the armour's grid (2 x 2) that works like the item without charging: the grid
   charges it (20 MJ) and the window is paid from it. It is used before an item. Link it by pointing at an access point or the
@@ -1876,7 +1907,8 @@ Step by step:
 5. Open the ME Terminal, tab **Crafting**: every item and fluid a pattern can make is listed
    (also at 0 in stock). Click one, enter an amount (items, or fluid units), and read the plan preview:
    `Ready: 12 crafts in 3 steps` with what is taken from storage, or the **missing** items and fluids as
-   red slot buttons. With something missing the Craft button stays disabled. Click **Craft**; the job
+   red slot buttons (see **Several patterns for one item** for what the list says, and for a plan that is too big).
+   With something missing the Craft button stays disabled. Click **Craft**; the job
    appears in the **Jobs** tab (and in the window of the CPU that runs it) with its progress and a
    **Cancel** button.
 6. The result goes into network storage as it is made (issue #602, as in GT New Horizons' AE2: a job of 1000 items does not
@@ -2013,19 +2045,36 @@ ingredient fits into a slot, and fluid boxes for the recipe's fluids without pip
 * **One machine, many patterns:** a machine works for one job at a time. A job that needs a machine that is busy with
   another job (or another pattern) **waits** ("Chemical plant: none free") and takes it at the next step after it is
   free. Jobs take turns: one job per tick (setting "Crafting jobs stepped per tick"), each one every 20 ticks at most.
-* **How much at once** (issue #557): a machine gets 16 crafts at a hand-over, or more when it is fast (its crafting speed
-  with modules, quality and Acceleration Cards against the recipe's time): enough for two of the job's steps, as far as
-  its input slots, its output slot and what the job holds allow (issue #815: an input slot takes what the game lets
-  inserters put in, a stack or the recipe's amount times a few crafts, whichever is more, and more crafts in a fast
-  machine; so a recipe with more than a stack of an ingredient, the nuclear reactor's 500 of each, is crafted like any
-  other. The output slot takes the crafts that fit a stack, and one craft of a product above a stack, which the machine
-  delivers whole). While it still works and has
-  less than half of that left, the job's step tops it up (the products so far are taken out first and count as done), and
-  a machine that would run out or fill its output slot before the job's next step has the job stepped earlier, so a fast
-  machine never waits for the job. Since issue #752 this also holds for a crafting pattern with a fluid (its fluid boxes
-  are refilled while it works: a box holds only a few crafts' worth, so such a machine stood idle between two steps) and
-  for a processing pattern in a machine (more runs go in while it still works; a chest is filled by the blocking modes'
-  rules as before). A pattern provider with a lock mode hands over once per unlock, so its machines are not topped up.
+* **How much at once** (issue #557): a machine gets 16 crafts at a hand-over, or more when it is fast (its crafting
+  speed with modules, quality and Acceleration Cards against the recipe's time): enough for two of the job's steps, as
+  far as its input slots, its output slot and what the job holds allow (issue #815: an input slot takes what the game
+  lets inserters put in, a stack or the recipe's amount times a few crafts, whichever is more, and more crafts in a
+  fast machine; so a recipe with more than a stack of an ingredient, the nuclear reactor's 500 of each, is crafted
+  like any other. The output slot takes the crafts that fit a stack, and one craft of a product above a stack, which
+  the machine delivers whole). While it still works and has less than half of that left, the job's step tops it up
+  (the products so far are taken out first and count as done), and a machine that would run out or fill its output
+  slot before the job's next step has the job stepped earlier, so a fast machine never waits for the job. Of a **slow
+  recipe** a machine gets less at once (issue #929): the crafts of about 20 seconds, at least one, so a recipe of 9 s
+  goes out 3 at a time and every free machine gets work, where 60 crafts used to go to 4 machines while others stood
+  free. The rest follows while the machine works, as above; a machine with a single craft gets the next one in the
+  second half of it. Recipes of up to 1.25 s per craft are handed out as before, and so is what is never topped up: a
+  pattern provider with a lock mode, ingredients with data, and a machine whose recipe is not known yet (a furnace
+  with a pattern written by hand) get up to 16. Since issue #752 this also holds for a crafting pattern with a fluid
+  (its fluid boxes are refilled while it works: a box holds only a few crafts' worth, so such a machine stood idle
+  between two steps) and for a processing pattern in a machine (more runs go in while it still works; a chest is
+  filled by the blocking modes' rules as before). A pattern provider with a lock mode hands over once per unlock, so
+  its machines are not topped up.
+  **Jobs share the machines** they both can use (issue #935, as the steps of one job do since #769). A job with a step that
+  has its ingredients and finds no machine asks for some (`M.claim`): another job's hand-over is not topped up any more,
+  its machine runs out and is held for the job that asked (`s.hold`, `job.claims`), whose step follows at once. A job
+  asks as long as another one has two or more of these machines more than it, and never for more than its runs fill, so
+  equal jobs end up with shares that differ by one at most. A step that lacks an ingredient asks for nothing. A player's
+  jobs go before automation (`job.owner`: level maintainers, Crafting Cards, interfaces): they take all but one of its
+  machines, and that one too when they have none; automation gets one of theirs when it has none and they have two or
+  more. Where there are fewer machines than equal jobs, the jobs take turns of at least 20 seconds (`M.TURN_TICKS`); a
+  job that waited before a turn began comes before the one that gave the machine away for it. The last crafts of a slow
+  recipe go out in even shares (`M.last_share`), so machines that come back from another job do not get three while
+  others have one.
   A machine that stands at a **full output** while it still has runs (issue #827: the bonus products of productivity come on
   top of what the hand-over planned, so a chemical plant with productivity modules filled its tank before its last craft)
   has its products taken out at the job's next step, whether or not more runs go in; before, such a job waited forever.
@@ -2042,6 +2091,13 @@ A processing pattern has free inputs and outputs. The provider **pushes the inpu
 * a **furnace** (stone, iron or steel furnace, any `furnace` machine): it picks its recipe from the input. Encode the
   furnace recipe as a processing pattern ("Fill from a recipe" in processing mode). A crafting pattern next to a
   furnace is no pattern (status `furnace`).
+  **With a fluid** (issue #917): the pattern may have one fluid ingredient, with or without an item, when the furnace has
+  an input fluid box without a pipe; Gregtorio's centrifuges and ore washers of every tier are such furnaces. The provider
+  puts the fluid in first, then the item (a furnace takes the item only once its fluid is there), and takes fluid products
+  out of the output boxes that have no pipe; behind a pipe they come back your way. Refused (`fluid-box`): two fluid
+  ingredients, a furnace without an input box, and more fluid in one run than the box holds (a furnace's box does not grow
+  with its recipe, so do not multiply such a pattern beyond it); with a pipe on the input box: `fluid-pipes`. Another fluid
+  that still lies in the box goes into the network first.
 * an **assembling machine**, when the pattern **names the recipe it was encoded from** (the ME Pattern Terminal's
   "Fill from a recipe" and the patterns encoded from a machine's recipe do; issue #158 of ME Network): the provider
   treats the machine as for a crafting pattern. It needs the recipe's category, no fixed recipe of another one, the
@@ -2131,6 +2187,19 @@ If several patterns make the same item or fluid, they are tried in **pattern ord
 first, within a provider by slot. The planner takes the first pattern whose plan needs nothing missing, else the
 first one. Equal patterns in two providers are one pattern: its machines are pooled.
 
+**What a plan lacks** (issue #932): when no pattern of an item works, the list shows what its **first** pattern lacks, down to
+the raw materials. So it names what you have to get, also below several levels with two or more patterns each. An item with a
+pattern is in it only when its patterns need the item itself (a **loop**, for example plates from an ingot and the ingot from
+plates): the plan line names the loop and the tooltip of the slot says so. Put some of the item into the network then, or take
+one of the patterns out.
+
+**A plan that is too big:** a plan stops after 3000 looks at an ingredient, or 40 levels below the item, to protect the game's
+speed. The plan line then says "The plan is too big and was stopped, so this list is incomplete". What it did not get to is
+**not planned** (yellow slots): these items have a pattern and are not in storage in the amount needed, whether they can be made
+is not known. Red slots are really missing. Craft some of the intermediates first, the plan is smaller then. The message of the Craft
+button, an ME Level Maintainer and a Crafting Card say it too, and the ME Circuit Interface (**Missing for crafting**) sends only
+what is really missing. Many patterns for the same intermediates make a plan big, most of all patterns that lead in a circle.
+
 ### Rules for pattern machines
 
 * **Dedicate them to the network.** While a job runs the CPU puts ingredients into the machine
@@ -2157,8 +2226,9 @@ first one. Equal patterns in two providers are one pattern: its machines are poo
   Molecular Assembler has no fluid boxes, so fluid recipes need a GT machine (chemical reactor,
   extractor, ...). Not usable, and counted per reason in the crafting tab's info line: patterns
   that need more of one ingredient than fits into a machine slot (`stack`), no usable box for the recipe
-  (`fluid-box`: no matching box, a furnace or a chest with fluids; not the size of a box, issue #821: the game makes a
-  machine's boxes as large as its recipe needs once the recipe is set, at least four crafts' worth in and three out), a pipe on a used
+  (`fluid-box`: no matching box, or a chest with fluids; not the size of an assembling machine's box, issue #821: the game
+  makes its boxes as large as its recipe needs once the recipe is set, at least four crafts' worth in and three out; a
+  furnace's box keeps its size, see "Processing patterns" above), a pipe on a used
   box (`fluid-pipes`; also at a machine that switches its boxes off without a recipe, as Gregtorio's machines do: the
   pipe is found from the machine's connections before it is switched, issue #164 of ME Network; the provider hands
   every fluid ingredient over itself, so a pattern machine needs no pipes), and recipes that need a fluid temperature
@@ -2299,6 +2369,12 @@ group).
   more than the map setting **Crafting job operations per step** (1024; AE2-Unofficial has no such cap): a CPU above about
   170 co-processors is only faster with a higher setting, which makes a step of a job with that many free machines cost
   more time in one tick. A step only spends what it hands over: a job with few machines costs the same on any CPU.
+  Issue #915: only a hand-over, a top-up and a collection count, not a look at a machine that is still working (until 0.7.15
+  a job whose CPU has no co-processors gave work to 6 slow machines and no more). So with slow
+  recipes the co-processors set how fast the machines get their work, not how many of them a job can use. A step looks at 64 working machines, or as many as the CPU
+  has operations if that is more; a job with more machines looks at them in turn. When its operations are used up while
+  there is more to hand out, the job says **Crafting CPU at its limit (add co-processors)**; it says that it waits for a
+  machine only when it looked for one.
 * **Crafting storage above 256k** (issue #415, AE2-Unofficial's): 1024k, 4096k, 16384k and Singularity crafting storage,
   each after the storage cells of its tier. The Singularity block's 2^53 bytes are practically no limit.
 * **Not a CPU:** a group with a gap or a corner missing, or one without crafting storage, is no CPU: its blocks stay
@@ -2306,7 +2382,8 @@ group).
   no crafting storage").
 * **The plan preview** in the terminal's Crafting tab shows the bytes the job needs and the CPUs of the network: those
   that can take it now, those big enough but busy, those too small (each with its number, size, bytes and
-  co-processors). The Craft button is off when no CPU can take it now.
+  co-processors). The Craft button is off when no CPU can take it now. This text scrolls together with the ingredients below
+  it (issue #931).
 * **The CPU window** (click any block of the CPU): status, size, crafting storage used by its job and total,
   co-processors and speed, monitors, the mode (**Requests**, issue #350), and the job with its progress and **Cancel**.
 * **ME Crafting Monitor:** shows the item or fluid the CPU is crafting and the amount still to make on its face: it
@@ -2376,6 +2453,7 @@ What the window says:
 | Waiting for a free Crafting CPU that is big enough for the job | the CPUs that could take the job are busy |
 | Waiting: the job is bigger than every Crafting CPU of this network | add crafting storage (or keep a smaller amount) |
 | Cannot craft the difference, missing: ... | the plan lacks raw materials; it tries again every 5 seconds |
+| The plan for the difference is too big and was stopped | the plan reached its limit (see **Several patterns for one item**; issue #932); what is known to be missing follows. Craft intermediates first or set a smaller batch; it tries again every 5 seconds |
 | No pattern for this item or fluid | no usable encoded pattern for it in a provider of the network |
 | Switched off by the circuit condition | the circuit or the logistic condition does not hold (see below) |
 | The ME Controller has no power / Not connected to an ME network | the network does not work; the maintainer sleeps until it does |
@@ -2955,8 +3033,29 @@ expected value; fluid amounts stay fractional (14.4 molten tin per craft is plan
 Other products of a recipe (by-products) are not credited to the plan (they may not appear),
 they simply end in storage. If a resource has several patterns the first one in pattern order
 (provider priority, provider built first, slot) that needs nothing missing is used, else the first. Loops (a resource that needs itself) count as missing and
-are named in the message. Work is capped at 3000 plan nodes / depth 40 (reported as missing);
-amounts up to 2 147 483 647 items or fluid units per order (issue #750; what a job can really hold is its Crafting CPU's bytes). Items with tags (cells, fluid drive items) are
+are named in the message. Work is capped at 3000 plan nodes / depth 40. At the cap (issue #932) a key is still taken from
+storage, and one without a pattern is still missing, but one with a pattern goes into `plan.unplanned` instead of being
+expanded; the plan has `too_complex`, and `M.start` refuses it with "too-complex" ("missing" otherwise). `M.lacks` gives what
+such a start really lacked (the notes for the circuit interface and the ME Logistic Interface).
+
+An alternative that is tried (`ctx.alt` > 0) stops at its first lack and is undone; only the first pattern of a key whose
+patterns all failed is planned to the end, to report what it lacks. Without more, a lack below n levels with 2 patterns each
+would still be found 2^n times. Two things in `M.lack` keep the planner from it, and neither may refuse a plan that the plain
+search finds (the planner is greedy: with *less* in stock it may find a plan it does not find with more, so "it failed with
+more" proves nothing):
+
+* **The bound** (`M.lack.most`): the most of a key there can be, what is stored plus what each pattern could make if its
+  ingredients were used for nothing else (the least solution over all keys below it; unlimited where a loop of patterns feeds
+  itself). A pattern that needs more of an ingredient is not tried. Worked out after 8 failed alternatives and for at most 400
+  keys per plan.
+* **Known failures** (`M.lack.known`): the same key and amount failed already, and everything the attempts read is as it was: per
+  key the surplus and the stock (or enough for all that was asked, then and now), the loops (`path`), and the depth limit out of
+  reach.
+
+A step that lacks something leaves a surplus that no storage covers (`ctx.phantom`): the bound and the known failures are
+dropped then. A kept plan that rests on the bound is made anew when one of the keys the bound rests on grows (`ctx.proof`).
+
+Amounts go up to 2 147 483 647 items or fluid units per order (issue #750; what a job can really hold is its Crafting CPU's bytes). Items with tags (cells, fluid drive items) are
 never counted as stock, so a job cannot strip their contents.
 
 The result is a list of steps (recipe, runs) in dependency order and the resources taken from
@@ -2981,8 +3080,8 @@ Each step the CPU of a job:
    other job takes it as an arrival). GT New Horizons' AE2 does the same: `CraftingCPUCluster.injectItems` passes a
    final output on at once (`finalOutput.splitOutputToIngredient` keeps the part later tasks still use) and ends the
    job when the last of it is out. Intermediates and byproducts stay in the pool,
-2. hands batches (up to 16 crafts, limited by the pool, by one stack per item ingredient, by the
-   output slot and by the fluid boxes) to idle machines of the step's pattern, in plan order
+2. hands batches (up to 16 crafts, more to a fast machine, of a slow recipe the crafts of about 20 s; limited by the
+   pool, by the input slots, by the output slot and by the fluid boxes) to idle machines of the step's pattern, in plan order
    (Molecular Assembler or any other pattern machine, several machines in parallel). Crafting patterns:
    a machine that has the recipe first, else an idle one is switched (`switch_recipe`: its items and fluids into
    the network with `N.no_arrival`, then `set_recipe`; not when the network cannot take them). Processing
@@ -3022,17 +3121,28 @@ box holds "exactly" an amount:
   by `floor(input box capacity / amount)` and `floor(output box capacity / product amount)` on
   top of the item limits.
 * Input boxes are set by index: `fluidbox[i] = { name, amount = batch * amount + margin }`. The
-  margin (at most 0.01, and only what the pool holds beyond the batch) covers the rounding of the
+  margin (at most 1/128, and only what the pool holds beyond the batch) covers the rounding of the
   machine's consumption. A leftover below one craft that is still in the box is credited back
   to the pool first, and the pool is charged with what the box reports afterwards.
-* A job reserves its fluids at the start with `fluids.remove(count + 0.01)`; the top-up of a
-  stalled job asks for the same margin.
+* A job reserves its fluids at the start with the same margin on top (`M.take_fluid`); the top-up of a
+  stalled job asks for it too. The margin lies on the engine's grid (issue #918): of the 0.01 it was before,
+  a box took 0.009999990463, and the rest was lost with every job.
+* **A machine never gets less than its crafts need** (issue #918). `set_fluid` rounds down to the grid, and
+  a recipe of 200 does not start with 199.99999994 ("Fluid ingredient shortage", for good). When the pool
+  lacks no more than `M.fluid_slack` (1e-6, plus the rounding of a pattern's amount such as 14.4 for each of
+  the step's runs), the box is set to the full amount all the same; when it lacks more, nothing is handed over.
+  The planner and the job's step count with the same tolerance, so what a plan takes as enough is handed out.
+  Networks whose stock is a little short from an older version need nothing else.
+* A remainder of a fluid in the pool, however small, goes back into the network with the rest.
 * Idle means `crafting_progress == 0`, no item ingredient in the input, and every fluid input box
   below one craft's amount. Products are collected by draining the output boxes by index into
   the pool (`fluidbox[i] = nil`); remainders in the input boxes are taken back the same way.
 * Crafts are counted with `products_finished`: if the machine made fewer crafts than were handed
   over (rounding ate the last one), the difference is issued again instead of counted as done,
   so the plan's totals stay right.
+* The fluids go in before the items (issue #917). A furnace (measured in Factorio 2.1.28) takes no item of a recipe with a
+  fluid while its box is empty, not even while it works; its boxes keep the prototype's volume and get no filter from the
+  recipe; an idle one has no recipe, so the speed for the early step and the batch comes from the recipe the pattern names.
 * Before a hand-over the used boxes are checked for pipe connections again (a pipe placed after
   the scan); such a machine is skipped.
 
@@ -3249,6 +3359,12 @@ a CPU that is removed and replaced during a job, a pattern machine that is remov
 waits for it and then a cancel (checked with a conservation of raw materials), and a GT
 machine as pattern machine.
 
+The furnace fluid test (issue #917, `runtimemod/furnacefluid.lua`): a furnace that makes two fluids of one (a stand-in of
+Gregtorio's Industrial Centrifuge) and one that takes an item and a fluid (an ore washer), both through jobs with exact
+amounts, another fluid in the box, a cancelled job, and every refusal (a pipe, two fluids, a box too small, no box, the box
+of a furnace's fuel); with Gregtorio also Basic Air Centrifuging in an Industrial Centrifuge (IV) and a washing recipe in an
+Ore Washer (IV).
+
 The furnace test (issues #27 and #80, two iron furnaces with providers) encodes through the terminal's functions: a
 recipe that is not researched is refused; a crafting pattern encoded from a blank of the network (its tags, the
 tooltip, stack size 1) is no pattern next to a furnace (`furnace`); a processing pattern filled from the recipe and
@@ -3305,7 +3421,10 @@ step, no free slot), a third job is refused (issue #6), and a Quantum CPU put in
 A circuit interface wired to a pole must carry exactly the network's items and floored fluids (500.5 water
 is 500), then only its two filters, then follow 25 more plates. In the mode "Missing for crafting" (issue #809,
 `circuitmissing.lua`) it must send the 10 plates a maintainer's start lacks, 6 once 4 arrived and nothing once all are
-there, keep the mode through a blueprint, a paste and a clone, and round a missing fluid up. The settings of a maintainer (a fluid, 1234,
+there, keep the mode through a blueprint, a paste and a clone, and round a missing fluid up. The lack of a plan and its limit
+(issue #932, `planlimit.lua`): chains with two patterns per level must lack their raw material alone (nothing of it, a part of it,
+a loop among the patterns, one stock shared by all levels), and a tree above the node limit must say so in the preview, the
+window, the button's message, a maintainer, a Crafting Card and the circuit signals. The settings of a maintainer (a fluid, 1234,
 circuit), a circuit interface (two filters) and a fluid interface (export water 2345) must be blueprint
 tags, come back on the entities built from that blueprint and revived, and be copied by settings paste and
 by cloning. `devcheck.py migrate` checks a job started by the old version.

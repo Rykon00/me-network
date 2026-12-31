@@ -394,7 +394,8 @@ end
 
 --- The crafting tab's preview for `amount` of `key`: { ok, reason, runs, steps, reserve = { key -> n },
 --- missing = { key -> n }, loops, cpus, free, bytes, cpu_list }. reason: "no-network", "bad-amount", "no-cpu",
---- "missing", "no-pattern", "cpu-too-small" (no CPU is big enough), "no-free-cpu" (those that are, are busy) or nil
+--- "too-complex" (issue #932: the plan was stopped at its limit; `too_complex`, and `unplanned` = { key -> n }, what it did not
+--- get to), "missing", "no-pattern", "cpu-too-small" (no CPU is big enough), "no-free-cpu" (those that are, are busy) or nil
 --- when it can start. Issue #6: `bytes` is the crafting storage the job needs, `cpu_list` the CPUs of the network in
 --- the order a job takes them (autocraft.cpu_list: fits, free). Issue #350: a CPU whose mode takes only automation's
 --- requests is no CPU for the player ("cpu-not-allowed" when only such CPUs are free and big enough).
@@ -402,7 +403,7 @@ function M.craft_preview(terminal, key, amount)
 	local net, why = network(terminal)
 	if not net then return { ok = false, reason = "no-network", why = why } end
 	local total, free = autocraft.cpu_summary(net)
-	local out = { ok = false, cpus = total, free = free, reserve = {}, missing = {}, loops = {}, runs = 0, steps = 0 }
+	local out = { ok = false, cpus = total, free = free, reserve = {}, missing = {}, loops = {}, unplanned = {}, runs = 0, steps = 0 }
 	amount = math.floor(tonumber(amount) or 0)
 	--- (issue #750: the limit of an order shows in the plan line with its number, before the Craft button is pressed)
 	if amount > (autocraft.is_fluid(key) and autocraft.MAX_FLUID_AMOUNT or autocraft.MAX_AMOUNT) then
@@ -412,6 +413,7 @@ function M.craft_preview(terminal, key, amount)
 	local plan = amount >= 1 and autocraft.plan(net, key, amount) or nil
 	if not plan then out.reason = "bad-amount" return out end
 	out.reserve, out.missing, out.loops = plan.reserve or {}, plan.missing or {}, plan.loops or {}
+	out.unplanned, out.too_complex = plan.unplanned or {}, plan.too_complex
 	out.runs, out.steps = plan.runs or 0, #(plan.steps or {})
 	out.bytes, out.cpu_list = plan.bytes, plan.bytes and autocraft.cpu_list(net, plan.bytes, nil, key) or {}
 	local fits, free, barred, biggest = false, false, false, 0
@@ -424,7 +426,7 @@ function M.craft_preview(terminal, key, amount)
 	end
 	out.biggest = biggest
 	if plan.no_pattern then out.reason = "no-pattern"
-	elseif not plan.ok then out.reason = "missing"
+	elseif not plan.ok then out.reason = plan.too_complex and "too-complex" or "missing"
 	elseif total == 0 then out.reason = "no-cpu"
 	elseif not fits then out.reason = "cpu-too-small"
 	elseif not free then out.reason = barred and "cpu-not-allowed" or "no-free-cpu"
@@ -579,7 +581,7 @@ end
 
 local function report(player, why)
 	if why and why ~= "empty" then
-		player.create_local_flying_text{ text = { "fork-me-net.error-" .. why }, create_at_cursor = true }
+		player.create_local_flying_text{ text = { "fork-me-net.error-" .. G.reason(player, why) }, create_at_cursor = true }
 	end
 end
 
@@ -630,17 +632,86 @@ function M.sort_captions(frame, p)
 	G.find(frame, "fork_me_kind").caption = { "fork-me-gui.kind-" .. p.kind }
 end
 
---- Issue #751: the rows of the Crafting tab's grid of craftable items, by the player's screen: CRAFT_ROWS_MAX where the
---- window fits with them (a 1080p screen at 100 % and 125 % UI scale), fewer on a smaller screen (720 GUI pixels: 6), never
---- fewer than the 4 it had. CRAFT_RESERVE is what the window has besides the grid: its title bar, the network line, the
---- search row, the tab headers, the tab's info line, the pick row, the plan's lines and three rows of the plan's grid.
---- (issue #770, measured in a client at 150 % UI scale: the window is 461 pixels high besides the grid with a plan of one
---- row of slots and its CPU line, so 500 leaves room for a second row; issue #896: 36 more for the row of the CPU and the
---- Craft button, which a game with qualities has below the amount and the quality)
-local CRAFT_ROWS_MIN, CRAFT_ROWS_MAX, CRAFT_RESERVE, CRAFT_RESERVE_QUALITY = 4, 8, 500, 36
-function M.craft_rows(player)
-	local reserve = CRAFT_RESERVE + (#picker.qualities() > 1 and CRAFT_RESERVE_QUALITY or 0)
-	return math.floor(G.fit_height(player, reserve, CRAFT_ROWS_MAX * 40, CRAFT_ROWS_MIN * 40) / 40)
+--- Issues #751, #931: the heights in the Crafting tab. The list of craftable items and the pane of the plan (its CPU line and
+--- its ingredients) share what the player's screen leaves beside the rest of the window, so the window fits whatever is picked.
+--- * fixed: the rest of the window in GUI pixels, measured in a client (issue #931): the title bar, the network line (three
+---   lines of text), the search row, the tab headers, the info line (two lines), the pick row, a plan line of one line and the
+---   gaps. `quality`: of these, the row of the CPU and the Craft button, which only a game with qualities has (issue #896).
+---   Not in it: the item group tabs (#848), the wireless window's mode button and further lines of the plan line.
+--- * rows_min to rows_max: the list's rows, 8 on a 1080p screen at 100 % and 125 % UI scale, 4 on 720 GUI pixels
+--- * keep: what the list leaves for the plan before it takes another row; plan_min / plan_max: the pane's limits (plan_min: a
+---   row of slots; a screen too small for it and 4 rows of the list does not fit the window)
+local CRAFT = { fixed = 420, quality = 36, rows_min = 4, rows_max = 8, keep = 108, plan_min = 48, plan_max = 8 * 40, line = 20,
+	button = 34 }
+--- the lines of text of the plan line by the preview's reason (M.craft_preview; estimated from the texts, a script cannot
+--- measure them); any other: one. `loop`: further lines, for the names of a loop
+local PLAN_LINES = { ["too-many"] = 2, ["no-cpu"] = 3, ["no-pattern"] = 2, ["cpu-too-small"] = 3, ["no-free-cpu"] = 2,
+	["cpu-not-allowed"] = 3, ["too-complex"] = 2, loop = 2, merge = 2 }
+
+--- Issue #931: the layout of the Crafting tab for the player's screen. `extra`: the height of the group tabs and of the
+--- wireless window's button (nil: 0); `lines`: the lines the plan line needs (nil: 1). Returns { rows = the most rows of the
+--- list, list = its height, plan = the height of the plan's pane, lines = the most lines the plan line may show }. The list
+--- does not depend on the plan, so it stays as it is while the player picks one item after the other.
+function M.craft_layout(player, extra, lines)
+	local fixed = CRAFT.fixed - (#picker.qualities() > 1 and 0 or CRAFT.quality) + (extra or 0)
+	local room = G.fit_height(player, fixed, CRAFT.rows_max * 40 + 8 + CRAFT.plan_max, CRAFT.rows_min * 40 + 8 + CRAFT.plan_min)
+	local rows = math.floor((room - CRAFT.keep - 8) / 40)
+	rows = math.max(CRAFT.rows_min, math.min(CRAFT.rows_max, rows))
+	local list = rows * 40 + 8
+	local rest = room - list
+	local most = 1 + math.floor((rest - CRAFT.plan_min) / CRAFT.line)
+	local used = math.min(lines or 1, most)
+	return { rows = rows, list = list, lines = most, plan = math.min(CRAFT.plan_max, rest - (used - 1) * CRAFT.line) }
+end
+
+--- the most rows of the list of craftable items (without group tabs)
+function M.craft_rows(player) return M.craft_layout(player).rows end
+
+--- Issue #931: a screen of fewer GUI pixels in height than this has no room for two rows of group tabs, or a row for the wireless
+--- window's mode button, next to 4 rows of craftable items and the plan: the group tabs are then smaller and in one row (up to
+--- 16), and the button is in the search row
+local COMPACT_BELOW = 800
+function M.compact(player) return G.fit_height(player, 0, COMPACT_BELOW, 0) < COMPACT_BELOW end
+
+--- the height above the tabs that depends on the network and the window: the group tabs shown now and the wireless button
+function M.top_extra(player, st, frame)
+	local h = 0
+	local row = G.find(frame, "fork_me_groups")
+	if row and row.visible and #row.children > 0 then
+		h = math.ceil(#row.children / row.column_count) * M.group_size(row.column_count, #row.children) + 4
+	end
+	if st.entity and N.kind_of(st.entity.name) == "access-point" and not M.compact(player) then h = h + CRAFT.button end
+	return h
+end
+
+--- Issue #931: the heights of the open Crafting tab. `shown`: the entries of the list, whose content a minimal height must not
+--- exceed (a search with one hit leaves no gap); `lines` as in M.craft_layout
+function M.fit_crafting(player, st, frame, shown, lines)
+	local fit = M.craft_layout(player, M.top_extra(player, st, frame), lines)
+	local list = G.find(frame, "fork_me_craft_grid").parent
+	list.style.maximal_height = fit.list
+	list.style.minimal_height = math.min(math.ceil(shown / COLUMNS), CRAFT.rows_min) * 40
+	local pane = G.find(frame, "fork_me_plan_pane")
+	if pane then                                                   -- (nil: a window built by an older version)
+		pane.style.maximal_height = fit.plan
+		G.find(frame, "fork_me_plan").style.maximal_height = fit.lines * CRAFT.line
+	end
+end
+
+--- Issue #943: moves the window up when the Crafting tab's content grew past the bottom of the screen. Only when its height
+--- changed since the last look (or after a change of the tab), so a window the player moved down stays there.
+function M.settle_crafting(player, st, frame, shown, lines)
+	local top = M.top_extra(player, st, frame)
+	local fit = M.craft_layout(player, top, lines)
+	local slots, cpus = #G.find(frame, "fork_me_plan_grid").children, G.find(frame, "fork_me_plan_cpus")
+	local pane = G.find(frame, "fork_me_plan_pane")
+	--- (the text about the CPUs: three lines and the gap above it)
+	local plan = pane and pane.visible and math.min(fit.plan, math.ceil(slots / COLUMNS) * 40 + (cpus.visible and 66 or 0)) or 0
+	local height = CRAFT.fixed - (#picker.qualities() > 1 and 0 or CRAFT.quality) + top + math.min(fit.list, math.ceil(shown / COLUMNS) * 40 + 8) + plan
+		+ (math.min(lines or 1, fit.lines) - 1) * CRAFT.line
+	if st.tall == height then return end
+	st.tall = height
+	G.keep_on_screen(player, frame, height)
 end
 
 local function build_crafting(tab, player)
@@ -673,9 +744,18 @@ local function build_crafting(tab, player)
 	pick.add{ type = "button", name = "fork_me_craft", caption = { "fork-me-craft.craft" }, style = "confirm_button",
 		tags = G.act("term_craft") }
 	G.label(tab, "", WIDTH, nil, "fork_me_plan")
-	G.label(tab, "", WIDTH, nil, "fork_me_plan_cpus").visible = false
-	local plan = tab.add{ type = "table", name = "fork_me_plan_grid", column_count = COLUMNS, style = "filter_slot_table" }
+	--- issue #931: what grows with the plan is in a scroll pane (its height: M.fit_crafting), the lines above it always show. The
+	--- pane has no frame, so a small plan looks as it did without it; its scroll bar takes the 12 pixels beside the ten slots
+	local pane = tab.add{ type = "scroll-pane", name = "fork_me_plan_pane", style = "naked_scroll_pane", horizontal_scroll_policy = "never" }
+	pane.style.minimal_width = WIDTH
+	pane.style.maximal_height = M.craft_layout(player).plan
+	pane.visible = false
+	local box = pane.add{ type = "flow", direction = "vertical" }
+	box.style.vertical_spacing = 6
+	--- (issue #942: the ingredients first, right under "Taken from storage:"; many CPUs fill the pane)
+	local plan = box.add{ type = "table", name = "fork_me_plan_grid", column_count = COLUMNS, style = "filter_slot_table" }
 	plan.visible = false
+	G.label(box, "", 40 * COLUMNS, nil, "fork_me_plan_cpus").visible = false
 end
 
 --- Issue #878: the groups of the jobs tab, in their order, and the number of automation jobs above which that group starts
@@ -753,13 +833,19 @@ local function add_quality_filter(parent, st)
 end
 
 --- Issue #848: the row of item group tabs (filled by M.refresh_groups)
-local GROUP_COLUMNS = 8
-local function build_groups(content)
-	local row = content.add{ type = "table", name = "fork_me_groups", column_count = GROUP_COLUMNS }
+--- (issue #931: on a small screen up to 16 smaller ones in one row, M.compact)
+local GROUP_COLUMNS, GROUP_COLUMNS_COMPACT = 8, 16
+local function build_groups(content, compact)
+	local row = content.add{ type = "table", name = "fork_me_groups", column_count = compact and GROUP_COLUMNS_COMPACT or GROUP_COLUMNS }
 	row.style.horizontal_spacing = 0
 	row.style.vertical_spacing = 0
 	row.visible = false
 	return row
+end
+
+--- the side of a group tab when `count` of them are in a table of `columns`: as large as fits, at most as in a row of 8
+function M.group_size(columns, count)
+	return math.floor(WIDTH / math.max(GROUP_COLUMNS, math.min(columns, count)))
 end
 
 --- Issue #848: the group tabs show `groups` (names, in order) after "All", the tab of `chosen` (nil: All) pressed; made
@@ -773,11 +859,12 @@ function M.refresh_groups(st, frame, groups, chosen)
 	row.clear()
 	row.visible = groups ~= nil
 	if not groups then return end
-	local size = math.floor(WIDTH / GROUP_COLUMNS)
+	local size = M.group_size(row.column_count, #groups + 1)
 	local all = row.add{ type = "button", caption = { "fork-me-terminal.group-all" }, style = "filter_group_button_tab_slightly_larger",
 		tooltip = { "fork-me-terminal.group-all-tooltip" }, tags = G.act("term_group", { group = false, what = "all" }) }
 	all.toggled = chosen == nil
 	all.style.width, all.style.height = size, size
+	all.style.left_padding, all.style.right_padding = 0, 0                         -- (issue #940: a small tab cut "All" to "A..")
 	for _, name in ipairs(groups) do
 		local b = row.add{ type = "sprite-button", sprite = "item-group/" .. name, style = "filter_group_button_tab_slightly_larger",
 			tooltip = prototypes.item_group[name].localised_name, tags = G.act("term_group", { group = name, what = name }) }
@@ -873,9 +960,11 @@ local function open(player, entity)
 	st.chest, st.chest_sig = chest or nil, nil
 	if chest then build_chest(content, entity) end
 	G.label(content, "", WIDTH, nil, "fork_me_net_line")
-	if G.wireless_mode_button then G.wireless_mode_button(content, entity, "pattern") end   -- (issue #210: a wireless window)
-	M.build_top(content, st)
-	build_groups(content)                                          -- (issue #848)
+	local compact = M.compact(player)                              -- (issue #931)
+	if G.wireless_mode_button and not compact then G.wireless_mode_button(content, entity, "pattern") end   -- (issue #210: a wireless window)
+	local top = M.build_top(content, st)
+	if G.wireless_mode_button and compact then G.wireless_mode_button(top, entity, "pattern") end
+	build_groups(content, compact)                                 -- (issue #848)
 	st.groups_shown = nil
 	local tabs = content.add{ type = "tabbed-pane", name = "fork_me_tabs", tags = G.act("term_tab") }
 	for _, name in ipairs(chest and CHEST_TABS or TABS) do
@@ -974,6 +1063,7 @@ local function refresh_storage(player, st, frame, net)
 		items = list
 	end
 	local n = math.min(#items, MAX_BUTTONS)
+	if n == 0 then status.caption = { next(net.items) and "fork-me-terminal.no-match" or "fork-me-terminal.empty" } end   -- (issue #944)
 	--- issue #544: the second number of a slot (Factorio 2.1's secondary_number, above the stored amount): what the network's
 	--- jobs are crafting of that key
 	local crafting = autocraft.crafting_amounts(net)
@@ -1023,7 +1113,6 @@ local function refresh_storage(player, st, frame, net)
 	grid.clear()
 	status.visible = false
 	if #items == 0 then
-		status.caption = { "fork-me-terminal.empty" }
 		status.visible = true
 	elseif total > MAX_BUTTONS then
 		status.caption = { "fork-me-terminal.too-many", MAX_BUTTONS, total }
@@ -1142,14 +1231,18 @@ function M.quality_pick(dd, keys, pick)
 	if dd.selected_index ~= sel then dd.selected_index = sel end
 end
 
-local function refresh_crafting(st, frame, net, index, chosen)
+local function refresh_crafting(st, frame, net, player, chosen)
+	local index = player.index
 	local total, free, _, slots = autocraft.cpu_summary(net)
 	local keys, ignored = autocraft.craftable(net)
 	local crafting = autocraft.crafting_amounts(net)               -- (issue #544: the second number, what jobs craft of it)
 	--- issue #848: the items the search and the quality filter pass, then those of the chosen item group (its output's group)
 	local passed, items, at = M.craft_groups(keys, st.filter, st.quality, index)
-	G.find(frame, "fork_me_craft_info").caption = { "fork-me-craft.info", total, free, items, ignored.total or 0,
-		autocraft.ignored_list(ignored), slots }
+	--- issue #931: the reasons why patterns cannot be used are in the tooltip (a sentence for each made the line grow without a
+	--- limit); the info sign after the number says so
+	local info, unusable = G.find(frame, "fork_me_craft_info"), (ignored.total or 0) > 0
+	info.caption = { "fork-me-craft.info", total, free, items, ignored.total or 0, unusable and "[img=info]" or "", slots }
+	info.tooltip = unusable and autocraft.ignored_list(ignored) or ""
 	local present = {}
 	for _, g in ipairs(passed) do if g.group then present[g.group] = true end end
 	local group = chosen and present[chosen] and chosen or nil
@@ -1191,15 +1284,20 @@ local function refresh_crafting(st, frame, net, index, chosen)
 	--- the picked resource: the plan preview
 	local pick, name = G.find(frame, "fork_me_pick"), G.find(frame, "fork_me_pick_name")
 	local plan_label, plan_grid, button = G.find(frame, "fork_me_plan"), G.find(frame, "fork_me_plan_grid"), G.find(frame, "fork_me_craft")
+	local pane = G.find(frame, "fork_me_plan_pane")
 	local d = st.pick and autocraft.describe(st.pick)
 	if not d then
+		M.fit_crafting(player, st, frame, #shown)
+		if pane then pane.visible = false end
+		st.plan_shown = nil
 		pick.sprite = ""
 		name.caption, name.tooltip = { "fork-me-gui.craft-pick" }, ""
 		name.style.maximal_width = 300
-		plan_label.caption = ""
+		plan_label.caption, plan_label.tooltip = "", ""
 		plan_grid.visible = false
 		G.find(frame, "fork_me_plan_cpus").visible = false
 		button.enabled = false
+		M.settle_crafting(player, st, frame, #shown)
 		return
 	end
 	pick.sprite = d.sprite
@@ -1224,8 +1322,19 @@ local function refresh_crafting(st, frame, net, index, chosen)
 	end
 	for k, n in pairs(p.reserve) do psig[#psig + 1] = "r" .. k .. "=" .. n end
 	for k, n in pairs(p.missing) do psig[#psig + 1] = "m" .. k .. "=" .. n end
+	for k in pairs(p.loops) do psig[#psig + 1] = "l" .. k end
+	for k, n in pairs(p.unplanned) do psig[#psig + 1] = "u" .. k .. "=" .. n end
 	psig = table.concat(psig, ",")
-	if st.plan_shown == psig then return end
+	local lines = p.reason and PLAN_LINES[p.reason] or p.ok and p.merge and PLAN_LINES.merge or nil     -- (nil: one)
+	if (p.reason == "missing" or p.reason == "too-complex") and next(p.loops) then lines = (lines or 1) + PLAN_LINES.loop end
+	M.fit_crafting(player, st, frame, #shown, lines)
+	--- issue #931: another item or amount shows its plan from the top; a refresh of the same one leaves the scroll bar alone
+	local plan_of = st.pick .. "|" .. tostring(st.amount)
+	if pane and st.plan_of ~= plan_of then
+		st.plan_of = plan_of
+		pane.scroll_to_top()
+	end
+	if st.plan_shown == psig then return M.settle_crafting(player, st, frame, #shown, lines) end
 	st.plan_shown = psig
 	if p.reason == "bad-amount" then plan_label.caption = { "fork-me-craft.bad-amount" }
 	elseif p.reason == "too-many" then plan_label.caption = { "fork-me-craft.error-too-many", autocraft.MAX_TEXT }
@@ -1233,26 +1342,35 @@ local function refresh_crafting(st, frame, net, index, chosen)
 	elseif p.reason == "no-pattern" then plan_label.caption = { "fork-me-craft.error-no-pattern" }
 	elseif p.reason == "cpu-too-small" or p.reason == "no-free-cpu" or p.reason == "cpu-not-allowed" then
 		plan_label.caption = { "fork-me-craft.error-" .. p.reason, G.fmt(p.bytes), G.fmt(p.biggest or 0) }
-	elseif p.reason == "missing" then
-		local text = { "", { "fork-me-gui.plan-missing" } }
-		if next(p.loops) then text[#text + 1] = { "fork-me-craft.plan-loop", autocraft.name_list(p.loops, 4) } end
+	elseif p.reason == "missing" or p.reason == "too-complex" then
+		--- (issue #940: a note comes before the part that introduces the slots below)
+		local text = { "" }
+		if next(p.loops) then text[2], text[3] = { "fork-me-craft.plan-loop", autocraft.name_list(p.loops, 4) }, " " end
+		text[#text + 1] = { p.too_complex and "fork-me-gui.plan-too-complex" or "fork-me-gui.plan-missing" }
 		plan_label.caption = text
-	elseif p.merge then plan_label.caption = { "", { "fork-me-gui.plan-ok", p.runs, p.steps }, " ",
-		{ "fork-me-craft.plan-merge" } }                           -- (issue #418)
-	else plan_label.caption = { "fork-me-gui.plan-ok", p.runs, p.steps } end
-	M.plan_cpus(G.find(frame, "fork_me_plan_cpus"), p)
+	else
+		plan_label.caption = { "", { "fork-me-gui.plan-ok", p.runs, p.steps }, " ",
+			p.merge and { "", { "fork-me-craft.plan-merge" }, " " } or "", { "fork-me-gui.plan-takes" } }      -- (merge: issue #418)
+	end
+	plan_label.tooltip = lines and plan_label.caption or ""         -- (issue #931: a small screen may cut a long one)
+	local cpus = G.find(frame, "fork_me_plan_cpus")
+	M.plan_cpus(cpus, p)
 	plan_grid.clear()
 	local function add(list, style, tip)
 		local keys = {}
 		for k in pairs(list) do keys[#keys + 1] = k end
 		table.sort(keys)
 		for _, k in ipairs(keys) do
-			G.slot(plan_grid, k, list[k], nil, style, tip)
+			G.slot(plan_grid, k, list[k], nil, style, type(tip) == "function" and tip(k) or tip)
 		end
 	end
-	add(p.missing, "red_slot_button", { "fork-me-gui.missing-tooltip" })
+	--- (issue #932: a missing item with a pattern is one whose patterns need the item itself)
+	add(p.missing, "red_slot_button", function(k) return { p.loops[k] and "fork-me-gui.missing-loop-tooltip" or "fork-me-gui.missing-tooltip" } end)
+	add(p.unplanned, "yellow_slot_button", { "fork-me-gui.unplanned-tooltip" })
 	add(p.reserve, nil, { "fork-me-gui.uses-tooltip" })
 	plan_grid.visible = #plan_grid.children > 0
+	if pane then pane.visible = plan_grid.visible or cpus.visible end
+	M.settle_crafting(player, st, frame, #shown, lines)
 end
 
 --- Issue #350: the CPU drop-down of the crafting tab: "Automatic" and the CPUs that can take the job now (big enough,
@@ -1291,7 +1409,7 @@ end
 --- Issue #6: the line under the plan: the bytes the job needs and the CPUs of the network (free ones that fit, busy
 --- ones that fit, those that are too small)
 function M.plan_cpus(label, p)
-	if not (p.bytes and p.reason ~= "missing" and p.reason ~= "no-pattern" and p.reason ~= "bad-amount" and p.cpu_list and #p.cpu_list > 0) then
+	if not (p.bytes and p.reason ~= "missing" and p.reason ~= "too-complex" and p.reason ~= "no-pattern" and p.reason ~= "bad-amount" and p.cpu_list and #p.cpu_list > 0) then
 		label.visible = false
 		return
 	end
@@ -1304,9 +1422,10 @@ function M.plan_cpus(label, p)
 			local list = groups[which]
 			if n[which] > 1 then list[#list + 1] = ", " end
 			list[#list + 1] = M.cpu_name(c)
-		elseif n[which] == 5 then
-			groups[which][#groups[which] + 1] = ", ..."
 		end
+	end
+	for which, list in pairs(groups) do
+		if n[which] > 4 then list[#list + 1] = { "fork-me-craft.plan-cpus-more", n[which] - 4 } end
 	end
 	local text = { "", { "fork-me-craft.plan-bytes", G.fmt(p.bytes) } }
 	for _, which in ipairs({ "free", "busy", "small" }) do
@@ -1320,6 +1439,7 @@ end
 --- #887), so the machine is told at its start (issue #907: its name comes next, row_text)
 local function wait_icons(waits)
 	local out, seen, n = "", {}, 0
+	if waits.lacks then return select(2, autocraft.lack_label(waits[1][1].key)) end      -- (issue #916: the ingredient's)
 	for _, w in ipairs(waits) do
 		for _, m in ipairs(w.machines) do
 			if not seen[m.entity] and n < 3 then
@@ -1333,8 +1453,12 @@ local function wait_icons(waits)
 end
 
 --- Issue #904: the status of a job that waits for a free machine names the machines of the first waiting step that has some
---- (`j.waits`: autocraft.wait_details), else what the step makes
+--- (`j.waits`: autocraft.wait_details), else what the step makes. Issue #916: of one that waits for ingredients the first one.
 local function wait_text(waits)
+	if waits.lacks then
+		local lack = waits[1][1]
+		return { "", wait_icons(waits), { "fork-me-craft.wait-lack-" .. lack.from, (autocraft.lack_label(lack.key)) } }
+	end
 	for _, w in ipairs(waits) do
 		local names = autocraft.wait_names(w)
 		if names then return { "", wait_icons(waits), { "fork-me-craft.wait-machine-named", names } } end
@@ -1342,42 +1466,68 @@ local function wait_text(waits)
 	return { "fork-me-craft.wait-machine-for", (autocraft.key_label(waits[1].key)) }
 end
 
---- Issue #904: the lines of the status tooltip, one block per waiting step: what it makes and the crafts not handed out yet,
---- its machines and how many are busy, or why there is none
+--- Issue #928: the first line of a waiting step's block in the status tooltip, what it makes and the crafts not handed out yet, in
+--- bold: the lines below it wrap to the left edge, so an indent alone does not show where the next step starts
+local function step_line(w)
+	local product, icon = autocraft.key_label(w.key)
+	return { "", "[font=default-bold]", { "fork-me-craft.wait-step", { "", icon, product }, w.left }, "[/font]" }
+end
+
+--- Issue #904: the block of one step that waits for a machine in the status tooltip: what it makes and the crafts not handed out
+--- yet, its machines and how many are busy, or why there is none
+local function machine_block(w)
+	local b = { "", "\n", step_line(w) }
+	local function add(line) b[#b + 1] = { "", "\n    ", line } end
+	local names = autocraft.wait_names(w)
+	local named = names and { "", w.machines[1] and "[entity=" .. w.machines[1].entity .. "] " or "", names }
+	if w.total + w.chests == 0 then
+		if named then add(named) end
+		add({ "fork-me-craft.wait-step-none", w.why == "no-provider" and { "fork-me-craft.wait-no-provider" }
+			or { "fork-me-pattern.status-" .. (w.why or "no-machine") } })
+	else
+		if w.total == 0 then add({ "fork-me-craft.wait-step-chests", named, w.chests })
+		elseif w.busy == w.total then add({ "fork-me-craft.wait-step-all-busy", named, w.total })
+		else add({ "fork-me-craft.wait-step-busy", named, w.total, w.busy }) end
+		if w.total > 0 and w.chests > 0 then add({ "fork-me-craft.wait-step-chests-too", w.chests }) end
+		if w.rejected > 0 then
+			add({ "fork-me-craft.wait-step-rejected", w.rejected, w.why == "refused" and { "fork-me-craft.wait-refused" }
+				or w.why and { "fork-me-pattern.status-" .. w.why } or { "fork-me-craft.wait-refused" } })
+		end
+		local idle = w.total - w.busy - w.rejected
+		if idle > 0 then add({ "fork-me-craft.wait-step-idle", idle }) end
+	end
+	return b
+end
+
+--- Issue #916: the block of one step that waits for ingredients: those that are short, with what one craft takes, what the job has
+--- and where the rest comes from
+local function lack_block(w)
+	local b = { "", "\n", step_line(w) }
+	for _, l in ipairs(w) do
+		local name, sign = autocraft.lack_label(l.key)
+		--- (rounded down: 199.99 of 200 must not read as 200)
+		local function amount(n) return N.is_fluid_key(l.key) and string.format("%.1f", math.floor(n * 10) / 10) or tostring(math.floor(n)) end
+		b[#b + 1] = { "", "\n    ", { "fork-me-craft.wait-step-" .. l.from, { "", sign, name }, amount(l.need), amount(l.have), amount(l.stock) } }
+	end
+	if w.more > 0 then b[#b + 1] = { "", "\n    ", { "fork-me-craft.wait-more", w.more } } end
+	return b
+end
+
+--- Issues #904, #916: the lines of the status tooltip, one block per waiting step
 function M.wait_lines(j)
 	local out = { "" }
-	if j.status ~= "running" then out[#out + 1] = { "", "\n", { "fork-me-craft.wait-when-failed" } } end
-	for _, w in ipairs(j.waits) do
-		local product, icon = autocraft.key_label(w.key)
-		local b = { "", "\n", { "fork-me-craft.wait-step", { "", icon, product }, w.left } }
-		local function add(line) b[#b + 1] = { "", "\n    ", line } end
-		local names = autocraft.wait_names(w)
-		local named = names and { "", w.machines[1] and "[entity=" .. w.machines[1].entity .. "] " or "", names }
-		if w.total + w.chests == 0 then
-			if named then add(named) end
-			add({ "fork-me-craft.wait-step-none", w.why == "no-provider" and { "fork-me-craft.wait-no-provider" }
-				or { "fork-me-pattern.status-" .. (w.why or "no-machine") } })
-		else
-			if w.total == 0 then add({ "fork-me-craft.wait-step-chests", named, w.chests })
-			elseif w.busy == w.total then add({ "fork-me-craft.wait-step-all-busy", named, w.total })
-			else add({ "fork-me-craft.wait-step-busy", named, w.total, w.busy }) end
-			if w.total > 0 and w.chests > 0 then add({ "fork-me-craft.wait-step-chests-too", w.chests }) end
-			if w.rejected > 0 then
-				add({ "fork-me-craft.wait-step-rejected", w.rejected, w.why == "refused" and { "fork-me-craft.wait-refused" }
-					or w.why and { "fork-me-pattern.status-" .. w.why } or { "fork-me-craft.wait-refused" } })
-			end
-			local idle = w.total - w.busy - w.rejected
-			if idle > 0 then add({ "fork-me-craft.wait-step-idle", idle }) end
-		end
-		out[#out + 1] = b
+	local lacks = j.waits.lacks
+	if j.status ~= "running" then
+		out[#out + 1] = { "", "\n", { lacks and "fork-me-craft.wait-when-failed-lack" or "fork-me-craft.wait-when-failed" } }
 	end
+	for _, w in ipairs(j.waits) do out[#out + 1] = lacks and lack_block(w) or machine_block(w) end
 	if j.waits.more > 0 then out[#out + 1] = { "", "\n", { "fork-me-craft.wait-more", j.waits.more } } end
 	return out
 end
 
 local function status_text(j)
 	if j.status == "running" then
-		if j.wait == "machine" and j.waits then return wait_text(j.waits) end
+		if j.waits then return wait_text(j.waits) end
 		return j.wait and { "fork-me-craft.wait-" .. j.wait } or { "fork-me-craft.status-running" }
 	elseif j.status == "failed" then
 		local text = { "fork-me-craft.status-failed", j.reason or "" }
@@ -1396,7 +1546,12 @@ M.status_text = status_text
 --- tooltip keeps the full one.
 local function row_text(j)
 	local waits = j.waits
-	if not waits or not (j.status == "failed" or (j.status == "running" and j.wait == "machine")) then return status_text(j) end
+	if not waits or not (j.status == "failed" or j.status == "running") then return status_text(j) end
+	if waits.lacks then                                      -- (issue #916; issue #927: icon, state, name: the name takes the cut)
+		local lack = waits[1][1]
+		return { "", wait_icons(waits), { "fork-me-craft.row-" .. (j.status == "failed" and "failed-" or "lack-") .. lack.from,
+			(autocraft.lack_label(lack.key)) } }
+	end
 	local key = j.status == "failed" and "fork-me-craft.row-failed-machine" or "fork-me-craft.row-wait-machine"
 	for _, w in ipairs(waits) do
 		local names = autocraft.wait_names(w)
@@ -1411,15 +1566,20 @@ end
 local function job_sig(j)
 	local waits = ""
 	for _, w in ipairs(j.waits or {}) do
-		waits = waits .. ":w" .. w.step .. "," .. w.total .. "," .. w.busy .. "," .. w.rejected .. "," .. w.chests .. "," .. tostring(w.why)
-		for _, m in ipairs(w.machines) do waits = waits .. "," .. m.entity end
+		if j.waits.lacks then                                -- (issue #916: the ingredients and where they come from, not the amounts)
+			waits = waits .. ":i" .. w.step
+			for _, l in ipairs(w) do waits = waits .. "," .. l.key .. "=" .. l.from end
+		else
+			waits = waits .. ":w" .. w.step .. "," .. w.total .. "," .. w.busy .. "," .. w.rejected .. "," .. w.chests .. "," .. tostring(w.why)
+			for _, m in ipairs(w.machines) do waits = waits .. "," .. m.entity end
+		end
 	end
-	return waits .. "/" .. j.id .. ":" .. j.status .. ":" .. tostring(j.wait) .. ":" .. j.done .. "/" .. j.total .. (j.reason and ":r" or "")
+	return waits .. "/" .. j.id .. "x" .. j.amount .. ":" .. j.status .. ":" .. tostring(j.wait) .. ":" .. j.done .. "/" .. j.total .. (j.reason and ":r" or "")
 		.. (j.active and ":a" or "")
 end
 M.job_sig = job_sig
 
---- Issue #878: what of a job's row (M.job_row) can change, set on its elements in place: the done amount, the progress bar,
+--- Issue #878: what of a job's row (M.job_row) can change, set on its elements in place: the amounts, the progress bar,
 --- the status and the Cancel button (shown while the job is queued or running). Nothing when its signature is the same.
 function M.job_row_update(row, j)
 	local sig = job_sig(j)
@@ -1428,7 +1588,12 @@ function M.job_row_update(row, j)
 	tags.sig = sig
 	row.tags = tags
 	local c = row.children
-	local button, bar, status, cancel = c[1], c[3], c[4], c[5]
+	local button, name, bar, status, cancel = c[1], c[2], c[3], c[4], c[5]
+	--- (issue #947: the amount grows when another order joins the job)
+	G.slot_amount(button, j.item, j.amount)
+	local d = autocraft.describe(j.item)
+	name.caption = { "", G.fmt(j.amount), " ", d and d.localised_name or j.item }
+	name.tooltip = name.caption
 	--- issue #544: the second number is what is done of the amount (its share of the runs)
 	if j.total > 0 and j.done > 0 then
 		button.secondary_number = math.floor(j.amount * math.min(j.done, j.total) / j.total)
@@ -1460,9 +1625,8 @@ function M.job_row(parent, j, index)
 	local row = parent.add{ type = "flow", direction = "horizontal", index = index, tags = { job = j.id } }
 	row.style.vertical_align = "center"
 	row.style.horizontal_spacing = 6
-	local d = autocraft.describe(j.item)
 	G.slot(row, j.item, j.amount)
-	row_label(row, { "", G.fmt(j.amount), " ", d and d.localised_name or j.item }, 140)
+	row_label(row, "", 140)
 	local bar = row.add{ type = "progressbar", value = 0 }
 	bar.style.width = 90
 	local status = row_label(row, "", 160)
@@ -1502,7 +1666,8 @@ function M.job_rows_sync(parent, jobs)
 end
 
 --- Issue #878: the group of a job in the jobs tab: "attention" (failed, done with less than asked for, waiting for
---- ingredients, without power or network, and a player's job waiting for a CPU: an automation job waits for one as a rule),
+--- ingredients that nobody makes (issue #916: not for those the job itself is making, wait "making"), without power or
+--- network, and a player's job waiting for a CPU: an automation job waits for one as a rule),
 --- "player" (started in a terminal: no owner) or "automation" (a Level Maintainer's, a Crafting Card's, a Circuit
 --- Interface's: the owner block)
 function M.job_group(j)
@@ -1667,7 +1832,7 @@ function M.refresh(player, frame)
 	local tab = TABS[tabs.selected_tab_index or 1]
 	st.tab = tabs.selected_tab_index
 	if tab == "storage" then refresh_storage(player, st, frame, net)
-	elseif tab == "crafting" then refresh_crafting(st, frame, net, player.index, prefs(player.index).group)
+	elseif tab == "crafting" then refresh_crafting(st, frame, net, player, prefs(player.index).group)
 	else
 		M.refresh_groups(st, frame, nil)                           -- (issue #848: no group tabs on these tabs)
 		local def = M.extra_tabs[tab]
@@ -1752,6 +1917,8 @@ end)
 
 G.on("term_tab", function(event, player)
 	if event.name ~= defines.events.on_gui_selected_tab_changed then return end
+	local st = st_of(player)
+	if st then st.tall = nil end                                   -- (issue #943: M.settle_crafting looks again)
 	M.refresh(player)
 end)
 
@@ -1949,6 +2116,16 @@ G.on("term_amount", function(event, player, el)
 	M.refresh(player)
 end)
 
+--- the message of the Craft button when no job started: autocraft.start's reason and plan
+function M.refusal(why, plan)
+	if why == "missing" then return { "fork-me-craft.plan-missing", autocraft.item_list(plan.missing, 8) } end
+	if why == "too-complex" then return autocraft.with_missing({ "fork-me-craft.error-too-complex" }, plan.missing, 8) end     -- (issue #932)
+	if why == "cpu-too-small" or why == "no-free-cpu" or why == "cpu-not-allowed" then
+		return { "fork-me-craft.error-" .. why, G.fmt(plan.bytes), G.fmt(plan.biggest or 0) }
+	end
+	return { "fork-me-craft.error-" .. why, autocraft.MAX_TEXT }                -- (issue #750: "too-many" names the limit)
+end
+
 G.on("term_craft", function(event, player)
 	local st = st_of(player)
 	if not (st and st.pick) then return end
@@ -1958,13 +2135,7 @@ G.on("term_craft", function(event, player)
 	if id then
 		player.print({ d.fluid and "fork-me-craft.started-fluid" or "fork-me-craft.started", st.amount, d.localised_name })
 		st.jobs_shown = nil
-	elseif why == "missing" then
-		player.print({ "fork-me-craft.plan-missing", autocraft.item_list(plan.missing, 8) })
-	elseif why == "cpu-too-small" or why == "no-free-cpu" or why == "cpu-not-allowed" then
-		player.print({ "fork-me-craft.error-" .. why, G.fmt(plan.bytes), G.fmt(plan.biggest or 0) })
-	else
-		player.print({ "fork-me-craft.error-" .. why, autocraft.MAX_TEXT })     -- (issue #750: "too-many" names the limit)
-	end
+	else player.print(M.refusal(why, plan)) end
 	M.refresh(player)
 end)
 
@@ -2023,6 +2194,10 @@ remote.add_interface("gregtorio-me-terminal", {
 	craft_rows = function(height, scale)
 		return M.craft_rows({ display_resolution = { width = 1920, height = height }, display_scale = scale })
 	end,
+	--- issue #931 (tests): M.craft_layout on such a screen, `extra` and `lines` as there
+	craft_layout = function(height, scale, extra, lines)
+		return M.craft_layout({ display_resolution = { width = 1920, height = height }, display_scale = scale }, extra, lines)
+	end,
 	--- the lookup of the ME windows (their entity by unit number)
 	entity_by_unit = function(unit) return G.entity_by_unit(unit) end,
 	withdraw = function(terminal, target, name, quality, count) return M.withdraw(terminal, target, name, quality or "normal", count) end,
@@ -2073,6 +2248,11 @@ remote.add_interface("gregtorio-me-terminal", {
 	problem = function(terminal) return problem(terminal) end,
 	--- the crafting tab: preview and the Craft button; the jobs tab; the cells tab
 	craft_preview = function(terminal, key, amount) return M.craft_preview(terminal, key, amount) end,
+	--- issue #932 (tests): the Craft button's message when it starts no job (nil: it started one)
+	craft_refusal = function(terminal, key, amount)
+		local id, why, plan = M.start_craft(terminal, key, amount)
+		return not id and M.refusal(why, plan) or nil
+	end,
 	--- issue #844 (tests): the craft amount the crafting tab of player `index` (or a stand-in's) holds
 	player_amount = function(index) local st = state()[index] return st and st.amount end,
 	--- issue #896 (tests): the items of the Crafting tab for a search text and a quality filter { cmp, name }: { { key, craft,
@@ -2184,6 +2364,7 @@ end)
 --- entities with a vanilla window (terminal, CPU and maintainer lamps, combinator, tank, container): the ME
 --- window replaces it
 script.on_event(defines.events.on_gui_opened, function(event)
+	G.pedia_other_gui(game.get_player(event.player_index), event)             -- (issue #953)
 	if event.gui_type == defines.gui_type.entity and event.entity and event.entity.valid then
 		G.open_entity(game.get_player(event.player_index), event.entity)
 	end
@@ -2208,6 +2389,7 @@ end)
 script.on_event({ defines.events.on_gui_hover, defines.events.on_gui_leave }, function(event)
 	local el = event.element
 	if not (el and el.valid) then return end
+	if event.name == defines.events.on_gui_hover then G.pedia_hover(game.get_player(event.player_index), el) end   -- (issue #953)
 	local key = el.tags and el.tags.fork_me_fluid
 	if not key then
 		local tip = el.type == "sprite-button" and el.elem_tooltip or nil

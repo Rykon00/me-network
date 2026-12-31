@@ -102,6 +102,8 @@ return function(H)
 			expect(grp({ status = "failed" }) == "attention", "a failed job is not in Needs attention")
 			expect(grp({ status = "done", reason = { "x" }, owner = 5 }) == "attention", "a job done short is not in Needs attention")
 			expect(grp({ status = "running", wait = "ingredients", owner = 5 }) == "attention", "a job waiting for ingredients")
+			expect(grp({ status = "running", wait = "making", owner = 5 }) == "automation" and grp({ status = "running", wait = "making" }) == "player",
+				"a job that is making its ingredients (issue #916)")
 			expect(grp({ status = "queued", owner = 5 }) == "automation", "an automation job waiting for a CPU is not in Automation")
 			expect(grp({ status = "queued" }) == "attention", "a player's job waiting for a CPU is not in Needs attention")
 			expect(grp({ status = "running", wait = "outputs" }) == "player", "a running player job is not in Player requests")

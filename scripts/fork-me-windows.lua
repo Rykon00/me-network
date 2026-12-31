@@ -44,6 +44,7 @@ local lif = require("scripts.fork-me-logistic-interface")   -- (issue #531)
 local qbridge = require("scripts.fork-me-qbridge")        -- (issue #385)
 qbridge.p2p = require("scripts.fork-me-p2p")              -- (issue #629; a field: the main chunk is near Lua's 200 locals)
 local picker = require("scripts.fork-me-picker")
+local pedia = require("scripts.fork-me-pedia")            -- (issue #954: the tests press its key)
 local Robots = require("scripts.fork-me-cell-requests")   -- (issue #890)
 local Names = require("scripts.fork-me-names")
 local terminal = require("scripts.fork-me-terminal")
@@ -126,7 +127,7 @@ local function cell_into_drive(drive, stack)
 end
 
 local function flying(player, why)
-	if why then player.create_local_flying_text{ text = { "fork-me-net.error-" .. why }, create_at_cursor = true } end
+	if why then player.create_local_flying_text{ text = { "fork-me-net.error-" .. G.reason(player, why) }, create_at_cursor = true } end
 end
 
 --- an item or fluid key from a choose-elem value (item-with-quality, fluid name or SignalID)
@@ -1122,6 +1123,8 @@ G.on("wb_disassemble", function(event, player)
 	if event.name ~= defines.events.on_gui_click then return end
 	local entity = window_entity(player)
 	if not entity then return end
+	local access, far = G.inventory_access(player)
+	if not access and far == "too-far" then flying(player, far) return end     -- (issue #950: the parts would go to the character)
 	local ok, why = bench.disassemble(entity, player)
 	if not ok then
 		player.create_local_flying_text{ text = { "fork-me-gui.workbench-disassemble-" .. tostring(why) }, create_at_cursor = true }
@@ -1781,7 +1784,9 @@ local function open_maintainer(player, entity, opts)
 		t.add{ type = "flow", name = "fork_me_maint_target_" .. i }
 		G.number_field(t, r.amount or 0, G.act("maint_amount", { row = i }), 90)
 		G.number_field(t, r.batch or 0, G.act("maint_batch", { row = i }), 70)
-		t.add{ type = "label", name = "fork_me_maint_row_" .. i }
+		local status = t.add{ type = "label", name = "fork_me_maint_row_" .. i }
+		status.style.single_line = true
+		status.style.maximal_width = 300                            -- (issue #939)
 	end
 	--- (issue #639: the amounts from the circuit, "craft what the circuit asks" and the conditions are in the panel)
 	content.add{ type = "line" }
@@ -1809,7 +1814,9 @@ function M.refresh_maintainer(player, frame)
 		end
 		local rl = G.find(frame, "fork_me_maint_row_" .. i)
 		if rl then
-			rl.caption = r.key and { "", G.fmt(r.stock or 0), " / ", G.fmt(r.target or r.amount or 0), "  ", circuit.row_status(r) } or ""
+			local short, full = circuit.row_status(r)                 -- (issue #939: the whole reason is in the tooltip)
+			rl.caption = r.key and { "", G.fmt(r.stock or 0), " / ", G.fmt(r.target or r.amount or 0), "  ", short } or ""
+			rl.tooltip = full
 		end
 	end
 	refresh_side(frame, entity)                                -- (issue #639: first, it holds the line below)
@@ -3079,6 +3086,7 @@ local function stand_in_element(def)
 	el.add_tab = function() end                         -- (issue #531: a tabbed pane's; its children are what was added)
 	el.focus = function() el.focused = true end         -- (issue #873/#874: the search key, recorded)
 	el.select_all = function() el.all_selected = true end
+	el.scroll_to_top = function() el.to_top = (el.to_top or 0) + 1 end    -- (issue #931: a scroll pane's, counted)
 	return setmetatable(el, { __index = function(t, k)
 		for _, c in ipairs(rawget(t, "children")) do
 			if c.name == k then return c end
@@ -3223,6 +3231,7 @@ remote.add_interface("gregtorio-me-gui", {
 	--- LuaPlayer is made here from plain data: `spec` = { remote = in remote view, main = the main inventory (not in remote
 	--- view), character = the character's main inventory (nil: no character), index = a number, gui = true: a stand-in of
 	--- player.gui (issue #545: the window functions run on it) }; kept under `name`. Its sounds are recorded.
+	--- (issue #950: `body`, a real character entity, stands for the player's: its inventory, position and reach are the game's)
 	stand_in = function(name, spec)
 		local texts, sounds = {}, {}
 		local sp = { object_name = "LuaPlayer", valid = true, index = spec.index or 9001, texts = texts, sounds = sounds,
@@ -3241,6 +3250,11 @@ remote.add_interface("gregtorio-me-gui", {
 		if spec.gui then sp.gui = { screen = stand_in_element{ type = "empty-widget" }, relative = {} } end
 		--- (issue #768: the game's pipette, recorded: { name, quality, allow_ghost }; it leaves a ghost in the cursor)
 		sp.pipetted = {}
+		--- (issue #954: the pages of the Factoriopedia that were opened, as "item/iron-plate")
+		sp.pages = {}
+		sp.open_factoriopedia_gui = function(proto)
+			sp.pages[#sp.pages + 1] = (proto.object_name == "LuaFluidPrototype" and "fluid/" or "item/") .. proto.name
+		end
 		sp.pipette = function(id, quality, allow_ghost)
 			local name = type(id) == "string" and id or id.name
 			sp.pipetted[#sp.pipetted + 1] = { name = name, quality = quality, allow_ghost = allow_ghost }
@@ -3248,14 +3262,33 @@ remote.add_interface("gregtorio-me-gui", {
 			return true
 		end
 		if spec.character then
-			sp.character = { valid = true, surface = game.surfaces[1], position = { x = 0, y = 0 },
-				get_inventory = function() return spec.character end }
+			sp.character = { valid = true, surface = sp.surface, position = { x = 0, y = 0 },
+				can_reach_entity = function() return true end, get_inventory = function() return spec.character end }
 		end
+		if spec.body then sp.character = spec.body end
 		stand_ins[name] = sp
 		return true
 	end,
-	stand_in_inventory = function(name) return G.player_inventory(stand_ins[name]) end,
-	stand_in_hand = function(name) return G.hand(stand_ins[name]) end,
+	--- (`block`, issue #950: the block they are asked for, nil: the open window's)
+	stand_in_inventory = function(name, block) return G.player_inventory(stand_ins[name], block) end,
+	stand_in_hand = function(name, block) return G.hand(stand_ins[name], block) end,
+	--- issue #950: may the windows use the stand-in's inventory (G.inventory_access), and the refresh of its open window as the
+	--- step does it once a second; returns whether it stays open, the pane's remote line and whether the pane shows an inventory
+	stand_in_access = function(name, block) return G.inventory_access(stand_ins[name], block) end,
+	stand_in_refresh = function(name)
+		local sp = stand_ins[name]
+		local frame, window = G.window_of(sp)
+		local open = frame ~= nil and G.refresh_window(sp, frame, G.def_named(window))
+		local help = open and G.find(frame, "fork_me_remote_help")
+		local title = open and G.find(frame, "fork_me_pane_title")
+		return open, help and help.caption[1] or nil, open and G.find(frame, "fork_me_inv") ~= nil,
+			title and type(title.tooltip) == "table" and title.tooltip[1] or nil          -- (issue #951: the pane's hint)
+	end,
+	--- issue #950: a click on slot `slot` of the pane's inventory of the stand-in's open window (`inv`: what the element showed),
+	--- as the game's event does it
+	stand_in_pane_click = function(name, inv, slot)
+		return G.pane_click(stand_ins[name], { fork_me_act = "inventory" }, inv, slot, defines.inventory_actions.cursor_transfer)
+	end,
 	stand_in_hub = function(name) return G.platform_hub(stand_ins[name]) end,           -- (issue #749)
 	stand_in_drop_buffer = function(name) return G.drop_buffer(stand_ins[name]) end,    -- (issue #542)
 	parked_count = function(player) return G.parked_count(player) end,                  -- (a real player's, issue #542)
@@ -3271,9 +3304,10 @@ remote.add_interface("gregtorio-me-gui", {
 	--- Issue #545: the window `window` (a registered name) of the unit `unit` opened for a stand-in with `gui` (G.open_window, as the
 	--- windows' open functions call it), what it built: { open, opened = it is the opened GUI, and the pane's inventory element
 	--- (issue #542): inventory_bound, cursor_transfer, slots_per_row }; closing it (`sound`: for good), the sounds it got
-	stand_in_open_window = function(name, window, unit)
+	--- (`via`: the unit of the block it was opened through)
+	stand_in_open_window = function(name, window, unit, via)
 		local sp = stand_ins[name]
-		local frame = G.open_window(sp, window, "devcheck", { unit = unit })
+		local frame = G.open_window(sp, window, "devcheck", { unit = unit, via = via })
 		local el = G.find(frame, "fork_me_inv")
 		local title, help = G.find(frame, "fork_me_pane_title"), G.find(frame, "fork_me_remote_help")
 		return { open = sp.gui.screen.fork_me_window == frame, opened = sp.opened == frame,
@@ -3300,7 +3334,7 @@ remote.add_interface("gregtorio-me-gui", {
 		local opened = sp.opened
 		if spec.opened_other then sp.opened = nil end
 		local taken = picker.focus_search(sp, { in_gui = spec.in_gui == true, element = element })
-		sp.opened = opened
+		if spec.opened_other then sp.opened = opened end                -- (else what the key did to it stays, issue #953)
 		local out = { taken = taken }
 		local queue, i = { frame }, 1
 		while frame and queue[i] do
@@ -3341,6 +3375,31 @@ remote.add_interface("gregtorio-me-gui", {
 		local el = frame and G.find(frame, element)
 		return el and el.parent and el.parent.style.maximal_height or nil
 	end,
+	--- issue #931 (tests): the ME Terminal's Crafting tab in the stand-in's window after a refresh: the heights set (list: max, min;
+	--- plan pane: max), whether the pane is shown and how often it was scrolled to its top, the plan's slots in their order (style),
+	--- the children of the pane and of the tab by name, the group tabs (count, columns, side), the plan line's height limit
+	stand_in_crafting = function(name)
+		local sp = stand_ins[name]
+		G.refresh_one(sp)
+		local frame = G.window_of(sp)
+		local function find(n) return G.find(frame, n) end
+		local grid, pane, plan, line, groups = find("fork_me_craft_grid"), find("fork_me_plan_pane"), find("fork_me_plan_grid"),
+			find("fork_me_plan"), find("fork_me_groups")
+		local out = { list_max = grid.parent.style.maximal_height, list_min = grid.parent.style.minimal_height, items = #grid.children,
+			pane_type = pane.type, pane_max = pane.style.maximal_height, pane_shown = pane.visible, to_top = pane.to_top or 0, slots = {},
+			inside = {}, outside = {}, line = line.caption, line_max = line.style.maximal_height, line_tip = line.tooltip,
+			info_tip = find("fork_me_craft_info").tooltip }
+		for i, b in ipairs(plan.children) do out.slots[i] = b.style_name end
+		for _, n in ipairs({ "fork_me_pick", "fork_me_amount", "fork_me_cpu_pick", "fork_me_craft", "fork_me_plan", "fork_me_plan_cpus",
+			"fork_me_plan_grid" }) do
+			out[G.find(pane, n) and "inside" or "outside"][n] = true
+		end
+		out.first = plan.parent.children[1].name                       -- (issue #942: what is on top in the pane)
+		if groups.visible and #groups.children > 0 then
+			out.groups = { n = #groups.children, columns = groups.column_count, size = groups.children[1].style.height }
+		end
+		return out
+	end,
 	stand_in_open_entity = function(name, entity)
 		local sp = stand_ins[name]
 		G.open_entity(sp, entity)
@@ -3367,6 +3426,12 @@ remote.add_interface("gregtorio-me-gui", {
 	--- Issue #544: in the stand-in's open window, select tab `index` of the tabbed pane `tabs` and refresh (only the shown tab of
 	--- the terminal is refreshed); and the buttons below the element `element`: { { sprite, number, secondary_number, enabled
 	--- (issue #602) } }
+	--- issue #943: the window's place on the stand-in's screen (`y`: moved there first)
+	stand_in_place = function(name, y)
+		local frame = G.window_of(stand_ins[name])
+		if y then frame.location = { x = 100, y = y } end
+		return frame.location
+	end,
 	stand_in_select_tab = function(name, tabs, index)
 		local sp = stand_ins[name]
 		local frame = G.window_of(sp)
@@ -3384,7 +3449,8 @@ remote.add_interface("gregtorio-me-gui", {
 		while root and queue[i] do
 			for _, c in pairs(queue[i].children) do
 				if c.type == "sprite-button" then
-					out[#out + 1] = { sprite = c.sprite, number = c.number, secondary_number = c.secondary_number, enabled = c.enabled }
+					out[#out + 1] = { sprite = c.sprite, number = c.number, secondary_number = c.secondary_number, enabled = c.enabled,
+						tooltip = c.tooltip }
 				end
 				queue[#queue + 1] = c
 			end
@@ -3451,6 +3517,42 @@ remote.add_interface("gregtorio-me-gui", {
 		local b = button == "right" and defines.mouse_button_type.right or defines.mouse_button_type.left
 		return G.run_action({ name = defines.events.on_gui_click, element = el, button = b, control = control }, sp, el)
 	end,
+	--- Issues #953, #954 (tests): what happens around the Factoriopedia with the stand-in's window open. `what`: "key" (the
+	--- Factoriopedia key; `spec`: act, field, value = the slot under the mouse as in stand_in_slot_click, or selected = the
+	--- base type of what the game has under it, picker = true: a slot of the picker), "click" (the mouse click on that slot, with
+	--- alt), "hover" (the mouse over that slot), "escape", "confirm" ("E"), "opened" (the character's window was opened), nil
+	--- (nothing, only the state). Returns { result, open = the window is there, opened = it is the opened GUI, released, pages =
+	--- the pages opened so far }.
+	stand_in_pedia = function(name, what, spec)
+		local sp = stand_ins[name]
+		spec = spec or {}
+		local window = G.window_of(sp)
+		local root = spec.picker and sp.gui.screen[picker.NAME] or window
+		local queue, i, el = { root }, 1, nil
+		while spec.act and root and queue[i] and not el do
+			for _, c in pairs(queue[i].children) do
+				local tags = c.tags or {}
+				if tags.fork_me_act == spec.act and (spec.field == nil or tags[spec.field] == spec.value) then el = c break end
+				queue[#queue + 1] = c
+			end
+			i = i + 1
+		end
+		local out = { found = el ~= nil }
+		if what == "key" then
+			out.result = pedia.open(sp, { in_gui = true, element = el,
+				selected_prototype = spec.selected and { base_type = spec.selected, name = "devcheck" } or nil })
+		elseif what == "click" then
+			out.result = el and G.run_action({ name = defines.events.on_gui_click, element = el, alt = spec.alt,
+				button = defines.mouse_button_type.left }, sp, el)
+		elseif what == "hover" then G.pedia_hover(sp, el)
+		elseif what == "escape" then G.pedia_close_key(sp, true)
+		elseif what == "confirm" then G.pedia_close_key(sp, false)
+		elseif what == "opened" then G.pedia_other_gui(sp, { gui_type = defines.gui_type.controller }) end
+		window = G.window_of(sp)
+		out.open, out.opened, out.released = window ~= nil, window ~= nil and sp.opened == window, G.is_released(sp, window)
+		out.pages = sp.pages
+		return out
+	end,
 	--- Issue #839 (tests): item `index` chosen in the drop-down of the stand-in's open window whose action is `act`, through the
 	--- action's handler (the crafting tab's CPU choice); false when there is no such drop-down
 	stand_in_choose = function(name, act, index)
@@ -3496,7 +3598,8 @@ remote.add_interface("gregtorio-me-gui", {
 			for _, row in ipairs(rows.children) do
 				local c = row.children
 				g.rows[#g.rows + 1] = { id = row.tags.job, status = c[4].caption, status_tip = c[4].tooltip, value = c[3].value, cancel = c[5].visible ~= false,
-					cancel_id = c[5].tags.id, marked = rawget(row, "devcheck_mark") == true }
+					cancel_id = c[5].tags.id, marked = rawget(row, "devcheck_mark") == true,
+					amount = c[1].number, name = c[2].caption, name_tip = c[2].tooltip }
 				if mark then rawset(row, "devcheck_mark", true) end
 			end
 			out.groups[#out.groups + 1] = g
@@ -3656,13 +3759,13 @@ remote.add_interface("gregtorio-me-gui", {
 		return el and el.switch_state or false
 	end,
 	--- Issue #651: the caption of the element `element` of the stand-in's open window after a refresh (nil: no such element)
-	stand_in_caption = function(name, element)
+	stand_in_caption = function(name, element, field)
 		local sp = stand_ins[name]
 		if not G.window_of(sp) then return nil end
 		G.refresh_one(sp)
 		local frame = G.window_of(sp)
 		local el = frame and G.find(frame, element)
-		return el and el.caption or nil
+		return el and el[field or "caption"] or nil
 	end,
 	stand_in_sounds = function(name) return stand_ins[name].sounds end,
 	stand_in_forget = function(name) stand_ins[name] = nil stand_in_frames[name] = nil end,

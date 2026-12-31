@@ -115,6 +115,33 @@ do
 	for _, p in pairs(g("d", 14.4)) do data:extend({ p }) end
 end
 
+--- me-network issue #918 (fluidfloor.lua): a machine with one fluid input and one fluid output, and small recipes with whole
+--- amounts of fluid: 200 water (or steam of any temperature) + an iron plate -> a token; an iron plate -> 100 water (or steam)
+do
+	local m = table.deepcopy(data.raw["assembling-machine"]["assembling-machine-2"])
+	m.name = "zz-devcheck-918-machine"
+	m.crafting_categories = { "zz-devcheck-918" }
+	m.minable = nil
+	m.next_upgrade = nil
+	m.fast_replaceable_group = nil
+	local icon = "__base__/graphics/icons/iron-gear-wheel.png"
+	local function r(name, ingredients, results)
+		return { type = "recipe", name = "zz-devcheck-918-" .. name, categories = { "zz-devcheck-918" }, energy_required = 0.5,
+			enabled = true, icon = icon, subgroup = "intermediate-product", ingredients = ingredients, results = results }
+	end
+	local plate = { type = "item", name = "iron-plate", amount = 1 }
+	local token = { { type = "item", name = "zz-devcheck-918-token", amount = 1 } }
+	data:extend({ { type = "recipe-category", name = "zz-devcheck-918" }, m,
+		{ type = "item", name = "zz-devcheck-918-token", icon = icon, stack_size = 50, subgroup = "intermediate-product" },
+		r("use-water", { plate, { type = "fluid", name = "water", amount = 200 } }, token),
+		r("use-steam", { plate, { type = "fluid", name = "steam", amount = 200 } }, token),
+		{ type = "recipe", name = "zz-devcheck-918-use-grid", categories = { "zz-devcheck-918" }, energy_required = 0.05,
+			enabled = true, icon = icon, subgroup = "intermediate-product", results = token,
+			ingredients = { plate, { type = "fluid", name = "water", amount = math.ceil(14.4 * 16777216) / 16777216 } } },
+		r("make-water", { plate }, { { type = "fluid", name = "water", amount = 100 } }),
+		r("make-steam", { plate }, { { type = "fluid", name = "steam", amount = 100 } }) })
+end
+
 --- issue #158 (providers.lua): a machine with a fixed recipe and a second recipe of its category
 do
 	local m = table.deepcopy(data.raw["assembling-machine"]["assembling-machine-2"])
@@ -286,6 +313,147 @@ do
 			ingredients = { { type = "item", name = "iron-plate", amount = 1 } }, results = { { type = "item", name = item, amount = 1 } } }
 	end
 	data:extend(list)
+end
+
+--- me-network issue #917 (furnacefluid.lua): furnaces with one input fluid box, made of an assembling machine 2 as Gregtorio
+--- #560 makes its ore machines (type changed, one source slot): a centrifuge with two output boxes (1000 air -> 390 nitrogen
+--- + 100 oxygen in 8 ticks), a washer (ore + 100 water), one without fluid boxes and one that burns steam as its fuel. The
+--- items and fluids are the test's own, so it runs with Gregtorio too.
+do
+	local function furnace(name, category, boxes, energy)
+		local m = table.deepcopy(data.raw["assembling-machine"]["assembling-machine-2"])
+		m.type, m.name = "furnace", "zz-devcheck-917-" .. name
+		m.crafting_categories = { "zz-devcheck-917-" .. category }
+		m.crafting_speed = 1
+		m.energy_source = energy or { type = "void" }
+		m.source_inventory_size, m.result_inventory_size = 1, 1
+		m.fluid_boxes, m.fluid_boxes_off_when_no_fluid_recipe = boxes, nil
+		m.minable, m.next_upgrade, m.fast_replaceable_group = nil, nil, nil
+		return m
+	end
+	local N, S, E = defines.direction.north, defines.direction.south, defines.direction.east
+	local function box(kind, direction, position)
+		return { production_type = kind, volume = 1000, pipe_connections = { { flow_direction = kind, direction = direction, position = position } } }
+	end
+	local icon = "__base__/graphics/icons/iron-gear-wheel.png"
+	local list = {
+		furnace("centrifuge", "air", { box("input", N, { -1, -1 }), box("output", S, { -1, 1 }), box("output", S, { 1, 1 }) }),
+		furnace("washer", "wash", { box("input", N, { -1, -1 }) }),
+		furnace("dry", "wash"),
+		furnace("steam", "wash", nil, { type = "fluid", burns_fluid = false, scale_fluid_usage = true, maximum_temperature = 165,
+			fluid_box = { production_type = "input", filter = "steam", volume = 200,
+				pipe_connections = { { flow_direction = "input", direction = E, position = { 1, 0 } } } } }),
+	}
+	for _, c in ipairs({ "air", "wash" }) do list[#list + 1] = { type = "recipe-category", name = "zz-devcheck-917-" .. c } end
+	for _, i in ipairs({ "ore", "dust" }) do
+		list[#list + 1] = { type = "item", name = "zz-devcheck-917-" .. i, icon = icon, stack_size = 50, subgroup = "intermediate-product" }
+	end
+	for _, f in ipairs({ "air", "nitrogen", "oxygen", "water", "other" }) do
+		list[#list + 1] = { type = "fluid", name = "zz-devcheck-917-" .. f, icon = icon, default_temperature = 15, auto_barrel = false,
+			base_color = { 0.5, 0.5, 0.5 }, flow_color = { 0.7, 0.7, 0.7 } }
+	end
+	local function recipe(name, time, ingredients, results)
+		list[#list + 1] = { type = "recipe", name = "zz-devcheck-917-" .. name, categories = { "zz-devcheck-917-" .. name }, enabled = true,
+			energy_required = time, icon = icon, subgroup = "intermediate-product", ingredients = ingredients, results = results }
+	end
+	recipe("air", 0.125, { { type = "fluid", name = "zz-devcheck-917-air", amount = 1000 } },
+		{ { type = "fluid", name = "zz-devcheck-917-nitrogen", amount = 390 }, { type = "fluid", name = "zz-devcheck-917-oxygen", amount = 100 } })
+	recipe("wash", 0.1, { { type = "item", name = "zz-devcheck-917-ore", amount = 1 },
+		{ type = "fluid", name = "zz-devcheck-917-water", amount = 100 } }, { { type = "item", name = "zz-devcheck-917-dust", amount = 1 } })
+	data:extend(list)
+end
+
+--- issue #915 (joblooks.lua): a machine of one tile without power, and a recipe of 10 minutes whose product fills the output slot:
+--- one craft per hand-over
+do
+	local category = "zz-devcheck-915"
+	local m = table.deepcopy(data.raw["assembling-machine"]["assembling-machine-1"])
+	m.name = category .. "-machine"
+	m.crafting_categories = { category }
+	m.crafting_speed = 1
+	m.energy_source = { type = "void" }
+	m.collision_box, m.selection_box = { { -0.3, -0.3 }, { 0.3, 0.3 } }, { { -0.5, -0.5 }, { 0.5, 0.5 } }
+	m.fluid_boxes = nil
+	m.minable = nil
+	m.next_upgrade = nil
+	m.fast_replaceable_group = nil
+	data:extend({ { type = "recipe-category", name = category }, m,
+		{ type = "item", name = category .. "-item", icon = "__base__/graphics/icons/iron-plate.png", stack_size = 1 },
+		{ type = "recipe", name = category .. "-recipe", categories = { category }, enabled = true, energy_required = 600,
+			ingredients = { { type = "item", name = "iron-plate", amount = 1 } }, results = { { type = "item", name = category .. "-item", amount = 1 } } } })
+end
+
+--- issue #929 (slowbatch.lua): slow recipes (9.15 s and 30 s a craft), for a machine of one tile, one with fluid boxes and a furnace, all
+--- without power
+do
+	local prefix = "zz-devcheck-929"
+	local list = {}
+	local function machine(name, from, small)
+		local m = table.deepcopy(data.raw["assembling-machine"][from] or data.raw.furnace[from])
+		m.name = prefix .. "-" .. name
+		m.crafting_categories = { prefix .. "-" .. name }
+		m.crafting_speed = 1
+		m.energy_source = { type = "void" }
+		m.minable = nil
+		m.next_upgrade = nil
+		m.fast_replaceable_group = nil
+		if small then
+			m.collision_box, m.selection_box = { { -0.3, -0.3 }, { 0.3, 0.3 } }, { { -0.5, -0.5 }, { 0.5, 0.5 } }
+			m.fluid_boxes = nil
+		end
+		list[#list + 1] = { type = "recipe-category", name = m.name }
+		list[#list + 1] = m
+	end
+	machine("machine", "assembling-machine-1", true)
+	machine("fluid-machine", "chemical-plant")
+	machine("furnace-machine", "stone-furnace")
+	local function item(name)
+		list[#list + 1] = { type = "item", name = prefix .. "-" .. name, icon = "__base__/graphics/icons/iron-plate.png", stack_size = 200 }
+	end
+	local function recipe(name, time, amount, raw, water, by)
+		item(name)
+		if not raw then item(name .. "-raw") end
+		local ingredients = { { type = "item", name = raw or prefix .. "-" .. name .. "-raw", amount = amount } }
+		if water then ingredients[2] = { type = "fluid", name = "water", amount = water } end
+		list[#list + 1] = { type = "recipe", name = prefix .. "-" .. name, enabled = true, energy_required = time, ingredients = ingredients,
+			categories = { prefix .. (by or water and "-fluid-machine" or "-machine") },
+			results = { { type = "item", name = prefix .. "-" .. name, amount = amount } } }
+	end
+	recipe("crafting", 9.15, 1)
+	recipe("processing", 9.15, 1)
+	recipe("fluid", 9.15, 1, nil, 50)                       -- (its boxes hold 4 crafts)
+	recipe("locked", 9.15, 1)
+	recipe("tagged", 9.15, 1, "zz-devcheck-tagged-wall")
+	recipe("furnace", 9.15, 1, nil, nil, "-furnace-machine")
+	recipe("part", 30, 4)
+	recipe("long", 30, 1)
+	--- issue #935 (sharejobs.lua): the same machine; "late" is made of "mid"
+	prefix = "zz-devcheck-935"
+	local function shared(name, raw)
+		item(name)
+		if not raw then item(name .. "-raw") end
+		list[#list + 1] = { type = "recipe", name = prefix .. "-" .. name, enabled = true, energy_required = 9.15, categories = { "zz-devcheck-929-machine" },
+			ingredients = { { type = "item", name = prefix .. "-" .. (raw or name .. "-raw"), amount = 1 } },
+			results = { { type = "item", name = prefix .. "-" .. name, amount = 1 } } }
+	end
+	for _, name in ipairs({ "t60", "t100", "t144", "t200", "t1000", "proc", "player", "auto", "lack", "turn", "mid" }) do shared(name) end
+	shared("late", "mid")
+	data:extend(list)
+end
+
+--- issue #916 (waitlack.lua): a machine with fluid boxes, without power, and a recipe that takes 50 water
+do
+	local category = "zz-devcheck-916"
+	local m = table.deepcopy(data.raw["assembling-machine"]["chemical-plant"])
+	m.name = category .. "-machine"
+	m.crafting_categories = { category }
+	m.energy_source = { type = "void" }
+	m.minable = nil
+	m.next_upgrade = nil
+	m.fast_replaceable_group = nil
+	data:extend({ { type = "recipe-category", name = category }, m,
+		{ type = "recipe", name = category .. "-recipe", categories = { category }, enabled = true, energy_required = 600,
+			ingredients = { { type = "fluid", name = "water", amount = 50 } }, results = { { type = "item", name = "iron-gear-wheel", amount = 1 } } } })
 end
 
 --- issue #850, a family by recipe categories (the form Gregtorio Continued registers, Rykon00/Gregtorio#853): two machines,

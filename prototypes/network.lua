@@ -1004,6 +1004,16 @@ data:extend({ {
 	consuming = "none",
 } })
 
+--- Issues #953, #954: the Factoriopedia key (linked to the game's "open-factoriopedia", Alt + left click by default) opens the
+--- page of the item or fluid of an ME slot, and Escape ("toggle-menu") tells that the Factoriopedia was closed
+--- (scripts/fork-me-pedia.lua); the game's own actions go on
+data:extend({
+	{ type = "custom-input", name = "fork-me-factoriopedia", key_sequence = "", linked_game_control = "open-factoriopedia",
+	  consuming = "none", include_selected_prototype = true },
+	{ type = "custom-input", name = "fork-me-toggle-menu", key_sequence = "", linked_game_control = "toggle-menu",
+	  consuming = "none" },
+})
+
 --- Issue #803: the game's "Increase quality" and "Decrease quality" keys (Alt + mouse wheel by default): one step in the
 --- quality row of the mod's item picker (scripts/fork-me-picker.lua); the game's own cycling goes on everywhere else
 for _, key in ipairs({ { "fork-me-picker-quality-up", "cycle-quality-up" }, { "fork-me-picker-quality-down", "cycle-quality-down" } }) do

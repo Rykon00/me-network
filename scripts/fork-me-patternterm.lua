@@ -395,8 +395,9 @@ end
 
 --- "Clear pattern": the encoded pattern in the hand (else in the output slot) becomes a blank pattern; one from the output
 --- slot goes into the blank slot, or into `back` (G.give_back: the player, an inventory, nil for the ground) when that holds
---- something else or is full. Returns true and where it was, or nil and a reason.
-function M.clear(entity, cursor, back)
+--- something else or is full (`far`, issue #950: `back` is out of reach in remote view, nothing moves then). Returns true and
+--- where it was, or nil and a reason.
+function M.clear(entity, cursor, back, far)
 	local rec = rec_of(entity)
 	local stack, where = source_stack(rec, cursor)
 	if not stack then return nil, "no-pattern-in-hand" end
@@ -404,11 +405,14 @@ function M.clear(entity, cursor, back)
 		P.clear(stack)
 		return true, "hand"
 	end
-	stack.clear()
 	local blank = rec.inv[BLANK_SLOT]
+	local fits = blank.valid_for_read and blank.name == P.BLANK and blank.quality.name == "normal"
+		and blank.count < blank.prototype.stack_size
+	if far and blank.valid_for_read and not fits then return nil, "too-far" end
+	stack.clear()
 	if not blank.valid_for_read then
 		blank.set_stack{ name = P.BLANK, count = 1 }
-	elseif blank.name == P.BLANK and blank.quality.name == "normal" and blank.count < blank.prototype.stack_size then
+	elseif fits then
 		blank.count = blank.count + 1
 	else
 		local tmp = game.create_inventory(1)
@@ -561,7 +565,7 @@ end
 
 local function report(player, why)
 	if why and why ~= "empty" then
-		player.create_local_flying_text{ text = G.net_message(why), create_at_cursor = true }
+		player.create_local_flying_text{ text = G.net_message(G.reason(player, why)), create_at_cursor = true }
 	end
 end
 
@@ -904,7 +908,8 @@ end)
 G.on("pat_clear", function(event, player)
 	local entity = window_entity(player)
 	if not entity then return end
-	local ok, why = M.clear(entity, (G.hand(player)), player)
+	local _, how = G.inventory_access(player)
+	local ok, why = M.clear(entity, (G.hand(player)), player, how == "too-far")
 	if not ok then report(player, why) end                 -- (on success `why` is where the pattern was)
 	G.refresh_one(player)
 end)

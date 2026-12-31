@@ -1158,8 +1158,10 @@ bookcursor747 = require("bookcursor")({ me_report = me_report })
 modulecharge748 = require("modulecharge")({ me_report = me_report })
 --- me-network issue #749: the ME windows on a space platform (platformhub.lua)
 platformhub749 = require("platformhub")({ me_report = me_report, me_place = me_place })
---- me-network issue #751: the rows of the craftable grid (craftrows.lua)
-craftrows751 = require("craftrows")({ me_report = me_report })
+--- me-network issues #751, #931: the rows of the craftable grid and the height of the plan's pane (craftrows.lua)
+craftrows751 = require("craftrows")({ me_place = me_place, power = power, me_report = me_report,
+	give_patterns = function(...) return give_patterns(...) end, me_drive = function(...) return me_drive(...) end,
+	me_connect = function(...) return me_connect(...) end })
 --- me-network issue #754: the pipette key for fluids (heldfluid.lua)
 heldfluid754 = require("heldfluid")({ me_report = me_report })
 --- me-network issue #752: machines fed while they work (feeding.lua)
@@ -1341,6 +1343,8 @@ share836 = require("sharebus")({ me_place = me_place, power = power, me_report =
 bigfluid821 = require("bigfluid")({ me_place = me_place, power = power, me_report = me_report })
 --- me-network issue #861: a crafting pattern of two fluid products of different amounts (fluidpair.lua)
 fluidpair861 = require("fluidpair")({ me_place = me_place, power = power, me_report = me_report })
+--- me-network issue #918: jobs hand out the full amount of a fluid and lose none of it (fluidfloor.lua)
+fluidfloor918 = require("fluidfloor")({ me_place = me_place, power = power, me_report = me_report })
 --- me-network issue #827: a job on a machine whose fluid output fills (fluidout.lua)
 fluidout827 = require("fluidout")({ me_place = me_place, power = power, me_report = me_report })
 --- me-network issue #880: no bus fills a machine's fluid output box (outbox.lua)
@@ -1375,8 +1379,28 @@ mainttab902 = require("mainttab")({ me_place = me_place, power = power, me_repor
 workprogress906 = require("workprogress")({ me_place = me_place, power = power, me_report = me_report,
 	me_drive = function(...) return me_drive(...) end, me_connect = function(...) return me_connect(...) end,
 	place_cpu = function(...) return place_cpu(...) end, give_patterns = function(...) return give_patterns(...) end })
+--- me-network issue #916: which ingredients a job waits for, and whether it is making them (waitlack.lua)
+waitlack916 = require("waitlack")({ me_place = me_place, power = power, me_report = me_report,
+	me_drive = function(...) return me_drive(...) end, me_connect = function(...) return me_connect(...) end,
+	place_cpu = function(...) return place_cpu(...) end, give_patterns = function(...) return give_patterns(...) end })
+--- me-network issue #915: looking at working machines uses up nothing of a job's step (joblooks.lua)
+joblooks915 = require("joblooks")({ me_place = me_place, power = power, me_report = me_report,
+	me_drive = function(...) return me_drive(...) end, me_connect = function(...) return me_connect(...) end,
+	place_cpu = function(...) return place_cpu(...) end, give_patterns = function(...) return give_patterns(...) end })
+--- me-network issue #929: a hand-over of a slow recipe is limited by time, so every free machine gets work (slowbatch.lua)
+slowbatch929 = require("slowbatch")({ me_place = me_place, power = power, me_report = me_report,
+	me_drive = function(...) return me_drive(...) end, me_connect = function(...) return me_connect(...) end,
+	give_patterns = function(...) return give_patterns(...) end })
+--- me-network issue #935: the jobs of a network share the machines they both can use (sharejobs.lua)
+sharejobs935 = require("sharejobs")({ me_place = me_place, power = power, me_report = me_report,
+	me_drive = function(...) return me_drive(...) end, me_connect = function(...) return me_connect(...) end,
+	give_patterns = function(...) return give_patterns(...) end })
 --- me-network issue #904: which step of a job waits for a free machine, and which machine (waitmachine.lua)
 waitmachine904 = require("waitmachine")({ me_place = me_place, power = power, me_report = me_report,
+	me_drive = function(...) return me_drive(...) end, me_connect = function(...) return me_connect(...) end,
+	place_cpu = function(...) return place_cpu(...) end, give_patterns = function(...) return give_patterns(...) end })
+--- me-network issue #917: processing patterns with a fluid ingredient at a furnace (furnacefluid.lua)
+furnacefluid917 = require("furnacefluid")({ me_place = me_place, power = power, me_report = me_report,
 	me_drive = function(...) return me_drive(...) end, me_connect = function(...) return me_connect(...) end,
 	place_cpu = function(...) return place_cpu(...) end, give_patterns = function(...) return give_patterns(...) end })
 --- me-network issue #896: encoded patterns for all qualities (allquality.lua)
@@ -1401,6 +1425,9 @@ advemitter443 = require("advemitter")({ me_place = me_place, cable_row = cable_r
 	me_drive = function(...) return me_drive(...) end, me_connect = function(...) return me_connect(...) end })
 --- me-network issue #839: the crafting tab's loop hint (craftloop.lua)
 craftloop839 = require("craftloop")({ me_place = me_place, cable_row = cable_row, power = power, me_report = me_report,
+	me_drive = function(...) return me_drive(...) end, me_connect = function(...) return me_connect(...) end })
+--- me-network issue #932: the real lack of a plan, and a plan at the node limit (planlimit.lua)
+planlimit932 = require("planlimit")({ me_place = me_place, cable_row = cable_row, power = power, me_report = me_report,
 	me_drive = function(...) return me_drive(...) end, me_connect = function(...) return me_connect(...) end })
 --- me-network issue #429: the pattern provider's lock by its circuit connector (circuitlock.lua)
 circuitlock429 = require("circuitlock")({ me_place = me_place, cable_row = cable_row, power = power, me_report = me_report,
@@ -1549,6 +1576,7 @@ local function tests_running()
 	perf420.running(check)
 	circuitlock429.running(check)
 	craftloop839.running(check)
+	planlimit932.running(check)
 	advemitter443.running(check)
 	viewcell440.running(check)
 	creativecell441.running(check)
@@ -1559,6 +1587,7 @@ local function tests_running()
 	share836.running(check)
 	bigfluid821.running(check)
 	fluidpair861.running(check)
+	fluidfloor918.running(check)
 	fluidout827.running(check)
 	outbox880.running(check)
 	outbox882.running(check)
@@ -1569,6 +1598,11 @@ local function tests_running()
 	mainttab902.running(check)
 	workprogress906.running(check)
 	waitmachine904.running(check)
+	furnacefluid917.running(check)
+	joblooks915.running(check)
+	slowbatch929.running(check)
+	sharejobs935.running(check)
+	waitlack916.running(check)
 	allquality896.running(check)
 	cellrobots890.running(check)
 	asmnet560.running(check)
@@ -2496,7 +2530,7 @@ local function schedule_digest()
 end
 
 --- the checks of a single tick (margin.lua: the cap of each visit's tick); after the mod's own on_tick (this mod loads later)
-script.on_event(defines.events.on_tick, function() margin51.on_tick() fluidout827.on_tick() outbox880.on_tick() end)
+script.on_event(defines.events.on_tick, function() margin51.on_tick() fluidout827.on_tick() outbox880.on_tick() slowbatch929.on_tick() sharejobs935.on_tick() end)
 
 script.on_nth_tick(10, function()
 	if game.tick == 1000 or game.tick == 1400 then log("DEVCHECK-RUNTIME-SCHEDULE " .. game.tick .. " " .. schedule_digest()) end
@@ -2612,6 +2646,7 @@ script.on_nth_tick(10, function()
 	perf420.tick()
 	circuitlock429.tick()
 	craftloop839.tick()
+	planlimit932.tick()
 	advemitter443.tick()
 	viewcell440.tick()
 	creativecell441.tick()
@@ -2622,6 +2657,7 @@ script.on_nth_tick(10, function()
 	share836.tick()
 	bigfluid821.tick()
 	fluidpair861.tick()
+	fluidfloor918.tick()
 	fluidout827.tick()
 	outbox880.tick()
 	outbox882.tick()
@@ -2632,6 +2668,11 @@ script.on_nth_tick(10, function()
 	mainttab902.tick()
 	workprogress906.tick()
 	waitmachine904.tick()
+	furnacefluid917.tick()
+	joblooks915.tick()
+	slowbatch929.tick()
+	sharejobs935.tick()
+	waitlack916.tick()
 	allquality896.tick()
 	cellrobots890.tick()
 	asmnet560.tick()
@@ -5610,6 +5651,7 @@ script.on_init(function()
 	for _, f in pairs(accel110.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(patternmachine850.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(groupterm848.setup(s)) do fails[#fails + 1] = f end
+	for _, f in pairs(craftrows751.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(damaged84.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(refused85.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(tagitem479.setup(s)) do fails[#fails + 1] = f end
@@ -5680,6 +5722,7 @@ script.on_init(function()
 	for _, f in pairs(perf420.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(circuitlock429.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(craftloop839.setup(s)) do fails[#fails + 1] = f end
+	for _, f in pairs(planlimit932.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(advemitter443.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(viewcell440.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(creativecell441.setup(s)) do fails[#fails + 1] = f end
@@ -5690,6 +5733,7 @@ script.on_init(function()
 	for _, f in pairs(share836.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(bigfluid821.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(fluidpair861.setup(s)) do fails[#fails + 1] = f end
+	for _, f in pairs(fluidfloor918.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(fluidout827.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(outbox880.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(outbox882.setup(s)) do fails[#fails + 1] = f end
@@ -5700,6 +5744,11 @@ script.on_init(function()
 	for _, f in pairs(mainttab902.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(workprogress906.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(waitmachine904.setup(s)) do fails[#fails + 1] = f end
+	for _, f in pairs(furnacefluid917.setup(s)) do fails[#fails + 1] = f end
+	for _, f in pairs(joblooks915.setup(s)) do fails[#fails + 1] = f end
+	for _, f in pairs(slowbatch929.setup(s)) do fails[#fails + 1] = f end
+	for _, f in pairs(sharejobs935.setup(s)) do fails[#fails + 1] = f end
+	for _, f in pairs(waitlack916.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(allquality896.setup(s)) do fails[#fails + 1] = f end
 	for _, f in pairs(cellrobots890.setup()) do fails[#fails + 1] = f end
 	for _, f in pairs(asmnet560.setup(s)) do fails[#fails + 1] = f end

@@ -60,7 +60,7 @@ M.blueprint_hooks = {}
 local STEP_TICKS = 20           -- a job is stepped at most this often
 local STEP_OPS = 6              -- machine hand-overs / collections per job and step (base CPU)
 local MAX_CATCH_UP = 3          -- steps' worth of operations a late job may make at once
-local MAX_BATCH = 16            -- crafts handed to one machine at once
+local MAX_BATCH = 16            -- crafts handed to one machine or chest at once (more to a fast machine, fewer to a slow one: M.machine_batch)
 local PROVIDER_SCAN_TICKS = 2   -- one provider rescan this often (8 per 20 ticks before issue #5)
 local STALL_STEPS = 900         -- steps without progress (5 minutes) until a job fails
 local KEEP_FINISHED_TICKS = 5 * 60 * 60
@@ -78,8 +78,10 @@ local MAX_FLUID_AMOUNT = 2147483647 -- fluid units per order
 M.MAX_AMOUNT, M.MAX_FLUID_AMOUNT = MAX_AMOUNT, MAX_FLUID_AMOUNT
 M.MAX_TEXT = "2,147,483,647"        -- the limit as the messages name it
 --- (issue #352: every quality is planned and crafted; an item key carries its quality, "name@rare", normal the plain name)
-local FLUID_MARGIN = 0.01       -- extra fluid reserved per job and fluid (fixed point rounding)
-local FLUID_EPS = 1e-6
+--- (issue #918: the margin lies on the engine's grid (FIXED). It was 0.01, of which a fluid box takes 0.009999990463: every
+--- hand-over left 1e-8 in the job's pool, which dropped it)
+local FLUID_MARGIN = 1 / 128    -- extra fluid reserved per job and fluid (fixed point rounding)
+local FLUID_EPS = 1e-6          -- what a hand-over may lack (issue #918: the machine gets the full amount all the same)
 local FIXED = 16777216          -- fluid amounts are fixed point with 24 fractional bits
 local SLOTS = 9                 -- pattern slots of a provider without cards (AE2)
 local MAX_SLOTS = 36            -- with three Pattern Capacity Cards (issue #156: 9 more each)
@@ -188,6 +190,31 @@ M.key_of, M.is_fluid, M.fluid_name = key_of, is_fluid, fluid_name
 --- the smallest fixed point amount that is not below `amount` (what a machine consumes per craft)
 local function fixed_up(amount)
 	return math.ceil(amount * FIXED) / FIXED
+end
+
+--- Issue #918: what may be lacking of a need of fluid, `amount` per run (or of a yield): FLUID_EPS, never as much as a tiny
+--- `amount` itself. The planner, a job's step and the hand-overs all use it, so what the plan counts as enough is handed
+--- out: the engine is exact (199.99999994 of 200 is a fluid ingredient shortage for ever), and a hand-over that lacks no
+--- more than this sets the box to the full amount. `runs` (a job step's): the plan reserves `amount` for each of them, the
+--- machine takes it rounded up to the grid (a pattern of 14.4: 4e-8 more per run), so that rounding may be lacking as well.
+function M.fluid_slack(amount, runs)
+	return math.min(FLUID_EPS + (fixed_up(amount) - amount) * (runs or 0), amount / 2)
+end
+
+--- Issue #918: `count` of fluid `key` out of the network for a job, with the margin when there is that much. A rest that the
+--- storage would drop as nothing (below FLUID_EPS) comes along: it goes back with what the job has left over.
+function M.take_fluid(net, key, count)
+	local want = count + FLUID_MARGIN
+	local rest = (net.items[key] or 0) - want
+	if rest > 0 and rest <= 2 * FLUID_EPS then want = want + rest end
+	return fluids.remove_key(net, key, want)
+end
+
+--- Issue #918: the runs of `per` fluid that `have` is enough for, when `slack` (nil: nothing) may be lacking in all
+function M.fluid_runs(have, per, slack)
+	local n = math.floor(have / per)
+	if (n + 1) * per <= have + (slack or 0) then return n + 1 end
+	return n
 end
 
 --------------------------------------------------------------------------------
@@ -406,23 +433,48 @@ local function stack_size_of(name)
 	return n or nil
 end
 
+--- per machine prototype name (per load): its crafting categories and fixed recipe (entity.prototype makes a new object
+--- and crafting_categories a new table at every access)
+--- (issue #917: `fuel_box`: it runs on a fluid, whose box is the first one of the entity's)
+local machine_cache = {}
+local function machine_facts(entity)
+	local name = entity.name
+	local m = machine_cache[name]
+	if not m then
+		local proto = entity.prototype
+		local fixed = proto.fixed_recipe                     -- (issue #487: a LuaRecipePrototype since Factorio 2.1)
+		m = { categories = proto.crafting_categories or {}, fixed = fixed and fixed.name or nil, boxes = proto.fluidbox_prototypes,
+			fuel_box = proto.fluid_energy_source_prototype ~= nil }
+		machine_cache[name] = m
+	end
+	return m
+end
+
 --- The fluid boxes a machine uses for `ingredients` and `products`: which box takes which fluid ingredient and
 --- which boxes hold the fluid products. Returns the map, or nil and the reason why the machine cannot be used:
---- "fluid-box" (no usable box, box too small, furnace, two-way box), "fluid-temperature" (a box wants a
+--- "fluid-box" (no usable box, box too small, two-way box), "fluid-temperature" (a box wants a
 --- temperature no fluid can have: issue #159, the network keeps every temperature), "fluid-pipes" (a used box is connected to a pipe: the network
 --- could not keep the fluid apart). The box filters are those of the recipe the machine has set: call it after
 --- set_recipe. `outputs_optional`: a processing pattern does not need output boxes (its outputs may come back
 --- elsewhere).
+--- Issue #917: a furnace too (processing patterns only: a crafting pattern never gets here with one). The engine gives a
+--- furnace one input box at most, so a second fluid ingredient finds none ("fluid-box"). Measured in Factorio 2.1.28: its
+--- boxes have the prototype's volume before, during and after a craft and never a filter of the recipe, unlike an assembling
+--- machine's (issue #821): the capacity read here holds for the whole lease, and a run with more fluid than the box never
+--- starts. The box a furnace burns its fuel from (a steam furnace) is an input box as well and is left alone.
 local function fluid_map(machine, ingredients, products, outputs_optional)
 	local fluid_in, fluid_out = has_fluid(ingredients), has_fluid({}, products)
 	if not fluid_in and not fluid_out then return EMPTY_MAP end
-	if machine.type ~= "assembling-machine" then
+	local furnace = machine.type == "furnace"
+	if not furnace and machine.type ~= "assembling-machine" then
 		if fluid_in or not outputs_optional then return nil, "fluid-box" end
 		return EMPTY_MAP                               -- a processing output that comes back elsewhere
 	end
 	local fb = M.T.boxes_of(machine)
 	local in_boxes, out_boxes = {}, {}
-	for i = 1, #fb do
+	local first = 1
+	if furnace and (type(machine) == "table" and machine.facts or machine_facts(machine)).fuel_box then first = 2 end
+	for i = first, #fb do
 		local p = fb.get_prototype(i)
 		if p and p.production_type == nil and p[1] then p = p[1] end   -- merged prototypes: the first one
 		local kind = p and p.production_type
@@ -457,7 +509,7 @@ local function fluid_map(machine, ingredients, products, outputs_optional)
 			if connected(fb, index) then return nil, "fluid-pipes" end
 			--- issue #159: `flex` (with `lo`, `hi`): any temperature of the fluid in that range may go in
 			local flex, lo, hi = ing_flex(ing)
-			inputs[#inputs + 1] = { key = key_of(ing), name = ing.name, amount = fixed_up(ing.amount), index = index, capacity = capacity,
+			inputs[#inputs + 1] = { key = key_of(ing), name = ing.name, amount = fixed_up(ing.amount), raw = ing.amount, index = index, capacity = capacity,
 				flex = flex, lo = lo, hi = hi }
 		end
 	end
@@ -578,19 +630,21 @@ end
 --- min(100, ceil(1.166 x the machine's crafting speed / the recipe's time) + 1). So one craft always fits, two do unless the
 --- recipe says otherwise, and a fast machine takes more. Only an item that does not stack at all (LuaItemPrototype.stackable: an armor with a grid, not an item with a stack size of 1) never goes
 --- above one. M.recipe_slots: per recipe name (per load; prototypes do not change while the game runs) its own multiplier
---- (false: the engine's rule by speed) and its amount of each item ingredient; nil for a recipe that is not there.
+--- (false: the engine's rule by speed) and its amount of each item ingredient (`fluids`: of each fluid one, for M.runs_of);
+--- nil for a recipe that is not there.
 M.RECIPE_SLOTS = {}
 function M.recipe_slots(recipe)
 	local f = M.RECIPE_SLOTS[recipe]
 	if f == nil then
 		local proto = prototypes.recipe[recipe]
 		if proto then
-			local amounts = {}
+			local amounts, fluid_amounts = {}, {}
 			for _, i in pairs(proto.ingredients) do
-				if i.type == "item" then amounts[i.name] = (amounts[i.name] or 0) + i.amount end
+				local list = i.type == "item" and amounts or fluid_amounts
+				list[i.name] = (list[i.name] or 0) + i.amount
 			end
 			local own = proto.overload_multiplier
-			f = { mult = own and own > 0 and own or false, amounts = amounts }
+			f = { mult = own and own > 0 and own or false, amounts = amounts, fluids = fluid_amounts }
 		else
 			f = false
 		end
@@ -673,21 +727,6 @@ local function def_facts(def)
 		facts_cache[def] = f
 	end
 	return f
-end
-
---- per machine prototype name (per load): its crafting categories and fixed recipe (entity.prototype makes a new object
---- and crafting_categories a new table at every access)
-local machine_cache = {}
-local function machine_facts(entity)
-	local name = entity.name
-	local m = machine_cache[name]
-	if not m then
-		local proto = entity.prototype
-		local fixed = proto.fixed_recipe                     -- (issue #487: a LuaRecipePrototype since Factorio 2.1)
-		m = { categories = proto.crafting_categories or {}, fixed = fixed and fixed.name or nil, boxes = proto.fluidbox_prototypes }
-		machine_cache[name] = m
-	end
-	return m
 end
 
 --- Issue #50, lever 6: a scan's view of a machine next to a provider. The scan asks the same machine about each pattern slot
@@ -1789,23 +1828,252 @@ local function undo(ctx, mark)
 	ctx.logn = mark
 end
 
+--- (only outside of an alternative that is tried: what is tried stops at its first lack)
 local function add_missing(ctx, key, count)
-	jset(ctx, ctx.missing, key, (ctx.missing[key] or 0) + count)
-	jset(ctx, ctx, "missing_n", ctx.missing_n + count)
+	ctx.missing[key] = (ctx.missing[key] or 0) + count
+	ctx.missing_n = ctx.missing_n + count
+end
+
+--------------------------------------------------------------------------------
+--- Issue #932: a lack does not make a plan explode. An alternative that is tried stops at its first lack, and two things keep
+--- the planner from trying again what cannot work: (M.lack, a table of functions: the main chunk is at Lua's limit of locals)
+---   * the most of a key there can be (`M.lack.most`), an upper bound from the stock: a pattern that needs more of an
+---     ingredient is not tried;
+---   * failures that are known (`M.lack.known`): the same amount of the same key, tried from the same state.
+--- Neither may ever refuse what the planner without them would plan. The planner is greedy (the first pattern that works takes
+--- its stock, whatever comes later), so with less in stock it can find a plan that it does not find with more: a failure says
+--- nothing about another amount, another stock, or other keys on the path (loops), unless the bound says so.
+--------------------------------------------------------------------------------
+M.lack = {
+	AFTER = 8,          -- failed alternatives of a plan before the bound is worked out (most plans have fewer)
+	KEYS = 400,         -- keys the bound is worked out for in one plan, about 2 ms; with more there is no bound (a network
+	                    -- with thousands of patterns below one item: working it out costs more than it saves)
+	KEEP = 8,           -- known failures kept per key
+	WORK = 10000,       -- reads gone through in one plan to note failures; after that no more are noted
+}
+
+--- what the network holds of an ingredient { key, amount, flex } next to its own key: the fluid's other temperatures that fit;
+--- `note`: function(key, count) for each of them
+function M.lack.other_temperatures(ctx, ing, note)
+	local flex, n = ing[3], 0
+	if not (flex and ctx.usable) then return 0 end
+	local list = N.fluid_keys(ctx.net, flex[1])
+	if note and not ctx.fkeys[flex[1]] then ctx.fkeys[flex[1]] = #list end
+	for _, k in ipairs(list) do
+		if k ~= ing[1] and flex_fits(k, flex[1], flex[2], flex[3]) then
+			local have = base_count(ctx.net, k)
+			n = n + have
+			if note then note(k, have) end
+		end
+	end
+	return n
+end
+
+--- how many runs of pattern `def` the bounds of its ingredients allow, and the ingredient that allows the fewest. (Rounded up
+--- by more than the planner's tolerances for fluids add up to in one plan.)
+function M.lack.runs(ctx, def)
+	local cap, least, at = ctx.cap, math.huge, nil
+	local inputs = def_inputs(def)
+	for i = 1, #inputs do
+		local ing = inputs[i]
+		if ing[2] > 0 then
+			local have = cap[ing[1]]
+			if ing[3] then have = have + M.lack.other_temperatures(ctx, ing) end
+			have = have * (1 + 1e-6) + (is_fluid(ing[1]) and 0.01 or 1e-6)
+			local r = math.floor(have / ing[2])
+			if r < least then least, at = r, ing end
+		end
+	end
+	return least, at
+end
+
+--- The most of `key` that a plan of this network can use in all: what is in storage and what every pattern could make of it if
+--- its ingredients were used for nothing else. The least solution of these sums over all keys below `key`: raised from 0, the
+--- keys below first; what still grows after a few rounds (a loop of patterns that feeds itself) counts as unlimited, then two
+--- rounds take back what that raised too far (each round keeps an upper bound). Surplus of earlier steps is covered: it was
+--- made from the same storage. The exception is the surplus of a step that lacks something itself (ctx.phantom).
+--- Unlimited when it would take more than KEYS keys.
+function M.lack.most(ctx, key)
+	local cap = ctx.cap
+	if cap[key] then return cap[key] end
+	if ctx.bounded > M.lack.KEYS then return math.huge end
+	local items, defs = ctx.patterns.items, ctx.patterns.defs
+	local order, base, seen = {}, {}, {}
+	local function visit(k)
+		seen[k] = true
+		ctx.bounded = ctx.bounded + 1
+		if ctx.bounded > M.lack.KEYS then return end
+		base[k] = ctx.phantom[k] and math.huge or ctx.usable and base_count(ctx.net, k) or 0
+		local pids = items[k]
+		for i = 1, pids and #pids or 0 do
+			local inputs = def_inputs(defs[pids[i]])
+			for j = 1, #inputs do
+				local ing = inputs[j][1]
+				if not cap[ing] and not seen[ing] then visit(ing) end
+			end
+		end
+		order[#order + 1] = k
+	end
+	visit(key)
+	if ctx.bounded > M.lack.KEYS then return math.huge end
+	for i = 1, #order do cap[order[i]] = 0 end
+	local function sum(k)
+		local n, pids = base[k], items[k]
+		if n == math.huge then return n end
+		for i = 1, pids and #pids or 0 do
+			local def = defs[pids[i]]
+			local yield = def_yield(def, k)
+			if yield > 0 then n = n + yield * M.lack.runs(ctx, def) end
+		end
+		return n
+	end
+	local round, changed = 0, true
+	while changed do
+		round, changed = round + 1, false
+		for i = 1, #order do
+			local k = order[i]
+			local n = sum(k)
+			if n > cap[k] * (1 + 1e-9) + 1e-9 then
+				cap[k], changed = round > 3 and math.huge or n, true
+			end
+		end
+	end
+	if round > 4 then
+		for _ = 1, 2 do
+			for i = 1, #order do cap[order[i]] = math.min(cap[order[i]], sum(order[i])) end
+		end
+	end
+	return cap[key]
+end
+
+--- Kept plans (issue #50): a pattern was not tried because there cannot be enough of `key`. That holds while the keys this
+--- rests on do not grow in storage: `key`, and for each of its patterns the ingredient that allows the fewest runs.
+function M.lack.proof(ctx, key)
+	local proof = ctx.proof
+	if proof[key] then return end
+	proof[key] = ctx.usable and base_count(ctx.net, key) or 0
+	for _, pid in ipairs(ctx.patterns.items[key] or {}) do
+		local def = ctx.patterns.defs[pid]
+		if def_yield(def, key) > 0 then
+			local _, ing = M.lack.runs(ctx, def)
+			if ing then
+				M.lack.other_temperatures(ctx, ing, function(k, n) ctx.temps[k] = n end)
+				M.lack.proof(ctx, ing[1])
+			end
+		end
+	end
+end
+
+--- can there never be `count` of the ingredient `ing`?
+function M.lack.hopeless(ctx, ing, count)
+	local most = M.lack.most(ctx, ing[1])
+	if most == math.huge then return false end
+	if ing[3] then most = most + M.lack.other_temperatures(ctx, ing) end
+	if count <= most * (1 + 1e-6) + (is_fluid(ing[1]) and 0.01 or 1e-6) then return false end
+	M.lack.other_temperatures(ctx, ing, function(k, n) ctx.temps[k] = n end)
+	M.lack.proof(ctx, ing[1])
+	return true
+end
+
+--- Did every pattern of `key` fail for `count` already, from this state? Each key the attempts read must have the surplus and
+--- the stock it had, or enough for all they asked of it, now as then (every take was whole, as for the kept plans). As to the
+--- path (loops): a key that was on it must be on it, and a key that was crafted must not be. A key whose crafting failed may be
+--- on it or not, both is a lack. Deeper in the tree than then it holds only if the depth limit is still out of reach. What was
+--- read then counts as read now (`ctx.reads`, `ctx.made`, `ctx.asked`).
+function M.lack.known(ctx, key, count, path, depth)
+	local list = ctx.failed[key]
+	if not list then return false end
+	local surplus, stock = ctx.surplus, ctx.stock
+	for i = #list, 1, -1 do
+		local f = list[i]
+		local deep = f.deep + depth - f.depth
+		if f.count == count and (depth == f.depth or f.deep <= MAX_DEPTH and deep <= MAX_DEPTH) then
+			local same, n = true, #f
+			for j = 1, n, 5 do
+				local k = f[j]
+				local on = f[j + 3]                                      -- true: on the path, false: crafted, 0: neither
+				local sur, have = surplus[k] or 0, stock[k] or 0
+				if on ~= 0 and on ~= (path[k] or false) or (sur ~= f[j + 1] or have ~= f[j + 2])
+					and (sur + have < f[j + 4] or f[j + 1] + f[j + 2] < f[j + 4]) then
+					same = false
+					break
+				end
+			end
+			if same then
+				if ctx.alt > 0 then
+					local reads, made, asked, rn = ctx.reads, ctx.made, ctx.asked, ctx.readn
+					for j = 1, n, 5 do
+						rn = rn + 1
+						reads[rn], made[rn], asked[rn] = f[j], f[j + 3] == false, f[j + 4]
+					end
+					ctx.readn = rn
+				end
+				if deep > ctx.deep then ctx.deep = deep end
+				return true
+			end
+		end
+	end
+	return false
+end
+
+--- Every pattern of `key` failed for `count`, and the state is again the one they were tried from: note it, with what they read
+--- since `from` (then each key is once in ctx.reads)
+function M.lack.note(ctx, key, count, path, depth, from)
+	if ctx.nodes > MAX_PLAN_NODES then return end                    -- (they were stopped, they did not fail)
+	ctx.work = ctx.work + ctx.readn - from
+	if ctx.work > M.lack.WORK then return end
+	local reads, made, asked, at, n = ctx.reads, ctx.made, ctx.asked, {}, from
+	local f = { count = count, depth = depth, deep = ctx.deep }
+	for i = from + 1, ctx.readn do
+		local k = reads[i]
+		local j = at[k]
+		if not j then
+			j = #f
+			at[k] = j
+			f[j + 1], f[j + 2], f[j + 3], f[j + 4], f[j + 5] = k, ctx.surplus[k] or 0, ctx.stock[k] or 0, path[k] and true or 0, 0
+		end
+		if made[i] and f[j + 4] == 0 then f[j + 4] = false end
+		f[j + 5] = f[j + 5] + asked[i]
+	end
+	for j = 1, #f, 5 do
+		n = n + 1
+		reads[n], made[n], asked[n] = f[j], f[j + 3] == false, f[j + 4]
+	end
+	ctx.readn = n
+	local list = ctx.failed[key]
+	if not list then
+		list = {}
+		ctx.failed[key] = list
+	end
+	if #list >= M.lack.KEEP then table.remove(list, 1) end
+	list[#list + 1] = f
 end
 
 local need
 
---- make `count` of `key` with one pattern: its ingredients are needed `runs` times
+--- make `count` of `key` with one pattern: its ingredients are needed `runs` times. False: an alternative that is tried lacks
+--- something (what it did is undone by who tried it).
 local function apply_pattern(ctx, pid, key, count, path, depth)
 	local def = ctx.patterns.defs[pid]
+	local trying = ctx.alt > 0
 	local yield, exact = def_yield(def, key)
-	if yield <= 0 then add_missing(ctx, key, count) return end
-	local runs = math.ceil(count / yield - 1e-9)
+	if yield <= 0 then
+		if trying then return false end
+		add_missing(ctx, key, count)
+		return
+	end
+	--- (issue #918: a fluid's tolerance is an amount, the one the hand-over covers, not a share of the yield)
+	local runs = is_fluid(key) and math.ceil((count - M.fluid_slack(yield)) / yield) or math.ceil(count / yield - 1e-9)
 	local inputs = def_inputs(def)
+	if trying and ctx.fails >= M.lack.AFTER then
+		for i = 1, #inputs do
+			if M.lack.hopeless(ctx, inputs[i], inputs[i][2] * runs) then return false end
+		end
+	end
+	local lacked = ctx.missing_n + ctx.unplanned_n
 	for i = 1, #inputs do
 		local ing = inputs[i]
-		need(ctx, ing[1], ing[2] * runs, path, depth + 1, false, ing[3])
+		if need(ctx, ing[1], ing[2] * runs, path, depth + 1, false, ing[3]) == false then return false end
 	end
 	local step = ctx.steps[pid]
 	if not step then
@@ -1818,8 +2086,16 @@ local function apply_pattern(ctx, pid, key, count, path, depth)
 	if exact then                                    -- surplus of a certain yield can be used by later demand
 		local over = runs * yield - count
 		if not is_fluid(key) then over = math.floor(over + 1e-9) end
-		if over > 1e-9 then jset(ctx, ctx.surplus, key, (ctx.surplus[key] or 0) + over) end
+		if over > 1e-9 then
+			jset(ctx, ctx.surplus, key, (ctx.surplus[key] or 0) + over)
+			--- (issue #932: the surplus of a step that lacks something comes from nothing the bound knows; the bound is worked
+			--- out anew, and what failed because of the old one is no longer known)
+			if ctx.missing_n + ctx.unplanned_n > lacked and not ctx.phantom[key] then
+				ctx.phantom[key], ctx.cap, ctx.failed = true, {}, {}
+			end
+		end
 	end
+	return true
 end
 
 --- Issue #159: take up to `count` of another storage key `key` from the stock (as need does for its own key); returns
@@ -1832,6 +2108,10 @@ local function take_stock(ctx, key, count)
 		stock[key] = have
 		ctx.base[key] = have
 	end
+	if ctx.alt > 0 then                                              -- (from the stock alone: only the same stock will do)
+		ctx.readn = ctx.readn + 1
+		ctx.reads[ctx.readn], ctx.made[ctx.readn], ctx.asked[ctx.readn] = key, false, math.huge
+	end
 	jset(ctx, ctx.demand, key, (ctx.demand[key] or 0) + count)
 	if have <= 0 then return count end
 	local t = have < count and have or count
@@ -1843,17 +2123,21 @@ end
 --- `count` of `key` are needed: take from storage, else craft through a pattern. `flex` (issue #159): { fluid name, lo,
 --- hi } of a fluid ingredient without a temperature: after its own key the network's other temperatures of the fluid
 --- in that range are taken (the default first, then from the coldest), before anything is crafted.
+--- Issue #932: while an alternative is tried (ctx.alt > 0) false at the first lack. Otherwise what is lacking is noted:
+--- `missing`, or `unplanned` when the limit of the plan ended the search for it (after the look into the storage).
 function need(ctx, key, count, path, depth, top, flex)
 	ctx.nodes = ctx.nodes + 1
-	if ctx.nodes > MAX_PLAN_NODES or depth > MAX_DEPTH then
-		ctx.too_complex = true
-		add_missing(ctx, key, count)
-		return
+	local trying = ctx.alt > 0
+	if trying then
+		if depth > ctx.deep then ctx.deep = depth end
+		if ctx.nodes > MAX_PLAN_NODES or depth > MAX_DEPTH then return false end
+		ctx.readn = ctx.readn + 1
+		ctx.reads[ctx.readn], ctx.made[ctx.readn], ctx.asked[ctx.readn] = key, false, count * (1 + 1e-9)
 	end
 	if not top then
 		--- the surplus of earlier steps first, then the stock (jset written out, the hot path of a plan; the
 		--- first read of a key takes its stock from the network and keeps what was read in `ctx.base`)
-		local logging = ctx.alt > 0
+		local logging = trying
 		local log, n = ctx.log, ctx.logn
 		local surplus = ctx.surplus
 		local sur = surplus[key]
@@ -1893,7 +2177,7 @@ function need(ctx, key, count, path, depth, top, flex)
 			count = count - t
 		end
 		ctx.logn = n
-		if count <= 1e-9 then return end
+		if count <= 1e-9 or count <= FLUID_EPS and is_fluid(key) then return end   -- (issue #918: as the hand-over takes it)
 		if flex and ctx.usable then
 			local list = N.fluid_keys(ctx.net, flex[1])
 			--- (a kept plan is made anew when the fluid gets a temperature it did not have: kept_valid)
@@ -1901,39 +2185,58 @@ function need(ctx, key, count, path, depth, top, flex)
 			for _, k in ipairs(list) do
 				if k ~= key and flex_fits(k, flex[1], flex[2], flex[3]) then
 					count = take_stock(ctx, k, count)
-					if count <= 1e-9 then return end
+					if count <= FLUID_EPS then return end
 				end
 			end
 		end
 	end
 	local pids = ctx.patterns.items[key]
-	if not pids then add_missing(ctx, key, count) return end
-	if path[key] then
-		jset(ctx, ctx.loops, key, true)
+	if not pids then
+		if trying then return false end
 		add_missing(ctx, key, count)
 		return
 	end
+	if path[key] then
+		if trying then return false end
+		ctx.loops[key] = true
+		add_missing(ctx, key, count)
+		return
+	end
+	if ctx.nodes > MAX_PLAN_NODES or depth > MAX_DEPTH then
+		ctx.too_complex = true
+		ctx.unplanned[key] = (ctx.unplanned[key] or 0) + count
+		ctx.unplanned_n = ctx.unplanned_n + count
+		return
+	end
 	path[key] = true
+	local ok
 	if #pids == 1 then
-		apply_pattern(ctx, pids[1], key, count, path, depth)
+		ok = apply_pattern(ctx, pids[1], key, count, path, depth)
 	else
 		--- several patterns (in pattern order: provider priority, provider, slot): the first one that needs
 		--- nothing that is missing; each tried from the state before the first (undone)
-		local mark, missing0 = ctx.logn, ctx.missing_n
-		ctx.alt = ctx.alt + 1
-		local chosen
-		for i, pid in ipairs(pids) do
-			undo(ctx, mark)
-			apply_pattern(ctx, pid, key, count, path, depth)
-			if ctx.missing_n == missing0 then chosen = i break end
+		if not M.lack.known(ctx, key, count, path, depth) then
+			local mark, from, deep = ctx.logn, ctx.readn, ctx.deep
+			ctx.alt, ctx.deep = ctx.alt + 1, depth
+			for i = 1, #pids do
+				ok = apply_pattern(ctx, pids[i], key, count, path, depth)
+				if ok then break end
+				undo(ctx, mark)
+				ctx.fails = ctx.fails + 1
+			end
+			ctx.alt = ctx.alt - 1
+			if not ok then M.lack.note(ctx, key, count, path, depth, from) end
+			if deep > ctx.deep then ctx.deep = deep end
+			if not trying then ctx.logn, ctx.readn = mark, from end        -- (nothing undoes what is decided)
 		end
-		if not chosen then
-			undo(ctx, mark)
-			apply_pattern(ctx, pids[1], key, count, path, depth)
-		end
-		ctx.alt = ctx.alt - 1
+		if not (ok or trying) then apply_pattern(ctx, pids[1], key, count, path, depth) end
 	end
 	path[key] = nil
+	if trying then
+		if not ok then return false end
+		ctx.readn = ctx.readn + 1
+		ctx.reads[ctx.readn], ctx.made[ctx.readn], ctx.asked[ctx.readn] = key, true, 0
+	end
 end
 
 local NO_PATTERNS = { items = {}, defs = {}, targets = {}, ignored = { total = 0 } }
@@ -1989,24 +2292,31 @@ local function kept_valid(entry, net, patterns)
 	for name, n in pairs(entry.fkeys or {}) do
 		if #N.fluid_keys(net, name) ~= n then return false end
 	end
+	--- issue #932: what was not tried because there cannot be enough of a key: more in storage could change that
+	for key, was in pairs(entry.proof) do
+		if was < (usable and base_count(net, key) or 0) then return false end
+	end
 	return true
 end
 
 --- a copy of a plan's tables a caller may change (M.start sets `biggest`, a maintainer keeps `missing`)
 local function plan_copy(p)
 	local c = copy_map(p)
-	c.missing, c.loops, c.reserve = copy_map(p.missing), copy_map(p.loops), copy_map(p.reserve)
+	c.missing, c.loops, c.reserve, c.unplanned = copy_map(p.missing), copy_map(p.loops), copy_map(p.reserve), copy_map(p.unplanned)
 	c.steps = { table.unpack(p.steps) }
 	return c
 end
 
 --- Plan `amount` of `key` for the network `net`.
 --- Returns { ok, missing = {key -> count}, loops = {key -> true}, steps = { {pid, def, runs} },
---- reserve = {key -> count taken from storage}, runs, too_complex }. `fresh_only`: never a kept plan (tests).
+--- reserve = {key -> count taken from storage}, runs, too_complex, unplanned = {key -> count} }. `fresh_only`: never a kept
+--- plan (tests). Issue #932: too_complex = the plan is not ok and was stopped at the limit of nodes or depth; `unplanned`: what
+--- has a pattern, is not in storage and was not looked at any more; `missing` never holds such a key's count.
 local function make_plan(s, net, key, amount, fresh_only)
 	local patterns = ensure_patterns(s)[net.id] or NO_PATTERNS
 	if not patterns.items[key] then
-		return { ok = false, missing = { [key] = amount }, loops = {}, steps = {}, reserve = {}, runs = 0, no_pattern = true }
+		return { ok = false, missing = { [key] = amount }, loops = {}, unplanned = {}, steps = {}, reserve = {}, runs = 0,
+			no_pattern = true }
 	end
 	local per = kept_plans[net.id]
 	local id = key .. "|" .. amount
@@ -2020,6 +2330,9 @@ local function make_plan(s, net, key, amount, fresh_only)
 		patterns = patterns, net = net, usable = N.usable(net) and true or false, stock = {}, base = {}, demand = {},
 		surplus = {}, reserve = {}, missing = {}, loops = {}, steps = {}, order = {}, missing_n = 0, nodes = 0,
 		alt = 0, log = {}, logn = 0, fkeys = {},
+		--- (issue #932: M.lack)
+		unplanned = {}, unplanned_n = 0, fails = 0, cap = {}, bounded = 0, work = 0, phantom = {}, proof = {}, temps = {},
+		failed = {}, reads = {}, made = {}, asked = {}, readn = 0, deep = 0,
 	}
 	need(ctx, key, amount, {}, 0, true)
 	local steps, runs = {}, 0
@@ -2030,15 +2343,19 @@ local function make_plan(s, net, key, amount, fresh_only)
 	end
 	local reserve, reserved = {}, 0
 	for k, v in pairs(ctx.reserve) do if v > 0 then reserve[k] = v reserved = reserved + 1 end end
-	local plan = { ok = ctx.missing_n == 0, missing = ctx.missing, loops = ctx.loops, steps = steps,
-		reserve = reserve, runs = runs, too_complex = ctx.too_complex, bytes = plan_bytes(key, amount, steps, reserved),
+	local ok = ctx.missing_n == 0 and ctx.unplanned_n == 0
+	for k, n in pairs(ctx.temps) do ctx.proof[k] = n end
+	local plan = { ok = ok, missing = ctx.missing, unplanned = ctx.unplanned, loops = ctx.loops, steps = steps,
+		reserve = reserve, runs = runs, too_complex = not ok and (ctx.too_complex or ctx.nodes > MAX_PLAN_NODES) or nil,
+		bytes = plan_bytes(key, amount, steps, reserved),
 		nodes = ctx.nodes }
 	if not fresh_only then
 		if not per or table_size(per) >= KEEP_PER_NETWORK then
 			per = {}
 			kept_plans[net.id] = per
 		end
-		per[id] = { patterns = patterns, base = ctx.base, demand = ctx.demand, fkeys = ctx.fkeys, plan = plan }
+		per[id] = { patterns = patterns, base = ctx.base, demand = ctx.demand, fkeys = ctx.fkeys, proof = ctx.proof,
+			plan = plan }
 		return plan_copy(plan)
 	end
 	return plan
@@ -2442,7 +2759,9 @@ end
 
 local function pool_add(job, key, count)
 	local now = (job.pool[key] or 0) + count
-	if now > -FLUID_EPS and now < FLUID_EPS then now = 0 end     -- fixed point remainders of fluids
+	--- (noise of the sums only. Issue #918: a remainder of a fluid below FLUID_EPS stays and goes back into the network with
+	--- the rest: dropped, it was missing there, a little with every job)
+	if now > -FLUID_EPS and now < 1e-9 then now = 0 end
 	job.pool[key] = now
 end
 
@@ -2546,6 +2865,17 @@ local function ing_pool(job, ing)
 		end
 	end
 	return total
+end
+
+--- the runs of `step` that the pool is enough for by its ingredient `ing`, then what one run takes of it and what the pool holds
+--- (one rule for the hand-out in job_step and for what a waiting job says it lacks, issue #916)
+function M.ing_runs(job, step, ing)
+	local have = ing_pool(job, ing)
+	if ing.type == "fluid" then
+		local per = fixed_up(ing.amount)
+		return M.fluid_runs(have, per, M.fluid_slack(ing.amount, step.runs)), per, have
+	end
+	return math.floor(have / ing.amount + 1e-9), ing.amount, have
 end
 
 --- Issue #602: the job's requested item goes on as it reaches the pool, up to the job's amount, as AE2-U's crafting CPU passes
@@ -2709,7 +3039,9 @@ local function machine_idle(machine, ingredients, map)
 		local fb = M.T.boxes(machine)
 		for _, i in pairs(map.inputs) do
 			local f = i.index <= #fb and fb[i.index] or nil
-			if f and f.amount >= i.amount then return false end
+			--- (issue #917: a furnace's box has no filter, so another fluid may lie in it, from a pipe that is gone: nothing it
+			--- can start with. The hand-over takes it out first, start_lease.)
+			if f and f.amount >= i.amount and (f.name == i.name or machine.type ~= "furnace") then return false end
 		end
 	end
 	return true
@@ -2718,6 +3050,9 @@ end
 local function release_lease(s, job, lease)
 	s.busy[lease.unit] = nil
 	remove_value(job.leases, lease)
+	--- (issue #935: a machine held for another job goes to it now, not at that job's next regular step)
+	local other = s.hold and s.jobs[s.hold[lease.unit]]
+	if other then other.early = game.tick end
 end
 
 local function release_cpu(s, job)
@@ -2736,6 +3071,7 @@ local function finish(s, job, status, reason)
 	job.reason = reason or job.reason
 	job.closing = nil
 	job.tick_end = game.tick
+	M.drop_claims(s, job)
 	release_cpu(s, job)
 	remove_value(s.active, job.id)
 	s.finished[#s.finished + 1] = job.id
@@ -2753,6 +3089,7 @@ local function begin_closing(s, job, final_status, reason)
 	if job.closing or job.status == "done" or job.status == "failed" or job.status == "cancelled" then return end
 	job.closing = final_status
 	job.reason = reason
+	M.drop_claims(s, job)
 	job.closing_steps = 0
 	for _, lease in pairs(job.leases) do
 		local step = job.steps[lease.step]
@@ -2796,7 +3133,8 @@ local function start_lease(s, job, step_index, machine, batch, map)
 	for _, ing in pairs(ingredients) do               -- never hand out more than the pool holds
 		if ing.type == "item" and not N.item_exists(ing.name) then return false end   -- (issue #503: an item no longer there)
 		local per = ing.type == "fluid" and fixed_up(ing.amount) or ing.amount
-		if ing_pool(job, ing) + FLUID_EPS < per * batch then return false end
+		local slack = ing.type == "fluid" and M.fluid_slack(ing.amount, step.runs) or 0
+		if ing_pool(job, ing) + slack < per * batch then return false end
 	end
 	local given = {}
 	local function undo()
@@ -2810,16 +3148,7 @@ local function start_lease(s, job, step_index, machine, batch, map)
 			pool_add(job, g.key, g.got)
 		end
 	end
-	for _, ing in pairs(ingredients) do
-		if ing.type == "item" then
-			local count = ing.amount * batch
-			local key, q = key_of(ing), ing.quality or "normal"
-			local inserted = inp.insert{ name = ing.name, count = count, quality = q }
-			pool_add(job, key, -inserted)
-			given[#given + 1] = { key = key, name = ing.name, quality = q, got = inserted }
-			if inserted < count then undo() return false, math.floor(inserted / ing.amount) end   -- (the runs that fit: issue #815)
-		end
-	end
+	--- the fluids first (issue #917): a furnace takes the item of a recipe with a fluid only once the fluid is in its box
 	local fb = M.T.boxes(machine)
 	for _, i in pairs(map.inputs) do
 		local leftover = fb[i.index]                        -- less than one craft: back into the pool first
@@ -2831,7 +3160,10 @@ local function start_lease(s, job, step_index, machine, batch, map)
 		--- issue #159: from the input's own key first, then the other temperatures it takes; the box gets their mean
 		--- temperature (all in the recipe's range)
 		local keys, have = pool_keys(job, i.key, i.name, i.flex, i.lo, i.hi)
-		local give = math.min(i.capacity, need_amount + math.max(0, math.min(FLUID_MARGIN, have - need_amount)))
+		--- (issue #929: the margin only out of what the step's later runs do not need. A job has one margin per fluid, and every
+		--- machine took one along: the last run then lacked a hundredth of a unit until one of them was done)
+		local spare = have - need_amount - (step.runs - step.issued - batch) * i.amount
+		local give = math.min(i.capacity, need_amount + math.max(0, math.min(FLUID_MARGIN, spare)))
 		local parts, left, heat = {}, give, 0
 		for _, k in ipairs(keys) do
 			local n = math.min(left, job.pool[k] or 0)
@@ -2843,7 +3175,13 @@ local function start_lease(s, job, step_index, machine, batch, map)
 			if left <= 0 then break end
 		end
 		local amount = give - math.max(0, left)
-		fb[i.index] = amount > 0 and { name = i.name, amount = amount, temperature = heat / amount } or nil
+		local temperature = amount > 0 and heat / amount or nil
+		--- issue #918: the pool lacks a remainder of the fixed point sums: the machine gets the full amount all the same (the
+		--- engine rounds down and starts no craft with less)
+		if amount > 0 and amount < need_amount and need_amount - amount <= M.fluid_slack(i.raw or i.amount, step.runs) then
+			amount = need_amount
+		end
+		fb[i.index] = amount > 0 and { name = i.name, amount = amount, temperature = temperature } or nil
 		local now = fb[i.index]
 		local got = (now and now.name == i.name) and now.amount or 0
 		local rest = got
@@ -2855,7 +3193,17 @@ local function start_lease(s, job, step_index, machine, batch, map)
 				rest = rest - n
 			end
 		end
-		if got + FLUID_EPS < need_amount then undo() return false end
+		if got < need_amount then undo() return false end              -- (issue #918: never less than the crafts need)
+	end
+	for _, ing in pairs(ingredients) do
+		if ing.type == "item" then
+			local count = ing.amount * batch
+			local key, q = key_of(ing), ing.quality or "normal"
+			local inserted = inp.insert{ name = ing.name, count = count, quality = q }
+			pool_add(job, key, -inserted)
+			given[#given + 1] = { key = key, name = ing.name, quality = q, got = inserted }
+			if inserted < count then undo() return false, math.floor(inserted / ing.amount) end   -- (the runs that fit: issue #815)
+		end
 	end
 	step.issued = step.issued + batch
 	local lease = { machine = machine, unit = machine.unit_number, step = step_index, pid = step.pid, kind = step.kind,
@@ -2868,8 +3216,13 @@ local function start_lease(s, job, step_index, machine, batch, map)
 			local k = g.lkey or g.key                          -- (a fluid counts for its input's key: issue #159)
 			lease.given[k] = (lease.given[k] or 0) + g.got
 		end
+		for _, i in pairs(map.inputs) do                       -- (issue #918: the remainder the pool lacked was given too)
+			lease.given[i.key] = math.max(lease.given[i.key] or 0, i.amount * batch)
+		end
 		s.await = nil
 	end
+	lease.since = game.tick                                  -- (issue #935: M.claim's turns)
+	job.hungry = nil
 	job.leases[#job.leases + 1] = lease
 	s.busy[machine.unit_number] = job.id
 	return true
@@ -2952,7 +3305,7 @@ local function switch_recipe(net, machine, recipe, quality)
 	local held = {}
 	for i = 1, #fb do
 		local f = fb[i]
-		if f and f.amount > 0 then held[#held + 1] = { index = i, name = f.name, amount = f.amount } end
+		if f and f.amount > 0 then held[#held + 1] = { index = i, name = f.name, amount = f.amount, temperature = f.temperature } end
 	end
 	N.no_arrival = true
 	local fits = true
@@ -2960,7 +3313,7 @@ local function switch_recipe(net, machine, recipe, quality)
 		if N.can_insert(net, it.name, it.quality, it.count) < it.count then fits = false end
 	end
 	for _, f in pairs(held) do
-		if N.can_insert_fluid(net, f.name, f.amount) < f.amount - FLUID_EPS then fits = false end
+		if N.can_insert_fluid(net, f.name, f.amount, f.temperature) < f.amount - FLUID_EPS then fits = false end
 	end
 	if not fits then N.no_arrival = false return false end
 	--- issue #480: a stack with tags (a player put a turret with kills into the machine) goes in with them (N.insert_stack keys it
@@ -2984,7 +3337,7 @@ local function switch_recipe(net, machine, recipe, quality)
 		if stored < removed then spill(machine, { name = it.name, quality = it.quality, count = removed - stored }) end
 	end
 	for _, f in pairs(held) do
-		N.insert_fluid(net, f.name, f.amount)
+		N.insert_fluid(net, f.name, f.amount, f.temperature)            -- (at its temperature, issue #159: not as the default one)
 		fb[f.index] = nil
 	end
 	local ok, returned = pcall(machine.set_recipe, recipe, quality or "normal")
@@ -3010,10 +3363,10 @@ local function find_crafter(s, net, job, step, targets)
 	--- time), the busy test before the engine's, and the second pass only over the machines the first one found free with
 	--- another recipe (in their order: nothing the first pass does changes them)
 	local ingredients, products = step_ingredients(step), step_products(step)
-	local busy, others, locked = s.busy, nil, nil
+	local busy, hold, others, locked = s.busy, s.hold, nil, nil
 	for _, t in pairs(targets) do
 		local e = t.entity
-		if t.mode == "craft" and not busy[t.unit] and e.valid and not e.disabled_by_script and not rejected(job, t.unit, step.pid) then
+		if t.mode == "craft" and not busy[t.unit] and not (hold and M.held(s, t.unit, job)) and e.valid and not e.disabled_by_script and not rejected(job, t.unit, step.pid) then
 			if not EXT.open(s, t.prov) then locked = true                -- (issue #429: its provider's circuit lock)
 			elseif M.has_recipe(e, step.recipe, step.quality) then
 				local map, why = fluid_map(e, ingredients, products)
@@ -3048,9 +3401,10 @@ end
 local function find_pusher(s, net, job, step, targets)
 	local ingredients, products = step_ingredients(step), step_products(step)
 	local others, blocked
+	local hold = s.hold
 	for _, t in pairs(targets) do
 		local e = t.entity
-		if e.valid and not s.busy[t.unit] and not rejected(job, t.unit, step.pid) then
+		if e.valid and not s.busy[t.unit] and not (hold and M.held(s, t.unit, job)) and not rejected(job, t.unit, step.pid) then
 			if t.mode == "chest" then
 				local open, why = EXT.chest_open(s, t, step.pid)
 				if open then return e, "chest", EMPTY_MAP, t end
@@ -3084,7 +3438,7 @@ end
 --- crafts per hand-over that fit into the machine's fluid boxes
 local function fluid_batch_limit(map, batch)
 	for _, i in pairs(map.inputs) do
-		batch = math.min(batch, math.floor(i.capacity / i.amount + 1e-9))
+		batch = math.min(batch, M.fluid_runs(i.capacity, i.amount))      -- (issue #918: all of it must fit)
 	end
 	for _, o in pairs(map.outputs) do
 		local runs = M.box_runs(map, o)
@@ -3107,7 +3461,7 @@ local function set_wait(job, wait)
 	job.wait = wait
 end
 
---- Issue #557: the crafts a machine gets at one hand-over: MAX_BATCH, or more when it crafts that many in less than
+--- Issue #557: the crafts a machine gets at one hand-over: MAX_BATCH (fewer of a slow recipe: BATCH_SECONDS below), or more when it crafts that many in less than
 --- BATCH_STEPS steps of a job (its crafting speed with modules, quality and Acceleration Cards, LuaEntity.crafting_speed, and
 --- the recipe's time): a fast machine finished 16 crafts long before the job's next step collected them and handed out more,
 --- and idled. The pool, the stack of each input and of the output limit it further (the hand-over). A recipe it does not know
@@ -3120,6 +3474,10 @@ function M.crafts_per_tick(machine, step)
 	if not recipe then
 		local ok, r = pcall(machine.get_recipe)
 		recipe = ok and r and r.name or nil
+		--- issue #917: an idle furnace has no recipe; it will take the one its pattern names. Without it a hand-over knew no
+		--- speed, so a fast one (Gregtorio's Industrial Centrifuge: a box of one craft, done in 8 ticks) stood still until the
+		--- job's next regular step.
+		if not recipe and machine.type == "furnace" then recipe = step.def and step.def.recipe or nil end
 	end
 	local t = recipe and M.recipe_time[recipe]
 	if recipe and not t then
@@ -3133,11 +3491,63 @@ function M.crafts_per_tick(machine, step)
 	return speed / (t * 60), recipe
 end
 
---- (the second and third value, issue #815: the machine's crafts per tick and its recipe's name, for M.slot_runs)
-function M.machine_batch(machine, step)
+--- Issue #929: and no more than the crafts of about BATCH_SECONDS. 16 crafts of a slow recipe are minutes of work in advance:
+--- 60 crafts of 9 s went to 4 machines while 5 more stood free. Only where M.top_up tops the machine up while it works: where
+--- it does not (M.topped_up), a small hand-over would only make the machine wait for the next one more often. One craft is
+--- enough for a recipe of more than 20 s: M.top_up brings the next one in the second half of the craft (two at the hand-over
+--- would double the time of 9 crafts at 9 machines: docs/PERFORMANCE.md).
+M.BATCH_SECONDS = 20
+
+--- Issue #935: a machine that the jobs of one kind take turns at changes hands after this time at the earliest
+M.TURN_TICKS = M.BATCH_SECONDS * 60     -- (`s.turn_ticks`: another time, only for the tests)
+M.CLAIM_TICKS = 60                      -- a job that waits looks for a machine to ask for at most this often
+
+--- does M.top_up refill a machine with this step from the provider `prov` (its unit number)? Not with a lock mode (one
+--- hand-over per release), not with an ingredient with data, and not for a lease of before the provider was noted in it
+function M.topped_up(s, prov, step)
+	local p = prov and s and s.providers[prov]
+	if not p or p.lock then return false end
+	for _, ing in pairs(step_ingredients(step)) do
+		if ing.type == "item" and with_data(ing.name) then return false end
+	end
+	return true
+end
+
+--- the runs of a step that hold `crafts` crafts of the machine's recipe. A crafting pattern's run is one craft; a processing
+--- pattern's may be several, or only a part of one (a pattern of 1 plate at a recipe that takes 4: with a single run the
+--- machine never starts). The second value: the crafts of one run. nil: the pattern has an ingredient that the recipe has not.
+function M.runs_of(crafts, step, recipe)
+	if step.kind == "crafting" then return crafts, 1 end
+	local f = M.recipe_slots(recipe)
+	local per                                              -- crafts per run, by the ingredient that gives the fewest
+	for _, ing in pairs(f and step_ingredients(step) or {}) do
+		local a = (ing.type == "fluid" and f.fluids or f.amounts)[ing.name]
+		if not a or a <= 0 then return nil end
+		per = math.min(per or math.huge, ing.amount / a)
+	end
+	if not per then return nil end
+	return math.max(1, math.ceil(crafts / per - 1e-6)), per
+end
+
+--- (the second and third value, issue #815: the machine's crafts per tick and its recipe's name, for M.slot_runs. `prov`: the
+--- unit number of the provider the hand-over comes from. The fourth value, issue #929: the crafts of one run when the hand-over
+--- is one of a slow recipe, limited by time; else nil)
+function M.machine_batch(machine, step, s, prov)
 	local r, recipe = M.crafts_per_tick(machine, step)
 	if not r then return MAX_BATCH, nil, recipe end
-	return math.max(MAX_BATCH, math.ceil(r * M.BATCH_STEPS * STEP_TICKS)), r, recipe
+	local most = math.max(MAX_BATCH, math.ceil(r * M.BATCH_STEPS * STEP_TICKS))
+	local crafts = math.max(1, math.ceil(r * 60 * M.BATCH_SECONDS - 1e-6))
+	local runs, per = M.runs_of(crafts, step, recipe)
+	if runs and runs < most and M.topped_up(s, prov, step) then return runs, r, recipe, per end
+	return most, r, recipe
+end
+
+--- Issue #935: the last runs of a slow step in even shares: of a hand-over `want` (limited by time: `slow`, the fourth value of
+--- M.machine_batch) no more than the share of one of `n` machines in the runs still to hand out. Machines that came back from
+--- another job took 3 crafts of 9 s each of the last ones, while others had one: the job ended two crafts' time later than it could.
+function M.last_share(want, slow, step, n)
+	if not slow then return want end
+	return math.min(want, math.max(1, math.ceil((step.runs - step.issued) / n), math.ceil(1 / slow - 1e-6)))
 end
 
 --- Issue #815: the runs of a step whose item ingredients fit into the input slots of its machine, at most `batch`: per
@@ -3271,7 +3681,7 @@ function M.unblock(job, net, lease)
 	return true
 end
 
---- Issue #557: top up a lease whose machine still works: when less than half a hand-over (M.machine_batch) is left of it, more
+--- Issue #557: top up a lease whose machine still works: when at most half a hand-over (M.machine_batch) is left of it, more
 --- runs go in (the products made so far are collected first, so the output slot has room), as far as the pool, the input
 --- slots and the output slot allow, and what it made so far counts as done. A fast machine then never waits for the job's
 --- next step. Issue #752: also for a crafting pattern with fluid ingredients (the fluid boxes are refilled by their index,
@@ -3280,11 +3690,11 @@ end
 --- to the step as at the end of the lease, and the lease remembers all it gave). Those two keep to the provider's lock
 --- (issue #429: a provider with a lock mode hands over once per unlock) and need the provider the lease came from
 --- (`lease.prov`, set at the hand-over). Not for ingredients with data (their hand-over has more to it), and never into a
---- chest (the blocking modes of issue #335 are its rule). Costs no operation of its own: it is the visit of the lease that
---- the job's step makes anyway. Returns true when it topped up.
+--- chest (the blocking modes of issue #335 are its rule). Returns true when it topped up (one operation of the job's step,
+--- issue #915: a look at a machine that needs nothing costs none).
 function M.top_up(job, net, lease, step, s)
 	if step.issued >= step.runs then return false end
-	if lease.release then return false end              -- (issue #769: its machine goes to a step that waits for one)
+	if lease.release then return false end              -- (issues #769, #935: its machine goes to a step or a job that waits for one)
 	local m = lease.machine
 	local map = lease.fluid
 	local fluid_in = map ~= nil and map.inputs ~= nil and #map.inputs > 0
@@ -3298,31 +3708,43 @@ function M.top_up(job, net, lease, step, s)
 	if not inp then return false end
 	local ingredients = step_ingredients(step)
 	local fb = fluid_in and M.T.boxes(m) or nil
-	local want, rate, recipe = M.machine_batch(m, step)
+	local want, rate, recipe, slow = M.machine_batch(m, step, s, lease.prov)
+	want = M.last_share(want, slow, step, #job.leases)
 	if fluid_in then want = fluid_batch_limit(map, want) end
 	--- the runs the machine still has: a crafting lease counts its crafts, a processing lease what lies in the machine
-	local left
+	local left, exact                                      -- (`exact`: without the rounding to whole runs)
 	if processing then
 		left = math.huge
 		for _, ing in pairs(ingredients) do
 			if ing.type == "item" then
 				if with_data(ing.name) or not N.item_exists(ing.name) then return false end
-				left = math.min(left, math.floor(inp.get_item_count{ name = ing.name, quality = ing.quality or "normal" } / ing.amount))
+				left = math.min(left, inp.get_item_count{ name = ing.name, quality = ing.quality or "normal" } / ing.amount)
 			end
 		end
 		for _, i in pairs(fluid_in and map.inputs or EMPTY_MAP.inputs) do
 			local f = i.index <= #fb and fb[i.index] or nil
-			left = math.min(left, math.floor((f and f.name == i.name and f.amount or 0) / i.amount + 1e-9))
+			left = math.min(left, (f and f.name == i.name and f.amount or 0) / i.amount + 1e-9)
 		end
 		if left == math.huge then return false end
+		left, exact = math.floor(left), left
 	else
 		left = lease.runs - (m.products_finished - lease.finished0)
 	end
-	if left * 2 > want then
+	--- Issue #929: a slow recipe's hand-over is a few crafts, down to one, so the craft the machine works on counts by what is
+	--- still to do of it. With whole crafts a machine with one craft per hand-over was never topped up and stood still after
+	--- each until the job's next step; and a processing pattern's was topped up as soon as its first craft began, before the
+	--- free machines had got their first.
+	local rest, more = left, want - left
+	if slow then
+		local now = m.crafting_progress
+		rest = processing and exact + (now > 0 and (1 - now) / slow or 0) or left - now
+		more = math.max(math.ceil(1 / slow - 1e-6), want - math.ceil(rest))
+	end
+	if rest * 2 > want then
 		M.note_early(job, m, step, left)
 		return false
 	end
-	local add = math.min(want - left, step.runs - step.issued)
+	local add = math.min(more, step.runs - step.issued)
 	for _, ing in pairs(ingredients) do
 		if ing.type == "item" then
 			if with_data(ing.name) or not N.item_exists(ing.name) then return false end
@@ -3335,7 +3757,8 @@ function M.top_up(job, net, lease, step, s)
 		local f = i.index <= #fb and fb[i.index] or nil
 		if f and f.amount > 0 and f.name ~= i.name then return false end
 		local _, have = pool_keys(job, i.key, i.name, i.flex, i.lo, i.hi)
-		add = math.min(add, math.floor((i.capacity - (f and f.amount or 0)) / i.amount + 1e-9), math.floor(have / i.amount + 1e-9))
+		add = math.min(add, M.fluid_runs(i.capacity - (f and f.amount or 0), i.amount),
+			M.fluid_runs(have, i.amount, M.fluid_slack(i.raw or i.amount, step.runs)))
 	end
 	if add > 0 then add = M.slot_runs(add, ingredients, rate, recipe, inp) end   -- (issue #815: what the input slots still take)
 	--- (the item products of what it holds then must fit the output slots: issue #815, M.out_runs. A processing lease
@@ -3362,14 +3785,13 @@ function M.top_up(job, net, lease, step, s)
 			update_done(job)
 		end
 	end
-	--- the hand-over; `given`: { key, got, name, quality } of an item, { key, got, index, lkey } of a fluid
+	--- the hand-over; `given`: { key, got, name, quality } of an item, { key, got, index, lkey, was } of a fluid (`was`: what
+	--- the box held)
 	local given = {}
 	local function undo()
 		for _, g in ipairs(given) do
 			if g.index then
-				local f = fb[g.index]
-				local rest = f and f.amount - g.got or 0
-				fb[g.index] = rest > FLUID_EPS and { name = f.name, amount = rest, temperature = f.temperature } or nil
+				fb[g.index] = g.was                          -- (issue #918: what it held before, to the last grid step)
 			elseif g.got > 0 then
 				inp.remove{ name = g.name, count = g.got, quality = g.quality }
 			end
@@ -3388,16 +3810,7 @@ function M.top_up(job, net, lease, step, s)
 			lease.given[k] = (lease.given[k] or 0) + g.got
 		end
 	end
-	for _, ing in pairs(ingredients) do
-		if ing.type == "item" then
-			local key, q = key_of(ing), ing.quality or "normal"
-			local n = ing.amount * add
-			local got = inp.insert{ name = ing.name, count = n, quality = q }
-			pool_add(job, key, -got)
-			note({ key = key, got = got, name = ing.name, quality = q })
-			if got < n then undo() return false end
-		end
-	end
+	--- (the fluids first, as in start_lease: issue #917)
 	for _, i in pairs(fluid_in and map.inputs or EMPTY_MAP.inputs) do
 		local f = i.index <= #fb and fb[i.index] or nil
 		local cur = f and f.amount or 0
@@ -3413,10 +3826,16 @@ function M.top_up(job, net, lease, step, s)
 				heat = heat + n * N.fluid_temperature(k)
 				rest = rest - n
 			end
-			if rest <= FLUID_EPS then break end
+			if rest <= 0 then break end
 		end
 		local amount = need_amount - math.max(0, rest)
-		if amount > 0 then fb[i.index] = { name = i.name, amount = cur + amount, temperature = heat / (cur + amount) } end
+		if amount > 0 then
+			local temperature = heat / (cur + amount)
+			if amount < need_amount and need_amount - amount <= M.fluid_slack(i.raw or i.amount, step.runs) then
+				amount = need_amount                                  -- (issue #918, as start_lease)
+			end
+			fb[i.index] = { name = i.name, amount = cur + amount, temperature = temperature }
+		end
 		local now = fb[i.index]
 		local got = math.max(0, ((now and now.name == i.name) and now.amount or 0) - cur)
 		local share = got
@@ -3424,11 +3843,24 @@ function M.top_up(job, net, lease, step, s)
 			local n = math.min(share, part[2])
 			if n > 0 then
 				pool_add(job, part[1], -n)
-				note({ key = part[1], got = n, index = i.index, lkey = i.key })
+				note({ key = part[1], got = n, index = i.index, lkey = i.key, was = f })
 				share = share - n
 			end
 		end
-		if got + FLUID_EPS < need_amount then undo() return false end
+		if processing and share > 0 and got >= need_amount then           -- (issue #918: the remainder the pool lacked)
+			lease.given[i.key] = (lease.given[i.key] or 0) + share
+		end
+		if got < need_amount then undo() return false end
+	end
+	for _, ing in pairs(ingredients) do
+		if ing.type == "item" then
+			local key, q = key_of(ing), ing.quality or "normal"
+			local n = ing.amount * add
+			local got = inp.insert{ name = ing.name, count = n, quality = q }
+			pool_add(job, key, -got)
+			note({ key = key, got = got, name = ing.name, quality = q })
+			if got < n then undo() return false end
+		end
 	end
 	lease.runs = lease.runs + add
 	step.issued = step.issued + add
@@ -3474,7 +3906,181 @@ function M.machines_work(s, job, net)
 	return works
 end
 
---- `work.ops`: machine interactions left for this job in this step (counted down)
+--------------------------------------------------------------------------------
+--- Issue #935: the jobs of a network share the machines they both can use. Since issue #557 a job keeps a machine by topping it
+--- up until all its runs are handed out; a second job then waited for all of the first one (1000 crafts of 9 s at 9 machines:
+--- 17 minutes). Now a job with a step that has its ingredients and finds no machine asks for some: the lease of another job is not topped up
+--- any more (`lease.release`, as the steps within a job do it, issue #769), runs out, and its machine is held for the job that
+--- asked (`s.hold`: unit -> job id, `job.claims`: unit -> true) until that job's next step, which follows at once.
+--- Who gets how many of the machines of the step (M.claim):
+---   * equal jobs share them evenly: a job asks as long as another one has two or more machines more than it, and never for more
+---     machines than its runs fill (those it has the ingredients for);
+---   * a player's job (no `owner`) goes before automation (level maintainers, Crafting Cards, interfaces): it may take all but one of
+---     automation's machines, and that one too when it has none itself; automation gets one machine of the players' jobs when it has none;
+---   * where there are fewer machines than equal jobs they take turns of M.TURN_TICKS.
+--- The cost: one look over the machines of one step, every M.CLAIM_TICKS at most, and only in a job that waits.
+--------------------------------------------------------------------------------
+
+--- is the machine held for another job than `job`? (only called with `s.hold`; an entry whose job no longer waits goes)
+function M.held(s, unit, job)
+	local id = s.hold[unit]
+	if not id or id == job.id then return false end
+	local other = s.jobs[id]
+	if other and other.status == "running" and not other.closing and other.claims and other.claims[unit] then return true end
+	s.hold[unit] = nil
+	return false
+end
+
+--- the job no longer waits for `unit`; a lease that was running out for it is topped up again
+function M.drop_claim(s, job, unit)
+	job.claims[unit] = nil
+	if not (s.hold and s.hold[unit] == job.id) then return end
+	s.hold[unit] = nil
+	local giver = s.busy[unit] ~= job.id and s.jobs[s.busy[unit]]
+	for _, lease in ipairs(giver and giver.leases or {}) do
+		if lease.unit == unit then lease.release = nil end
+	end
+end
+
+function M.drop_claims(s, job)
+	for unit in pairs(job.claims or {}) do M.drop_claim(s, job, unit) end
+	job.claims = nil
+end
+
+--- after a visit of the job: the claims that are over go. `waits`: a step of it still found no machine; `looked`: the visit had
+--- operations left, so every step was asked
+function M.settle_claims(s, job, waits, looked)
+	for unit in pairs(job.claims) do
+		local by = s.busy[unit]
+		if not (by and by ~= job.id and s.hold and s.hold[unit] == job.id and (waits or not looked)) then
+			--- (free and not taken: the job cannot use it now, for example because the network cannot take what lies in it)
+			if not by and waits and looked then job.claim_at = game.tick + M.TURN_TICKS end
+			M.drop_claim(s, job, unit)
+		end
+	end
+	if not next(job.claims) then job.claims = nil end
+end
+
+--- about how many runs a lease's machine still has
+function M.lease_left(lease, step)
+	local m = lease.machine
+	if lease.kind == "crafting" then return lease.runs - (m.products_finished - (lease.finished0 or 0)) - m.crafting_progress end
+	local inp = input_inventory(m)
+	for _, ing in pairs(inp and step_ingredients(step) or {}) do
+		if ing.type == "item" and N.item_exists(ing.name) then
+			return inp.get_item_count{ name = ing.name, quality = ing.quality or "normal" } / ing.amount - m.crafting_progress
+		end
+	end
+	return lease.runs
+end
+
+--- step `i` of the job has the ingredients of `runs` runs and found no machine: ask for some of other jobs' (above)
+function M.claim(s, job, net, i, runs)
+	local tick = game.tick
+	if tick < (job.claim_at or 0) then return end
+	job.claim_at = tick + M.CLAIM_TICKS
+	local step = job.steps[i]
+	--- the machines per job (one that is held counts for the job it is held for), and those to ask for
+	local have, givers, units, autos, share = { [job.id] = 0 }, {}, {}, 0, nil
+	local mine = false
+	for _, t in pairs((ensure_patterns(s)[net.id] or NO_PATTERNS).targets[step.pid] or {}) do
+		local by = t.mode ~= "chest" and s.busy[t.unit]
+		if by then
+			if by == job.id then mine = true end
+			local held = s.hold and s.hold[t.unit]
+			local id = held or by
+			local other = s.jobs[id]
+			if other then
+				if not have[id] then
+					have[id] = 0
+					givers[#givers + 1] = other
+				end
+				have[id] = have[id] + 1
+				if other.owner then autos = autos + 1 end
+			end
+			if not held and by ~= job.id and t.entity.valid and not t.entity.disabled_by_script and not rejected(job, t.unit, step.pid)
+				and EXT.open(s, t.prov) then
+				units[t.unit] = true
+				share = share or M.machine_batch(t.entity, step, s, t.prov)
+			end
+		end
+	end
+	if not mine then job.hungry = job.hungry or tick end          -- (since when it has no machine: the turns)
+	if not share then return end
+	local need = math.ceil(runs / share)
+	for _ in pairs(job.claims or {}) do need = need - 1 end
+	local player = job.owner == nil
+
+	--- the job with the most machines, at least `least`, of the players' (`of_player`) or automation
+	local function most(of_player, least)
+		local best
+		for _, g in ipairs(givers) do
+			if (g.owner == nil) == of_player and not g.none and have[g.id] >= least and (not best or have[g.id] > have[best.id]) then best = g end
+		end
+		return best
+	end
+	--- its lease at one of these machines that is over first, of a step that would still be topped up
+	local function lease_of(g)
+		local best, least
+		for _, l in ipairs(g.leases) do
+			local st = g.steps[l.step]
+			if units[l.unit] and not l.release and l.machine.valid and st.issued < st.runs then
+				local left = M.lease_left(l, st)
+				if not best or left < least then best, least = l, left end
+			end
+		end
+		return best
+	end
+	local function take(g, lease)
+		lease.release = true
+		s.hold = s.hold or {}
+		s.hold[lease.unit] = job.id
+		job.claims = job.claims or {}
+		job.claims[lease.unit] = true
+		units[lease.unit] = nil
+		have[g.id], have[job.id] = have[g.id] - 1, have[job.id] + 1
+		if g.owner then autos = autos - 1 end
+		if job.owner then autos = autos + 1 end
+		need = need - 1
+	end
+
+	while need > 0 do
+		local n = have[job.id]
+		local g = player and autos >= 2 and most(false, 1)
+			or most(player, n + 2)
+			or player and n == 0 and most(false, 1)
+			or not player and autos == 0 and most(true, 2)
+		if not g then break end
+		local lease = lease_of(g)
+		if lease then take(g, lease) else g.none = true end
+	end
+	--- no machine for each of the equal jobs: turns. (A job that waited before the lease began comes before the one that gave the
+	--- machine away for it, so more than two jobs all get theirs.)
+	if need > 0 and have[job.id] == 0 then
+		local best, from
+		for _, g in ipairs(givers) do
+			if g ~= job and (g.owner == nil) == player then
+				for _, l in ipairs(g.leases) do
+					local st = g.steps[l.step]
+					if units[l.unit] and not l.release and l.machine.valid and st.issued < st.runs
+						and (not best or (l.since or 0) < (best.since or 0)) then best, from = l, g end
+				end
+			end
+		end
+		local age = best and tick - (best.since or 0) or 0
+		local turn = s.turn_ticks or M.TURN_TICKS
+		if best and age >= turn and (tick - job.hungry > age or age >= turn + 2 * M.CLAIM_TICKS) then take(from, best) end
+	end
+	for _, g in ipairs(givers) do g.none = nil end
+end
+
+--- Issue #915: the leases a visit of a job looks at, at least (a CPU with more operations: as many as those). A machine that is
+--- still working takes no operation: with 6 of them the job of a CPU without co-processors handed out nothing, however many
+--- machines were free. The bound keeps the cost of one tick (a look is a few reads of the machine); a job with more leases
+--- looks at them in turn, from `job.look` on (nil: from the first one).
+M.MIN_LOOKS = 64
+
+--- `work.ops`: machine interactions left for this job in this step (counted down): what it collects, tops up and hands out
 local function job_step(s, job, work)
 	if job.status == "queued" and not job.closing then return end
 	local net = job_network(job)
@@ -3532,10 +4138,19 @@ local function job_step(s, job, work)
 	end
 	job.starve = nil
 
-	--- 1) collect finished machines
-	for _, real in pairs(shallow(job.leases)) do
-		if work.ops > 0 then
+	--- 1) collect finished machines (issue #915: in turn, when the last visit did not get to all of them; `at` is the place in
+	--- the copy, `gone` the leases before it that ended, so `at - gone` is its place in job.leases)
+	do
+		local leases = shallow(job.leases)
+		local n = #leases
+		local at, gone = job.look or 1, 0
+		if at > n then at = 1 end
+		local looks = math.min(n, math.max(M.MIN_LOOKS, work.ops))
+		local all = looks == n
+		while looks > 0 and work.ops > 0 do
+			local real, held = leases[at], #job.leases
 			local m = real.machine
+			local acted = true
 			if not m.valid then
 				release_lease(s, job, real)
 				if not job.closing then
@@ -3557,10 +4172,17 @@ local function job_step(s, job, work)
 					progress = true
 				elseif M.unblock(job, net, real) then                 -- (issue #827: it stands at a full output)
 					progress = true
+				else
+					acted = false                                     -- (it works: a look, no operation)
 				end
-				work.ops = work.ops - 1
 			end
+			if acted then work.ops = work.ops - 1 end
+			if #job.leases < held then gone = gone + 1 end
+			looks = looks - 1
+			at = at + 1
+			if at > n then at, gone = 1, 0 end
 		end
+		if all and looks == 0 then job.look = nil else job.look = at - gone end
 	end
 
 	if not job.closing then M.hand_out(job, net) end        -- (issue #602: the product goes on as it comes)
@@ -3596,8 +4218,9 @@ local function job_step(s, job, work)
 	closed.stamp = closed.stamp + 1
 	local stamp, any = closed.stamp, true
 	local steps_n = #job.steps
-	local starve_held
+	local starve_held, starve_runs
 	local wait_n = 0                                    -- (issue #904: the steps noted in job.mwait in this visit)
+	local lack_n, other = 0, nil                        -- (issue #916: those noted in job.iwait, and the first reason that is no ingredient)
 	while any and work.ops > 0 do
 		any = false
 		for k = 0, steps_n - 1 do
@@ -3615,11 +4238,14 @@ local function job_step(s, job, work)
 					--- only what the pool holds (issue #815: what the target's slots take follows below, when the target is
 					--- known; one stack per item ingredient, as it was here, left no run of a pattern with more than that)
 					for _, ing in pairs(ingredients) do
-						local per = ing.type == "fluid" and fixed_up(ing.amount) or ing.amount
-						batch = math.min(batch, math.floor(ing_pool(job, ing) / per + 1e-9))
+						batch = math.min(batch, (M.ing_runs(job, step, ing)))
 						if ing.type == "item" and not stack_size_of(ing.name) then batch = 0 end   -- (an item no longer there)
 					end
-					if batch <= 0 then waiting = waiting or "ingredients" break end
+					if batch <= 0 then
+						lack_n = M.note_wait(job, lack_n, i, "iwait")
+						waiting = waiting or "ingredients"
+						break
+					end
 					local machine, mode, map, chest
 					if step.kind == "crafting" then
 						machine, map, chest = find_crafter(s, net, job, step, targets)   -- (issue #429: its target entry, or "locked")
@@ -3634,10 +4260,11 @@ local function job_step(s, job, work)
 						if not chest then
 							local held = 0
 							for _, l in ipairs(job.leases) do if l.step == i then held = held + 1 end end
-							if not starve_held or held < starve_held then job.starve, starve_held = i, held end
+							if not starve_held or held < starve_held then job.starve, starve_held, starve_runs = i, held, batch end
 						end
 						if not chest then wait_n = M.note_wait(job, wait_n, i) end                       -- (issue #904)
 						waiting = waiting or chest or "machine"
+						other = other or chest or "machine"
 						break
 					end
 					if mode == "chest" then
@@ -3649,8 +4276,8 @@ local function job_step(s, job, work)
 							end
 						end
 					else
-						local share, rate, recipe = M.machine_batch(machine, step)                             -- (issue #557)
-						local wanted = math.min(batch, share)
+						local share, rate, recipe, slow = M.machine_batch(machine, step, s, chest and chest.prov)    -- (issues #557, #929)
+						local wanted = math.min(batch, M.last_share(share, slow, step, #job.leases + 1))       -- (issue #935)
 						batch = M.slot_runs(wanted, ingredients, rate, recipe)                                 -- (issue #815)
 						batch = M.out_runs(batch, products)             -- the products must fit into the output slots
 						batch = fluid_batch_limit(map, batch)
@@ -3658,6 +4285,7 @@ local function job_step(s, job, work)
 						if batch <= 0 then
 							wait_n = M.note_wait(job, wait_n, i)
 							waiting = waiting or "machine"
+							other = other or "machine"
 							break
 						end
 					end
@@ -3690,6 +4318,7 @@ local function job_step(s, job, work)
 					if not ok then
 						wait_n = M.note_wait(job, wait_n, i)
 						waiting = waiting or "machine"
+						other = other or "machine"
 						break
 					end
 					work.ops = work.ops - 1
@@ -3705,9 +4334,17 @@ local function job_step(s, job, work)
 	if job.mwait and (wait_n > 0 or work.ops > 0) then
 		for k = #job.mwait, wait_n + 1, -1 do job.mwait[k] = nil end
 	end
-	if not waiting then
-		for _, step in ipairs(job.steps) do
-			if step.issued < step.runs then waiting = "machine" break end
+	if job.iwait and (lack_n > 0 or work.ops > 0) then         -- (issue #916)
+		for k = #job.iwait, lack_n + 1, -1 do job.iwait[k] = nil end
+	end
+	if job.claims then M.settle_claims(s, job, starve_held ~= nil, work.ops > 0) end                -- (issue #935)
+	if starve_held and work.ops > 0 then M.claim(s, job, net, job.starve, starve_runs) end
+	--- issue #915: its operations are used up and a step may have more to hand out: no machine was looked for, so it is the CPU
+	--- that limits the job. (With operations left every such step was asked and has its reason in `waiting`.)
+	local limited = false
+	if work.ops <= 0 then
+		for i, step in ipairs(job.steps) do
+			if step.issued < step.runs and closed[i] ~= stamp then limited = true break end
 		end
 	end
 
@@ -3738,9 +4375,17 @@ local function job_step(s, job, work)
 	end
 	if progress then
 		job.idle = 0
-		set_wait(job, nil)
+		set_wait(job, limited and "cpu-limit" or nil)
 	else
-		set_wait(job, waiting or (#job.leases > 0 and "crafting" or nil))
+		--- issue #916: what is shown. Only an ingredient that nobody makes is a lack ("ingredients", under Needs attention); a step
+		--- that waits for what the job itself is making says what holds the job up: the machine or chest of another step, else
+		--- "making". (`waiting` stays what decides below.)
+		local shown = waiting
+		if lack_n > 0 then
+			shown = M.lack_wait(job, net)
+			if shown == "making" and other then shown = other end
+		end
+		set_wait(job, shown or (#job.leases > 0 and "crafting" or nil))
 		if #job.leases == 0 and waiting == "ingredients" then
 			for _, step in pairs(job.steps) do
 				if step.issued < step.runs then
@@ -3793,7 +4438,7 @@ local function job_step(s, job, work)
 		job.idle = job.idle + 1
 		if job.idle % M.WORK_CHECK == 0 and M.machines_work(s, job, net) then job.idle = 0 end       -- (issue #906)
 		if job.idle > STALL_STEPS then
-			job.stalled = job.wait == "machine" and M.collect_waits(s, job) or nil      -- (issue #904: what the failed job shows)
+			job.stalled = M.collect_waits(s, job)                -- (issues #904, #916: what the failed job shows)
 			begin_closing(s, job, "failed", { "fork-me-craft.reason-stalled",
 				job.stalled and M.wait_reason(job.stalled) or job.wait and { "fork-me-craft.wait-" .. job.wait } or "" })
 		end
@@ -4092,6 +4737,19 @@ M.missing_hooks = {}                         -- functions(net): what the failed 
 --- below are made again; cache: network id -> { ver, gver, upto, totals = { key -> { sum, base } } }; none: no needs
 M.wmiss = { ver = 0, cache = {}, none = {} }
 
+--- What a failed start (M.start's reason and plan) really lacked, for M.note_missing: nil for another reason, or when a plan
+--- stopped at the limit (issue #932) found no lack; what such a plan did not get to is no lack
+function M.lacks(why, plan)
+	if not (plan and (why == "missing" or why == "too-complex") and next(plan.missing)) then return nil end
+	return plan.missing
+end
+
+--- issue #932: `text` (LocalisedString), and what is missing (nil or empty: nothing is known to be)
+function M.with_missing(text, missing, limit)
+	if not (missing and next(missing)) then return text end
+	return { "", text, " ", { "fork-me-craft.plan-missing", M.item_list(missing, limit) } }
+end
+
 --- `owner` (a string naming the block and its row or key), the member `unit` of network `net`: its last start lacked
 --- `missing` ({ key -> count }; nil or empty: nothing, the note goes), noted until tick `upto`
 function M.note_missing(owner, unit, net, missing, upto)
@@ -4171,7 +4829,7 @@ function M.start(entity, key, amount, owner, want, waker)
 	local plan = make_plan(s, net, key, amount)
 	if rescan_plan(s, net, plan) then plan = make_plan(s, net, key, amount) end
 	if plan.no_pattern then return nil, "no-pattern", plan end
-	if not plan.ok then return nil, "missing", plan end
+	if not plan.ok then return nil, plan.too_complex and "too-complex" or "missing", plan end       -- (issue #932)
 	--- issue #418: a player's request joins a player's job for the item that has room (AE2-U's automatic choice puts the busy
 	--- CPU that can merge first; a chosen CPU merges when its job crafts the item)
 	if owner == nil then
@@ -4200,7 +4858,7 @@ function M.start(entity, key, amount, owner, want, waker)
 	for k, count in pairs(plan.reserve) do
 		local removed
 		if is_fluid(k) then
-			removed = fluids.remove_key(net, k, count + FLUID_MARGIN)   -- a little extra covers fixed point rounding
+			removed = M.take_fluid(net, k, count)   -- a little extra covers fixed point rounding
 		else
 			local name, q = N.parse_key(k)
 			removed = N.extract(net, name, q, count)
@@ -4347,7 +5005,7 @@ function M.merge(s, net, job, amount, plan)
 	local pool, taken = job.pool, {}
 	for k, count in pairs(plan.reserve) do
 		local removed
-		if is_fluid(k) then removed = fluids.remove_key(net, k, count + FLUID_MARGIN)
+		if is_fluid(k) then removed = M.take_fluid(net, k, count)
 		else
 			local name, q = N.parse_key(k)
 			removed = N.extract(net, name, q, count)
@@ -4447,11 +5105,13 @@ M.WAIT_STEPS = 4                          -- steps with details, then "+N more"
 M.WAIT_NAMES = 3                          -- kinds of machines named per step
 
 --- step `i` waits for a machine, the (n + 1)th noted in this visit of the job; returns n + 1. The list is written in place.
-function M.note_wait(job, n, i)
-	local l = job.mwait
+--- `field`: the list, "mwait" when left out; "iwait" (issue #916): the steps that wait for an ingredient.
+function M.note_wait(job, n, i, field)
+	field = field or "mwait"
+	local l = job[field]
 	if not l then
 		l = {}
-		job.mwait = l
+		job[field] = l
 	end
 	l[n + 1] = i
 	return n + 1
@@ -4492,7 +5152,10 @@ end
 --- makes, left = crafts not handed out yet, machines = { { entity = icon, name = LocalisedString } }, more = kinds left out,
 --- total, busy, rejected = machines, why = the reason of a rejected one or for having none, chests } }, or nil when none
 --- does. The machines are the pattern's targets in the network (each once, also with several providers).
+--- For a job that waits for ingredients: M.collect_lacks.
 function M.collect_waits(s, job)
+	if job.wait == "ingredients" or job.wait == "making" then return M.collect_lacks(job) end
+	if job.wait ~= "machine" then return nil end
 	local net = job.mwait and #job.mwait > 0 and job_network(job)
 	if not net then return nil end
 	local targets_of = (ensure_patterns(s)[net.id] or NO_PATTERNS).targets
@@ -4549,13 +5212,142 @@ function M.collect_waits(s, job)
 	return out
 end
 
---- for a window: the waiting steps of a job that waits for a machine now, or those a failed one waited for; nil else
+--------------------------------------------------------------------------------
+--- Issue #916: which ingredients a job waits for, and whether it is making them itself. As for the machines above, a visit notes
+--- only the steps (`job.iwait`); here is what is read of them: M.lack_wait once per visit without progress (is there a real
+--- lack? the jobs tab sorts by it, also the jobs it does not show), M.collect_lacks when a window shows the job or it fails.
+--------------------------------------------------------------------------------
+
+M.WAIT_LACKS = 4                          -- ingredients named per step, then "+N more"
+
+--- The outputs of the steps that are not done, by resource key: `at[key]` = the stamp of the call that wrote it, `by[key]` = the
+--- step, 0 when several make it. (Scratch tables outside `storage`: written and read within one call.)
+M.MAKES = { stamp = 0, at = {}, by = {} }
+function M.mark_makers(job)
+	local t = M.MAKES
+	t.stamp = t.stamp + 1
+	for i, step in ipairs(job.steps) do
+		if step.done < step.runs then
+			for _, r in ipairs(step.def.outputs or {}) do
+				t.by[r.key] = t.at[r.key] == t.stamp and t.by[r.key] ~= i and 0 or i
+				t.at[r.key] = t.stamp
+			end
+		end
+	end
+end
+
+--- is ingredient `ing` of step `i` still being made by the job? (after M.mark_makers) A step that waits for its own product (a
+--- recipe that takes some of what it makes) makes it only while crafts of it are handed out.
+function M.being_made(job, i, ing)
+	local t, key = M.MAKES, key_of(ing)
+	local function by(k) return k ~= i or job.steps[i].issued > job.steps[i].done end
+	if t.at[key] == t.stamp and by(t.by[key]) then return true end
+	local flex, lo, hi = ing_flex(ing)
+	if flex then                                             -- (issue #159: a fluid of another temperature that it takes)
+		for k, step in ipairs(job.steps) do
+			if step.done < step.runs and by(k) then
+				for _, r in ipairs(step.def.outputs or {}) do if flex_fits(r.key, ing.name, lo, hi) then return true end end
+			end
+		end
+	end
+	return false
+end
+
+--- what one craft of `step` takes of `ing` and what the job's pool holds of it, nil when that is enough
+function M.lack_of(job, step, ing)
+	local runs, per, have = M.ing_runs(job, step, ing)
+	if runs >= 1 then return nil end
+	return per, have
+end
+
+--- what the network `net` holds of `ing` (a fluid: every temperature it takes)
+function M.stock_of(net, ing)
+	local key = key_of(ing)
+	local n = N.count_key(net, key)
+	local flex, lo, hi = ing_flex(ing)
+	if flex then
+		for _, k in ipairs(N.fluid_keys(net, ing.name)) do
+			if k ~= key and flex_fits(k, ing.name, lo, hi) then n = n + N.count_key(net, k) end
+		end
+	end
+	return n
+end
+
+--- what a job waits for whose steps in `job.iwait` lack an ingredient: "ingredients" when one of them is not being made and the
+--- network does not hold it either, else "making" (the job makes it, or takes it from the network once its machines are done)
+function M.lack_wait(job, net)
+	M.mark_makers(job)
+	for _, i in ipairs(job.iwait) do
+		local short = false
+		for _, ing in pairs(step_ingredients(job.steps[i])) do
+			local per, have = M.lack_of(job, job.steps[i], ing)
+			if per then
+				short = true
+				if not M.being_made(job, i, ing) and M.stock_of(net, ing) < per - have then return "ingredients" end
+			end
+		end
+		if not short then return "ingredients" end           -- (an item that is no longer in the game)
+	end
+	return "making"
+end
+
+--- The steps of `job` that lack an ingredient: { lacks = true, more = steps left out, [n] = { step = index, key = what it makes,
+--- left = crafts not handed out yet, more = ingredients left out, [m] = { key, need = for one craft, have = in the job, stock =
+--- in the network, from = "made" (the job is making it), "stock" (the network has it) or "missing" } } }, nil when none does.
+--- The steps with a missing ingredient come first, then in plan order; so do the ingredients of a step.
+function M.collect_lacks(job)
+	local net = job.iwait and #job.iwait > 0 and job_network(job)
+	if not net then return nil end
+	M.mark_makers(job)
+	local rank = { missing = 1, made = 2, stock = 3 }
+	local list = {}
+	for _, i in ipairs(job.iwait) do
+		local step = job.steps[i]
+		if step and step.issued < step.runs then
+			local w = { step = i, key = M.step_key(job, step), left = step.runs - step.issued, more = 0 }
+			for _, ing in pairs(step_ingredients(step)) do
+				local per, have = M.lack_of(job, step, ing)
+				if per then
+					local stock = M.stock_of(net, ing)
+					w[#w + 1] = { key = key_of(ing), need = per, have = have, stock = stock,
+						from = M.being_made(job, i, ing) and "made" or stock >= per - have and "stock" or "missing" }
+				end
+			end
+			if #w > 0 then
+				table.sort(w, function(a, b)
+					if a.from ~= b.from then return rank[a.from] < rank[b.from] end
+					return a.key < b.key
+				end)
+				for k = #w, M.WAIT_LACKS + 1, -1 do w[k], w.more = nil, w.more + 1 end
+				list[#list + 1] = w
+			end
+		end
+	end
+	if #list == 0 then return nil end
+	table.sort(list, function(a, b)
+		local x, y = a[1].from == "missing", b[1].from == "missing"
+		if x ~= y then return x end
+		return a.step < b.step
+	end)
+	local out = { lacks = true, more = math.max(0, #list - M.WAIT_STEPS) }
+	for n = 1, math.min(#list, M.WAIT_STEPS) do out[n] = list[n] end
+	return out
+end
+
+--- the name of a resource with its quality (or temperature) and its icon as rich text
+function M.lack_label(key)
+	local name, icon = M.key_label(key)
+	local d = M.describe(key)
+	return d and d.localised_name or name, icon
+end
+
+--- for a window: the waiting steps of a job that waits for a machine or an ingredient now, or those a failed one waited for; nil else
 function M.wait_details(id)
 	local s = storage.fork_ae2
 	local job = s and s.jobs[id]
 	if not job then return nil end
 	if job.stalled then return job.stalled end
-	if job.status ~= "running" or job.closing or job.wait ~= "machine" then return nil end
+	if job.status ~= "running" or job.closing then return nil end
 	return M.collect_waits(s, job)
 end
 
@@ -4577,9 +5369,12 @@ function M.key_label(key)
 	return proto.localised_name, "[item=" .. name .. (q ~= "normal" and (",quality=" .. q) or "") .. "] "
 end
 
---- why a job that waited for a machine failed: the first waiting step's machine and product
+--- why a job that waited for a machine (or an ingredient, issue #916) failed: the first waiting step's machine and product
 function M.wait_reason(waits)
 	local w = waits[1]
+	if waits.lacks then
+		return { "fork-me-craft.stalled-" .. w[1].from, (M.lack_label(w[1].key)), (M.lack_label(w.key)) }
+	end
 	local names, product = M.wait_names(w), (M.key_label(w.key))
 	if names then return { "fork-me-craft.stalled-machine", names, product } end
 	return { "fork-me-craft.stalled-machine-unknown", product }
@@ -4626,6 +5421,7 @@ function M.job(id)
 		steps = steps, reason = job.reason, problem = job.problem, topups = job.topups or 0, fed = job.fed or 0,
 		upgraded = job.upgraded or 0,                       -- (issue #842: products that came in a higher quality)
 		unblocked = job.unblocked or 0,                     -- (issue #866: the collections of M.unblock)
+		claims = table_size(job.claims or {}),              -- (issue #935: the machines held for it)
 		stepped = job.stepped }                             -- (the tick of its last step: the tests count them, issue #815)
 end
 
@@ -5589,6 +6385,7 @@ function M.on_configuration_changed()
 	refresh_providers(s)
 	ensure_patterns(s)
 	s.busy = {}
+	s.hold = nil                                            -- (issue #935)
 	for _, id in pairs(shallow(s.active)) do
 		local job = s.jobs[id]
 		if not job then
@@ -5598,6 +6395,7 @@ function M.on_configuration_changed()
 			--- their jobs); issue #145: a job of an older save that ran on a legacy CPU (the engine removed the CPU with its
 			--- prototype) is queued so too, with its pool and its machines' work: nothing is lost
 			job.cpu, job.group = nil, nil
+			job.claims = nil
 			if job.status == "running" and not job.closing then job.status = "queued" end
 			for _, lease in pairs(shallow(job.leases)) do
 				local step = job.steps[lease.step]
@@ -5790,7 +6588,7 @@ function M.after_move()
 end
 
 remote.add_interface("gregtorio-me-autocraft", {
-	--- { ok, missing = {key -> count}, runs, steps, loops, reserve, pids, bytes } or nil
+	--- { ok, missing = {key -> count}, runs, steps, loops, reserve, pids, bytes, too_complex, unplanned } or nil
 	plan = function(entity, key, amount, fresh_only)
 		local net = network_of(entity)
 		local p = net and M.plan(net, key, amount, true, fresh_only)
@@ -5799,7 +6597,7 @@ remote.add_interface("gregtorio-me-autocraft", {
 		for i, st in ipairs(p.steps) do pids[i], runs_of[i] = st.pid, st.runs end
 		return { ok = p.ok, missing = p.missing, runs = p.runs, steps = #p.steps, loops = p.loops,
 			reserve = p.reserve, no_pattern = p.no_pattern, pids = pids, step_runs = runs_of, bytes = p.bytes,
-			too_complex = p.too_complex, nodes = p.nodes }
+			too_complex = p.too_complex, unplanned = p.unplanned, nodes = p.nodes }
 	end,
 	--- issue #50, lever 6 (tests): the machines of each pattern of the network of `entity` as its patterns are now (made
 	--- anew only when a scan found a change): { [pattern id] = { unit numbers } }
@@ -5827,17 +6625,21 @@ remote.add_interface("gregtorio-me-autocraft", {
 	switch_recipe = function(member, machine, recipe, quality) return switch_recipe(network_of(member), machine, recipe, quality) end,
 	--- (tests, issue #870) the even size of a hand-over that a cap cut
 	even_batch = function(wanted, batch) return M.even_batch(wanted, batch) end,
+	--- (tests, issue #935) the time after which jobs at too few machines take turns, in ticks; nil: M.TURN_TICKS
+	test_turn_ticks = function(ticks) state().turn_ticks = ticks end,
 	cancel = function(id) return M.cancel(id) end,
-	--- issue #904: the steps of a job that wait for a machine (M.wait_details)
+	--- issues #904, #916: the steps of a job that wait for a machine or an ingredient (M.wait_details)
 	wait_details = function(id) return M.wait_details(id) end,
 	--- (tests, issue #904) set the steps without progress of a job (it fails after 900), and `forget` what an older save's job
 	--- does not have: the steps noted as waiting and a failed job's details; `refuse` (a reason): the job has refused every machine
-	--- of its steps for it (in a game a race: the provider's next scan no longer counts such a machine)
-	test_job = function(id, idle, forget, refuse)
+	--- of its steps for it (in a game a race: the provider's next scan no longer counts such a machine); `take` (issue #916, a
+	--- resource key): what the job holds of it is gone
+	test_job = function(id, idle, forget, refuse, take)
 		local job = state().jobs[id]
 		if not job then return false end
 		if idle then job.idle = idle end
-		if forget then job.mwait, job.stalled = nil, nil end
+		if forget then job.mwait, job.iwait, job.stalled = nil, nil, nil end
+		if take then job.pool[take] = nil end
 		local net = refuse and job_network(job)
 		for _, step in ipairs(net and job.steps or {}) do
 			for _, t in ipairs(ensure_patterns(state())[net.id].targets[step.pid] or {}) do reject(job, t.unit, step.pid, refuse) end

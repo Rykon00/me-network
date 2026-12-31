@@ -134,7 +134,8 @@ function M.click(entity, slot, cursor, inv, shift)
 		if got >= stack.count then stack.clear() else return "inventory-full" end
 		return nil
 	end
-	if cursor then cursor.transfer_stack(stack) end
+	if not cursor then return "no-inventory" end          -- (remote view: nowhere to put it, issue #950)
+	cursor.transfer_stack(stack)
 	return nil
 end
 
