@@ -4722,6 +4722,8 @@ local function job_step_of(st)
 	if step.kind == "processing" then
 		step.received = {}
 		step.keys = st.keys and copy_map(st.keys) or nil       -- issue #171: the outputs the job waits for
+	else
+		step.want = st.keys and copy_map(st.keys) or nil       -- issue #962: what the plan wants of it, for the display only
 	end
 	return step
 end
@@ -5038,8 +5040,15 @@ function M.merge(s, net, job, amount, plan)
 		if found then
 			found.runs = found.runs + st.runs
 			if st.keys then
-				found.keys = found.keys or {}
-				for k in pairs(st.keys) do found.keys[k] = true end
+				local keys
+				if found.kind == "processing" then
+					keys = found.keys or {}
+					found.keys = keys
+				else                                             -- (issue #962; until 0.7.17 a crafting step got `keys` here)
+					keys = found.want or found.keys or {}
+					found.want, found.keys = keys, nil
+				end
+				for k in pairs(st.keys) do keys[k] = true end
 			end
 		else
 			job.steps[#job.steps + 1] = job_step_of(st)
@@ -5121,15 +5130,25 @@ function M.note_wait(job, n, i, field)
 	return n + 1
 end
 
---- what a step makes: the output the plan wants of it (the job's own item first)
+--- what a step is named after: the output the plan wants of it (the job's own item first, then the order of the pattern), never
+--- a byproduct (issue #962). A step that does not know it (a crafting step of a job started before): the job's own item, its
+--- recipe's main product, the first output.
 function M.step_key(job, step)
 	local outputs = step.def.outputs or {}
+	local want = step.want or step.keys
 	local first
 	for _, r in ipairs(outputs) do
-		if waits_for(step, r.key) then
+		if want == nil or want[r.key] then
 			if r.key == job.item then return r.key end
 			first = first or r.key
 		end
+	end
+	if first and want then return first end
+	local proto = step.kind == "crafting" and prototypes.recipe[step.def.recipe]
+	local main = proto and proto.main_product
+	for _, r in ipairs(main and outputs or {}) do
+		local fluid = is_fluid(r.key)
+		if main.type == (fluid and "fluid" or "item") and main.name == (fluid and fluid_name(r.key) or N.parse_key(r.key)) then return r.key end
 	end
 	return first or outputs[1] and outputs[1].key or job.item
 end
@@ -5417,7 +5436,7 @@ function M.job(id)
 	local steps = {}
 	for i, st in ipairs(job.steps) do
 		steps[i] = { pid = st.pid, kind = st.kind, recipe = st.recipe, runs = st.runs, issued = st.issued, done = st.done,
-			received = st.received, keys = st.keys }
+			received = st.received, keys = st.keys, want = st.want }
 	end
 	return { id = job.id, item = job.item, amount = job.amount, status = job.status, closing = job.closing,
 		wait = job.wait, done = job.done_runs, total = job.total_runs, pool = job.pool, sent = job.sent or 0,
@@ -6274,6 +6293,7 @@ function M.clean_removed_items()
 		for _, step in pairs(job.steps or {}) do
 			step.received = counts(step.received)
 			if type(step.keys) == "table" then step.keys = N.live_set(step.keys) or {} end
+			if type(step.want) == "table" then step.want = N.live_set(step.want) end
 			local def = step.def
 			if type(def) == "table" and def.kind == "processing" then
 				local inputs, outputs = rows(def.inputs), rows(def.outputs)
@@ -6638,13 +6658,15 @@ remote.add_interface("gregtorio-me-autocraft", {
 	--- (tests, issue #904) set the steps without progress of a job (it fails after 900), and `forget` what an older save's job
 	--- does not have: the steps noted as waiting and a failed job's details; `refuse` (a reason): the job has refused every machine
 	--- of its steps for it (in a game a race: the provider's next scan no longer counts such a machine); `take` (issue #916, a
-	--- resource key): what the job holds of it is gone
-	test_job = function(id, idle, forget, refuse, take)
+	--- resource key): what the job holds of it is gone; `old` (issue #962): its steps do not know what the plan wants of them, as in a job
+	--- started before
+	test_job = function(id, idle, forget, refuse, take, old)
 		local job = state().jobs[id]
 		if not job then return false end
 		if idle then job.idle = idle end
 		if forget then job.mwait, job.iwait, job.stalled = nil, nil, nil end
 		if take then job.pool[take] = nil end
+		for _, step in ipairs(old and job.steps or {}) do step.want = nil end
 		local net = refuse and job_network(job)
 		for _, step in ipairs(net and job.steps or {}) do
 			for _, t in ipairs(ensure_patterns(state())[net.id].targets[step.pid] or {}) do reject(job, t.unit, step.pid, refuse) end
