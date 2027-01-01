@@ -345,7 +345,8 @@ tabs (the Patterns tab is the **ME Pattern Terminal** since issue #130, below):
   The two switches and the group's fold are yours, in every terminal.
   **Which machine a job waits for** (issue #904): the row starts with the machine's icon and name ("Chemical plant: none
   free", a failed job "Failed: Chemical plant, none free"; issue #907), since it is one line cut with "…". Point at the
-  status for each step that waits (four, then "+N more"): what it makes, the crafts not started yet, the machine (the family a mod registered, e.g. Gregtorio's "Lathe" for every tier, else the machine that
+  status for each step that waits (four, then "+N more"): what the job needs of it (never a byproduct of the recipe; issue #962), the
+  crafts not started yet, the machine (the family a mod registered, e.g. Gregtorio's "Lathe" for every tier, else the machine that
   is there), how many machines the network has for this pattern (one that stands at two providers counts once) and how many of
   them are busy. All busy: build more of them next to a provider with the pattern. No machine, or one the job cannot use: the
   reason is there instead (no machine next to the provider, pipes at a fluid box it uses, ...). A job that failed for want
@@ -355,7 +356,7 @@ tabs (the Patterns tab is the **ME Pattern Terminal** since issue #130, below):
   names that machine, else it names the ingredient ("Making: Tungsten plate"). "Missing: Tungsten plate" means that no step makes
   it any more and the network does not have it, for example because a product came by chance or in another quality: that job is
   under **Needs attention**, and it goes on by itself once the item is in the network and its machines are done. Point at the status for each step that waits (four, then
-  "+N more"): what it makes, the crafts not started yet, and for each ingredient that is short what the next craft needs, what the job
+  "+N more"): what the job needs of it, the crafts not started yet, and for each ingredient that is short what the next craft needs, what the job
   has, and where the rest comes from: made by this job, from storage (taken when the job's machines are done), or not being made,
   with the amount in storage. A failed job keeps these lines and its reason names the ingredient. The Crafting CPU window and
   the Level Maintainers tab show the same.

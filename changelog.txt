@@ -1,4 +1,9 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.7.18
+Date: 2027-01-01
+  Bugfixes:
+    - Crafting jobs: a step that waits for a machine or an ingredient is named after what the job needs of it, no longer after a byproduct that the recipe lists first (issue #962, reported by Sunken). For example, a digester that makes a solution and some silicon dioxide showed "Silicon Dioxide", although the job needed the solution. This was only the text in the Crafting Jobs tab, the Crafting CPU window, the Level Maintainers tab and the reason of a failed job; the jobs themselves were right.
+---------------------------------------------------------------------------------------------------
 Version: 0.7.17
 Date: 2027-01-01
   Bugfixes:

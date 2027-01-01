@@ -456,6 +456,43 @@ do
 			ingredients = { { type = "fluid", name = "water", amount = 50 } }, results = { { type = "item", name = "iron-gear-wheel", amount = 1 } } } })
 end
 
+--- issue #962 (stepname.lua): two machines with fluid boxes, without power; recipes of 10 minutes with an item byproduct and a fluid
+--- product, one with the fluid as its main product, and what needs the fluids
+do
+	local prefix, icon = "zz-devcheck-962-", "__base__/graphics/icons/iron-gear-wheel.png"
+	local list = {}
+	for _, name in ipairs({ "machine", "use-machine" }) do
+		local m = table.deepcopy(data.raw["assembling-machine"]["chemical-plant"])
+		m.name = prefix .. name
+		m.crafting_categories = { prefix .. name }
+		m.energy_source = { type = "void" }
+		m.minable = nil
+		m.next_upgrade = nil
+		m.fast_replaceable_group = nil
+		list[#list + 1] = { type = "recipe-category", name = prefix .. name }
+		list[#list + 1] = m
+	end
+	for _, name in ipairs({ "byproduct", "token", "main-token" }) do
+		list[#list + 1] = { type = "item", name = prefix .. name, localised_name = "Devcheck " .. name .. " 962", icon = icon, stack_size = 200,
+			subgroup = "intermediate-product" }
+	end
+	for _, name in ipairs({ "solution", "main-solution" }) do
+		list[#list + 1] = { type = "fluid", name = prefix .. name, localised_name = "Devcheck " .. name .. " 962", icon = icon,
+			auto_barrel = false, default_temperature = 15, base_color = { 0.5, 0.5, 0.5 }, flow_color = { 0.7, 0.7, 0.7 } }
+	end
+	local function recipe(name, machine, ingredient, results, main)
+		list[#list + 1] = { type = "recipe", name = prefix .. name, categories = { prefix .. machine }, enabled = true, energy_required = 600,
+			icon = icon, subgroup = "intermediate-product", ingredients = { ingredient }, results = results, main_product = main }
+	end
+	local function fluid(name) return { type = "fluid", name = prefix .. name, amount = 40 } end
+	local function one(name) return { type = "item", name = name, amount = 1 } end
+	recipe("make", "machine", one("iron-plate"), { one(prefix .. "byproduct"), fluid("solution") })
+	recipe("main", "machine", one("copper-plate"), { one(prefix .. "byproduct"), fluid("main-solution") }, prefix .. "main-solution")
+	recipe("token", "use-machine", fluid("solution"), { one(prefix .. "token") })
+	recipe("main-token", "use-machine", fluid("main-solution"), { one(prefix .. "main-token") })
+	data:extend(list)
+end
+
 --- issue #850, a family by recipe categories (the form Gregtorio Continued registers, Rykon00/Gregtorio#853): two machines,
 --- each of a category of its own (a "steam" and an "lv" one), and a recipe of both categories; the family names both
 --- categories, a category that does not exist (dropped by data-final-fixes.lua) and the lv machine as its icon. The recipe
