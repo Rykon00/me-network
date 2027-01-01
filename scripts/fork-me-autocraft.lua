@@ -3938,7 +3938,10 @@ function M.drop_claim(s, job, unit)
 	s.hold[unit] = nil
 	local giver = s.busy[unit] ~= job.id and s.jobs[s.busy[unit]]
 	for _, lease in ipairs(giver and giver.leases or {}) do
-		if lease.unit == unit then lease.release = nil end
+		if lease.unit == unit then
+			lease.release = nil
+			giver.hungry = nil                                 -- (issue #959: it has a machine again, without a new lease)
+		end
 	end
 end
 
@@ -3986,8 +3989,9 @@ function M.claim(s, job, net, i, runs)
 	for _, t in pairs((ensure_patterns(s)[net.id] or NO_PATTERNS).targets[step.pid] or {}) do
 		local by = t.mode ~= "chest" and s.busy[t.unit]
 		if by then
-			if by == job.id then mine = true end
 			local held = s.hold and s.hold[t.unit]
+			--- (issue #959: a machine promised to another job is no longer its own, here as in `have`: it waits from now on)
+			if by == job.id and (not held or held == job.id) then mine = true end
 			local id = held or by
 			local other = s.jobs[id]
 			if other then
@@ -5422,6 +5426,7 @@ function M.job(id)
 		upgraded = job.upgraded or 0,                       -- (issue #842: products that came in a higher quality)
 		unblocked = job.unblocked or 0,                     -- (issue #866: the collections of M.unblock)
 		claims = table_size(job.claims or {}),              -- (issue #935: the machines held for it)
+		hungry = job.hungry,                                -- (issue #959: the tick since when it has no machine)
 		stepped = job.stepped }                             -- (the tick of its last step: the tests count them, issue #815)
 end
 

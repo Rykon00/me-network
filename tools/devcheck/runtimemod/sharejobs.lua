@@ -8,6 +8,10 @@
 ---   * auto: an automation job at the machines of a player's job gets one, never two;
 ---   * lack: a second job whose ingredient is still being made takes no machine from the first one before that;
 ---   * turn: two jobs at a single machine: the second one gets it after the time of a turn (TURN here) and the hand-over that is in it, and the first one gets it back.
+---   * three, mixed, drop (issue #959, MORE): three jobs at two machines, three of automation or two of them and a player's: a job whose
+---     only machine was promised to another one looked for the next turn and stopped the game. Every job gets a machine, and
+---     in mixed one that gave its machine away gets one again; drop: one machine, and the job it is promised to is cancelled: the first one keeps it
+---     and no longer counts as waiting.
 --- In every group the products and ingredients are exact at the end, also of the jobs that are cancelled then.
 --- Loaded by control.lua: require("sharejobs")(H) returns { setup, tick, on_tick, running }.
 
@@ -37,6 +41,17 @@ local GROUPS = {
 	{ id = "turn", x = 12, y = 32, first = 200, second = 20, n = 1, craft = 20 },
 }
 
+--- issue #959: `jobs` ("auto": automation, "player") of 200 crafts each; the next one starts when all before it have a machine. They run from
+--- MORE_T0 to MORE_END, between the timed jobs of feeding.lua and of furnacefluid.lua (with more jobs at once each is stepped less often),
+--- with a turn of their own (MORE_TURN): every machine is old enough for one. While the third job waits a craft takes SLOW ticks: the
+--- job that gives its machine away looks for another one (every M.CLAIM_TICKS) before that machine is done.
+local MORE_T0, MORE_END, MORE_TURN, SLOW = 440, 710, 1, 32
+local MORE = {
+	{ id = "three", x = 21, y = 12, n = 2, craft = 12, jobs = { "auto", "auto", "auto" } },
+	{ id = "mixed", x = 21, y = 17, n = 2, craft = 12, jobs = { "auto", "auto", "player" } },
+	{ id = "drop", x = 21, y = 22, n = 1, craft = 45, jobs = { "auto", "auto" } },
+}
+
 if not MEASURE then
 	for i = #GROUPS, 1, -1 do if GROUPS[i].measure then table.remove(GROUPS, i) end end
 end
@@ -62,8 +77,9 @@ return function(H)
 		local ctrl = place("me-network-controller", 7, 0)
 		local stock = { [P .. "mid-raw"] = STOCK }
 		for _, g in ipairs(GROUPS) do stock[P .. g.id .. "-raw"] = STOCK end
+		for _, g in ipairs(MORE) do stock[P .. g.id .. "-raw"] = STOCK end
 		local members = { ctrl, H.me_drive(s, fails, what, BX + 8.5, BY - 0.5, stock, "16k") }
-		for i = 1, 2 * #GROUPS do members[#members + 1] = place("me-256k-crafting-storage", 6.5 + 2 * i, 4.5) end
+		for i = 1, 2 * #GROUPS + 8 do members[#members + 1] = place("me-256k-crafting-storage", 6.5 + 2 * i, 4.5) end
 		local groups = {}
 		local function row(name, x, y, n, defs)
 			local list = {}
@@ -84,6 +100,7 @@ return function(H)
 			end
 			groups[g.id] = row(g.id, g.x, g.y, g.n or MACHINES, g.id == "lack" and { def, { kind = "crafting", recipe = P .. "late" } } or { def })
 		end
+		for _, g in ipairs(MORE) do groups[g.id] = row(g.id, g.x, g.y, g.n, { { kind = "crafting", recipe = P .. g.id } }) end
 		groups.mid = row("mid", 21, 27, 1, { { kind = "crafting", recipe = P .. "mid" } })
 		H.me_connect(fails, what, members)
 		storage.sharejobs935_scene = { ctrl = ctrl, groups = groups }
@@ -93,10 +110,11 @@ return function(H)
 	--- every tick: the clock, every machine that works is pushed on
 	function T.on_tick()
 		local st, sc = storage.sharejobs935, storage.sharejobs935_scene
-		if MEASURE or not (st and not st.done and sc) then return end
-		for i = 1, #GROUPS + 1 do
-			local g = GROUPS[i] or { id = "mid", craft = 200 }
-			local step = 1 / (g.craft or FAST)
+		if MEASURE or not ((st or storage.sharejobs959) and not (st and st.done) and sc) then return end
+		for i = 1, #GROUPS + #MORE + 1 do
+			local g = GROUPS[i] or MORE[i - #GROUPS] or { id = "mid", craft = 200 }
+			local third = g.jobs and (storage.sharejobs959[g.id] or {})[3]
+			local step = 1 / (third and third.leases == 0 and SLOW or g.craft or FAST)
 			for _, m in ipairs(sc.groups[g.id]) do
 				local p = m.valid and m.crafting_progress or 0
 				if p > 0 then m.crafting_progress = math.min(0.99999, p + step) end
@@ -104,16 +122,61 @@ return function(H)
 		end
 	end
 
+	--- issue #959, every 10 ticks from MORE_T0 to MORE_END: per job how often it got a machine (`gets`) and its longest time without one
+	local function more(tick, sc)
+		local st = storage.sharejobs959
+		if not st then
+			st = { problems = {} }
+			storage.sharejobs959 = st
+			remote.call(AC, "test_turn_ticks", MORE_TURN)
+		end
+		if st.over then return end
+		local function expect(ok, msg) if not ok then st.problems[#st.problems + 1] = msg end end
+		for n, g in ipairs(MORE) do
+			local list = st[g.id] or {}
+			st[g.id] = list
+			local ready = tick < MORE_END
+			for _, r in ipairs(list) do ready = ready and r.leases > 0 end
+			if ready and #list < #g.jobs then
+				local owner = g.jobs[#list + 1] == "auto" and 99959000 + 10 * n + #list or nil
+				local id, why = remote.call(AC, "start", sc.ctrl, P .. g.id, 200, owner)
+				expect(id ~= nil, g.id .. ": job " .. #list + 1 .. " did not start: " .. tostring(why))
+				list[#list + 1] = { id = id, at = tick, gets = 0, longest = 0, leases = 0, claims = 0 }
+			end
+			for _, r in ipairs(list) do
+				local j = r.id and remote.call(AC, "job", r.id) or {}
+				if r.leases == 0 and (j.leases or 0) > 0 then r.gets = r.gets + 1 end
+				r.leases, r.claims, r.hungry = j.leases or 0, j.claims or 0, j.hungry
+				if r.leases > 0 then r.had = tick end
+				r.longest = math.max(r.longest, tick - (r.had or r.at))
+			end
+			if g.id == "drop" and #list == 2 and not list.dropped and list[2].claims > 0 and list[1].hungry then
+				list.dropped = tick
+				remote.call(AC, "cancel", list[2].id)
+				local j = remote.call(AC, "job", list[1].id)
+				expect(j.leases == 1 and not j.hungry, "drop: the first job keeps its machine and waits for none: " .. line({ leases = j.leases, hungry = j.hungry }))
+			end
+			if list.dropped and tick > list.dropped and (list[1].leases ~= 1 or list[1].hungry) then list.lost = list.lost or tick end
+			if tick >= MORE_END then
+				for _, r in ipairs(list) do if r.id then pcall(remote.call, AC, "cancel", r.id) end end
+			end
+		end
+		if tick >= MORE_END then
+			st.over = true
+			remote.call(AC, "test_turn_ticks", TURN)           -- (before the second job of `turn` can ask for the machine)
+		end
+	end
+
 	--- every 10 ticks
 	function T.tick()
 		local tick = game.tick
+		if not MEASURE and tick >= MORE_T0 and storage.sharejobs935_scene then more(tick, storage.sharejobs935_scene) end
 		local st = storage.sharejobs935
 		if tick < T0 or (st and st.done) then return end
 		local sc = storage.sharejobs935_scene
 		if not st then
 			st = { problems = {}, jobs = {} }
 			storage.sharejobs935 = st
-			if not MEASURE then remote.call(AC, "test_turn_ticks", TURN) end
 		end
 		local problems = st.problems
 		local function expect(ok, msg) if not ok then problems[#problems + 1] = msg end end
@@ -211,6 +274,31 @@ return function(H)
 			end
 			local sum = count(P .. g.id .. "-raw") + count(P .. g.id) + left
 			expect(sum == STOCK, g.id .. ": " .. sum .. " ingredients and products, " .. STOCK .. " expected")
+		end
+		for _, msg in ipairs(MEASURE and {} or storage.sharejobs959.problems) do problems[#problems + 1] = msg end
+		for _, g in ipairs(MEASURE and {} or MORE) do
+			local list, gets, left, all = storage.sharejobs959[g.id], {}, 0, 0
+			expect(#list == #g.jobs, g.id .. ": only " .. #list .. " of " .. #g.jobs .. " jobs started")
+			for i, r in ipairs(list) do
+				gets[i] = r.gets .. " (" .. r.longest .. ")"
+				if g.id ~= "drop" then
+					all = all + r.gets
+					expect(r.gets > 0, g.id .. ": job " .. i .. " got no machine")
+					expect(r.longest <= MORE_TURN + HANDOVER, g.id .. ": job " .. i .. " had no machine for " .. r.longest .. " ticks")
+				end
+			end
+			if g.id == "mixed" then
+				expect(all > #g.jobs, "mixed: no job that gave its machine away got one again")
+			elseif g.id == "drop" then
+				expect(list.dropped, "drop: the machine was never promised to the second job")
+				expect(not list.lost, "drop: the first job had no machine or counted as waiting at tick " .. tostring(list.lost))
+			end
+			for _, m in ipairs(sc.groups[g.id]) do
+				left = left + m.get_item_count(P .. g.id .. "-raw") + m.get_item_count(P .. g.id) + (m.crafting_progress > 0 and 1 or 0)
+			end
+			local sum = count(P .. g.id .. "-raw") + count(P .. g.id) + left
+			expect(sum == STOCK, g.id .. ": " .. sum .. " ingredients and products, " .. STOCK .. " expected")
+			notes[#notes + 1] = g.id .. " machines (longest wait) " .. table.concat(gets, "/")
 		end
 		for _, list in pairs(sc.groups) do
 			for _, m in pairs(list) do if m.valid then m.destroy{ raise_destroy = true } end end

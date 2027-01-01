@@ -1,4 +1,9 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.7.17
+Date: 2027-01-01
+  Bugfixes:
+    - Crafting jobs: the game no longer stops with "attempt to perform arithmetic on field 'hungry' (a nil value)" when more crafting jobs than machines need the same pattern (issue #959, reported by Sunken). It happened in 0.7.16 with two or more machines, when a job had just given its only machine to another job. Saves from 0.7.16 load and go on, and the jobs take turns as intended.
+---------------------------------------------------------------------------------------------------
 Version: 0.7.16
 Date: 2026-12-31
   Features:

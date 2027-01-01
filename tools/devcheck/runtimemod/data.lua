@@ -436,7 +436,7 @@ do
 			ingredients = { { type = "item", name = prefix .. "-" .. (raw or name .. "-raw"), amount = 1 } },
 			results = { { type = "item", name = prefix .. "-" .. name, amount = 1 } } }
 	end
-	for _, name in ipairs({ "t60", "t100", "t144", "t200", "t1000", "proc", "player", "auto", "lack", "turn", "mid" }) do shared(name) end
+	for _, name in ipairs({ "t60", "t100", "t144", "t200", "t1000", "proc", "player", "auto", "lack", "turn", "mid", "three", "mixed", "drop" }) do shared(name) end
 	shared("late", "mid")
 	data:extend(list)
 end
